@@ -1,0 +1,1 @@
+{"name":"me-luxury","private":true,"type":"module","scripts":{"build":"node build.mjs","start":"node local.mjs"}}

@@ -1,0 +1,169 @@
+import { rooms } from './rooms.mjs';
+import { assets, qrMatrix } from './assets.mjs';
+
+const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
+const fail = (message, status = 400) => { throw Object.assign(new Error(message), {status}); };
+const hex = value => Array.from(new Uint8Array(value), byte => byte.toString(16).padStart(2, '0')).join('');
+const encode = value => new TextEncoder().encode(value);
+const token = () => hex(crypto.getRandomValues(new Uint8Array(32)));
+const digest = async value => hex(await crypto.subtle.digest('SHA-256', encode(value)));
+async function hash(password, salt) {
+  const key = await crypto.subtle.importKey('raw', encode(password), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({name:'PBKDF2', hash:'SHA-256', salt:encode(salt), iterations:100000}, key, 256));
+}
+async function matches(a, b) {
+  const [left, right] = await Promise.all([digest(a), digest(b)]);
+  let different = 0;
+  for (let i = 0; i < left.length; i++) different |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return different === 0;
+}
+const today = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Africa/Lagos'}).format(new Date());
+function date(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail('Enter valid dates.');
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0,10) !== value) fail('Enter valid dates.');
+  return timestamp;
+}
+function dates(arrival, departure) {
+  const days = (date(departure) - date(arrival)) / 86400000;
+  if (days < 1 || days > 90) fail('Choose a stay between 1 and 90 nights.');
+}
+const roomFor = id => rooms.find(room => room.id === id) ?? fail('Room not found.',404);
+const categories = {'guest':['Cleanliness','Amenities','Noise','Other'], 'staff':['Damage','Maintenance','Supplies','Other']};
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    try {
+      if (request.method === 'GET' && Object.hasOwn(assets, url.pathname)) {
+        const [type, body] = assets[url.pathname];
+        return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
+      }
+      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner|staff|room\/\w+|apartment\/\w+)\/?$/.test(url.pathname)) {
+        return new Response(assets['/index.html'][1], {headers:{'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':'same-origin'}});
+      }
+      if (!url.pathname.startsWith('/api/')) return json({error:'Page not found.'},404);
+      return await api(request, env, url);
+    } catch (error) {
+      if (!error.status) console.error(error);
+      return json({error:error.status ? error.message : 'Something went wrong. Please try again.'}, error.status ?? 500);
+    }
+  }
+};
+
+async function api(request, env, url) {
+  const path = url.pathname;
+  const get = request.method === 'GET';
+  if (get && path === '/api/rooms') return json({rooms,today:today(),demo:true});
+  const stmt = (sql, ...args) => env.DB.prepare(sql).bind(...args);
+  const all = async (sql, ...args) => (await stmt(sql, ...args).all()).results;
+  const session = request.headers.get('Cookie')?.match(/(?:^|; )me_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+  const secure = url.protocol === 'https:' ? '; Secure' : '';
+  const cookie = (value, age) => ({'Set-Cookie':`me_session=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`});
+  let user = session ? await stmt('SELECT a.id, a.email, a.role FROM accounts a JOIN sessions s ON s.account=a.id WHERE s.id=? AND s.expires>?', await digest(session), Date.now()).first() : null;
+  if (get && path === '/api/session') return json({user});
+  let data = {};
+  if (!get) {
+    if (request.method !== 'POST' || request.headers.get('Origin') !== url.origin) fail('Invalid request.',403);
+    if (request.headers.get('Content-Type')?.split(';')[0] !== 'application/json') fail('Invalid request format.');
+    const raw = await request.text();
+    if (raw.length > 10000) fail('Request too large.',413);
+    try { data = JSON.parse(raw); } catch { fail('Invalid request format.'); }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) fail('Invalid request format.');
+  }
+  if (!get && path === '/api/logout') {
+    if (session) await stmt('DELETE FROM sessions WHERE id=?', await digest(session)).run();
+    return json({},200,cookie('',0));
+  }
+  if (!get && ['/api/signup','/api/login'].includes(path)) {
+    const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+    const password = data.password;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || typeof password !== 'string' || password.length < 12 || password.length > 128) fail('Enter a valid email and a password of 12 to 128 characters.');
+    const existing = await stmt('SELECT * FROM accounts WHERE email=?',email).first();
+    if (path === '/api/signup') {
+      if (existing || [env.OWNER_EMAIL,env.STAFF_EMAIL].some(value => value?.toLowerCase() === email)) fail('This address is unavailable.',409);
+      user = {id:crypto.randomUUID(),email,role:'guest'};
+      const salt = token();
+      const result = await stmt('INSERT INTO accounts VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING',user.id,email,`${salt}:${await hash(password,salt)}`,user.role).run();
+      if (!result.meta.changes) fail('This address is unavailable.',409);
+    } else {
+      const role = ['owner','staff'].find(role => env[role.toUpperCase()+'_EMAIL']?.toLowerCase() === email && env[role.toUpperCase()+'_PASSWORD']);
+      if (role) {
+        if (!(await matches(password,env[role.toUpperCase()+'_PASSWORD']))) fail('Email or password is incorrect.',401);
+        await stmt('INSERT INTO accounts VALUES (?,?,?,?) ON CONFLICT(email) DO UPDATE SET role=excluded.role,password=excluded.password',crypto.randomUUID(),email,'',role).run();
+        user = await stmt('SELECT id,email,role FROM accounts WHERE email=?',email).first();
+      } else {
+        const [salt, expected] = (existing?.password || ':').split(':');
+        if (!(await matches(await hash(password,salt),expected)) || existing?.role !== 'guest') fail('Email or password is incorrect.',401);
+        user = {id:existing.id,email,role:'guest'};
+      }
+    }
+    const newToken = token();
+    if (session) await stmt('DELETE FROM sessions WHERE id=?', await digest(session)).run();
+    await stmt('INSERT INTO sessions VALUES (?,?,?)',await digest(newToken),user.id,Date.now()+86400000).run();
+    return json({user},200,cookie(newToken,86400));
+  }
+  if (!user) fail('Sign in to continue.',401);
+  if (get && path === '/api/dashboard') {
+    if (user.role === 'owner') return json({
+      bookings:await all('SELECT b.*,a.email FROM bookings b JOIN accounts a ON b.account=a.id ORDER BY b.arrival DESC'),
+      reports:await all('SELECT r.*,a.email,a.role FROM reports r JOIN accounts a ON r.account=a.id ORDER BY r.created DESC')
+    });
+    return json({
+      bookings:await all('SELECT id,room,arrival,departure FROM bookings WHERE account=? ORDER BY arrival DESC',user.id),
+      reports:await all('SELECT id,room,category,details,status,created FROM reports WHERE account=? ORDER BY created DESC',user.id)
+    });
+  }
+  if (get && path === '/api/qr') {
+    if (user.role !== 'owner') fail('Owner access required.',403);
+    const room = roomFor(url.searchParams.get('room'));
+    const link = new URL('/room/'+room.id, url).href;
+    const matrix = qrMatrix(link);
+    const size = matrix.length+8;
+    const pixels = matrix.flatMap((row,y) => row.map((black,x) => black ? `M${x+4} ${y+4}h1v1h-1z` : '')).join('');
+    return new Response(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="360" height="360" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path d="${pixels}"/></svg>`,{headers:{'Content-Type':'image/svg+xml','Cache-Control':'no-store'}});
+  }
+  if (!get && path === '/api/bookings') {
+    if (user.role !== 'guest') fail('Guest account required.',403);
+    const room = roomFor(data.room);
+    dates(data.arrival,data.departure);
+    if (data.arrival < today()) fail('Check-in must be today or later.');
+    const id = crypto.randomUUID();
+    const result = await stmt(`INSERT INTO bookings SELECT ?,?,?,?,? WHERE NOT EXISTS
+      (SELECT 1 FROM bookings WHERE room=? AND arrival<? AND departure>?)`,
+      id,user.id,room.id,data.arrival,data.departure,room.id,data.departure,data.arrival).run();
+    if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
+    return json({id},201);
+  }
+  if (!get && path === '/api/extend') {
+    if (user.role !== 'guest' || typeof data.id !== 'string') fail('Guest booking required.',403);
+    const booking = await stmt('SELECT * FROM bookings WHERE id=? AND account=?',data.id,user.id).first();
+    if (!booking) fail('Booking not found.',404);
+    if (booking.room !== roomFor(data.room).id || booking.arrival > today() || booking.departure < today()) fail('An active booking for this room is required.');
+    dates(booking.arrival,data.departure);
+    if (data.departure <= booking.departure) fail('Choose a date after your current checkout.');
+    const result = await stmt(`UPDATE bookings SET departure=? WHERE id=? AND departure=? AND NOT EXISTS
+      (SELECT 1 FROM bookings WHERE room=? AND id<>? AND arrival<? AND departure>?)`,
+      data.departure,booking.id,booking.departure,booking.room,booking.id,data.departure,booking.departure).run();
+    if (!result.meta.changes) fail('These dates are unavailable or your booking has changed.',409);
+    return json({id:booking.id});
+  }
+  if (!get && path === '/api/reports') {
+    const room = roomFor(data.room);
+    if (!categories[user.role]?.includes(data.category)) fail('Select a valid category.');
+    const details = typeof data.details === 'string' ? data.details.trim() : '';
+    if (!details || details.length > 2000) fail('Enter up to 2,000 characters.');
+    if (user.role === 'guest' && !await stmt('SELECT id FROM bookings WHERE account=? AND room=? AND arrival<=? AND departure>=?', user.id,room.id,today(),today()).first()) fail('An active booking for this room is required.',403);
+    const id = crypto.randomUUID();
+    await stmt('INSERT INTO reports (id,account,room,category,details,created) VALUES (?,?,?,?,?,?)',id,user.id,room.id,data.category,details,new Date().toISOString()).run();
+    return json({id},201);
+  }
+  if (!get && path === '/api/resolve') {
+    if (user.role !== 'owner') fail('Owner access required.',403);
+    if (typeof data.id !== 'string') fail('Report not found.',404);
+    const result = await stmt("UPDATE reports SET status='Resolved' WHERE id=?",data.id).run();
+    if (!result.meta.changes) fail('Report not found.',404);
+    return json({});
+  }
+  return json({error:'Page not found.'},404);
+}

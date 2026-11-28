@@ -1,0 +1,160 @@
+const main = document.querySelector('main');
+const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
+const price = value => '₦' + value.toLocaleString('en-NG');
+const image = (room, width=820) => `https://images.unsplash.com/${room.image}?auto=format&fit=crop&w=${width}&q=80`;
+const path = location.pathname.replace(/\/$/,'') || '/';
+const params = new URLSearchParams(location.search);
+let rooms, today, user;
+const roomFor = id => rooms.find(room => room.id === id);
+const roomName = id => roomFor(id)?.name ?? id;
+async function api(path,data) {
+  const result = await fetch('/api/'+path, data === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const body = await result.json();
+  if (!result.ok) throw new Error(body.error);
+  return body;
+}
+function wire(id, handler) {
+  const form = document.getElementById(id);
+  if (!form) return;
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = form.querySelector('button[type=submit],button:not([type])');
+    const note = form.querySelector('.notice');
+    button.disabled = true;
+    note.removeAttribute('data-error');
+    note.textContent = '';
+    try {
+      await handler(Object.fromEntries(new FormData(form)), note);
+    } catch (error) {
+      note.setAttribute('data-error','');
+      note.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+const note = '<p class="notice" role="status" aria-live="polite"></p>';
+const input = (label,name,type='text',extra='') => `<label>${label}<input name="${name}" type="${type}" required ${extra}></label>`;
+const form = (id,content,action) => `<form id="${id}" class="form">${content}<button>${action}</button>${note}</form>`;
+const options = () => rooms.map(r => `<option value="${r.id}">${r.id} · ${esc(r.name)}</option>`).join('');
+const listing = room => `<article class="card"><a href="/apartment/${room.id}" aria-label="View ${esc(room.name)}"><img loading="lazy" src="${image(room)}" alt="Illustrative apartment interior"></a><div class="card-content"><p class="eyebrow">${esc(room.type)}</p><h3>${esc(room.name)}</h3><p class="muted">${room.guests} guests · ${room.beds} ${room.beds===1?'bed':'beds'}</p><div class="spread"><span><strong>${price(room.price)}</strong> <small>/ night</small></span><a class="button outline" href="/apartment/${room.id}">View stay</a></div></div></article>`;
+function catalog() {
+  const hero = path === '/' ? '<section class="hero"><div class="frame"><p class="eyebrow">ME Luxury Serviced Apartments</p><h1>Make yourself<br><em>at home.</em></h1><p>Find an apartment for your next night away or a longer stay.</p><a class="button" href="#apartments">Explore apartments</a></div></section>' : '';
+  main.innerHTML = hero + `<section id="apartments" class="frame section"><div class="section-title"><div><h2>Find your stay</h2><p class="muted">Sample apartments, rates and imagery for this preview.</p></div><label>Apartment type <select id="type-filter"><option value="">All apartments</option>${rooms.map(r=>`<option>${esc(r.type)}</option>`).join('')}</select></label></div><div class="grid" id="listings">${rooms.map(listing).join('')}</div></section>`;
+  document.querySelector('#type-filter').onchange = event => {
+    document.querySelector('#listings').innerHTML = rooms.filter(room => !event.target.value || room.type === event.target.value).map(listing).join('');
+  };
+}
+function signInLink(label='Sign in') { return `<a class="button" href="/account?next=${encodeURIComponent(path)}">${label}</a>`; }
+function apartment(room) {
+  const booking = !user ? signInLink('Sign in to book') : user.role !== 'guest' ? '<p>Use a guest account to book an apartment.</p>' : form('book',`<div class="fields">${input('Check-in','arrival','date',`min="${today}"`)}${input('Checkout','departure','date',`min="${today}"`)}</div><p id="quote" class="muted">Sample rate · ${price(room.price)} / night</p>`,'Reserve apartment');
+  main.innerHTML = `<section class="frame section"><a class="back" href="/stays">All apartments</a><div class="detail"><div><img class="detail-image" src="${image(room,1200)}" alt="Illustrative apartment interior">${room.video ? `<video controls playsinline preload="metadata" src="${esc(room.video)}"></video>` : ''}</div><div><p class="eyebrow">${esc(room.type)} · Sample apartment</p><h1>${esc(room.name)}</h1><p>${esc(room.description)}</p><p>${room.guests} guests · ${room.beds} ${room.beds===1?'bed':'beds'}</p><section class="panel"><h2>Reserve your stay</h2>${booking}</section></div></div></section>`;
+  document.getElementById('book')?.addEventListener('input', event => {
+    const fields = new FormData(event.currentTarget);
+    const nights = (Date.parse(fields.get('departure'))-Date.parse(fields.get('arrival')))/86400000;
+    if (nights > 0) document.querySelector('#quote').textContent = `${nights} ${nights===1?'night':'nights'} · ${price(nights*room.price)} sample total`;
+    else document.querySelector('#quote').textContent = `Sample rate · ${price(room.price)} / night`;
+  });
+  wire('book', async data => { await api('bookings',{...data,room:room.id}); location.href='/account?booked=1'; });
+}
+function auth(signup=false, title='Your guest account') {
+  const portal = path === '/owner' || path === '/staff';
+  main.innerHTML = `<section class="narrow section"><h1>${title}</h1><div class="panel"><h2>${signup?'Create account':'Sign in'}</h2>${form('auth',input('Email address','email','email','autocomplete="email"')+input('Password','password','password',`minlength="12" maxlength="128" autocomplete="${signup?'new-password':'current-password'}"`),signup?'Create account':'Sign in')}${portal?'':`<p><button type="button" id="switch-auth" class="outline">${signup?'Already have an account? Sign in':'Create guest account'}</button></p>`}</div></section>`;
+  document.getElementById('switch-auth')?.addEventListener('click',()=>auth(!signup,title));
+  wire('auth', async data => {
+    const result = await api(signup?'signup':'login',data);
+    const next = params.get('next');
+    if (next && /^\/(room|apartment)\/\w+$/.test(next)) location.href=next;
+    else if (portal) location.reload();
+    else location.href=result.user.role==='guest'?'/account':'/'+result.user.role;
+  });
+}
+const logout = form('logout','','Sign out');
+function wireLogout(){wire('logout', async()=>{await api('logout',{});location.href='/';});}
+function bookings(list,owner=false) {
+  return list.length ? `<ul class="list">${list.map(b=>`<li><strong>${esc(roomName(b.room))}</strong><p>${esc(b.arrival)} to ${esc(b.departure)}</p>${owner?`<small>${esc(b.email)}</small>`:''}</li>`).join('')}</ul>` : '<p class="muted">No reservations yet.</p>';
+}
+function reports(list,owner=false) {
+  return list.length ? `<ul class="list">${list.map(r=>`<li><strong>${esc(roomName(r.room))} · ${esc(r.category)}</strong><p>${esc(r.details)}</p><small>${owner?`${esc(r.role)} · `:''}${esc(r.status)}</small>${owner&&r.status==='Open'?form('resolve-'+r.id,'','Mark resolved'):''}</li>`).join('')}</ul>` : '<p class="muted">No reports yet.</p>';
+}
+const reportFields = role => `<label>Category<select name="category" required>${(role==='staff'?['Damage','Maintenance','Supplies','Other']:['Cleanliness','Amenities','Noise','Other']).map(c=>`<option>${c}</option>`).join('')}</select></label><label>What happened?<textarea name="details" required maxlength="2000"></textarea></label>`;
+async function account() {
+  if (!user) return auth();
+  if (user.role !== 'guest') {location.replace('/'+user.role);return;}
+  const data = await api('dashboard');
+  main.innerHTML = `<section class="frame section"><div class="spread"><div><h1>My stays</h1><p>${esc(user.email)}</p></div>${logout}</div>${params.has('booked')?'<p class="notice" role="status">Sample reservation confirmed.</p>':''}<div class="dashboard-grid"><section class="panel"><h2>Reservations</h2>${bookings(data.bookings)}</section><section class="panel"><h2>My reports</h2>${reports(data.reports)}</section></div></section>`;
+  wireLogout();
+}
+async function roomService(room) {
+  const heading = `<p class="eyebrow">Apartment ${room.id}</p><h1>${esc(room.name)}</h1>`;
+  if (!user || user.role !== 'guest') {
+    main.innerHTML = `<section class="narrow section">${heading}<div class="panel"><h2>Manage your stay</h2><p>Sign in with the guest account associated with this reservation to extend your stay or report an issue.</p>${user?logout:signInLink()}</div></section>`;
+    return wireLogout();
+  }
+  const data = await api('dashboard');
+  const active = data.bookings.find(b=>b.room===room.id && b.arrival<=today && b.departure>=today);
+  main.innerHTML = `<section class="narrow section">${heading}${active?`<section class="panel"><h2>Extend your stay</h2><p>Your current checkout is ${esc(active.departure)}.</p>${form('extend',input('New checkout','departure','date',`min="${esc(active.departure)}"`),'Extend booking')}</section><section class="panel"><h2>Report an issue</h2>${form('report',reportFields('guest'),'Send report')}</section>`:'<section class="panel"><h2>Manage your stay</h2><p>An active reservation for this apartment is required.</p><a class="button" href="/account">View my stays</a></section>'}</section>`;
+  wire('extend', async data => {
+    await api('extend',{...data,id:active.id,room:room.id});
+    await roomService(room);
+    document.querySelector('#extend .notice').textContent='Your checkout date has been updated.';
+  });
+  wire('report', async (data, note) => {
+    await api('reports',{...data,room:room.id});
+    document.getElementById('report').reset();
+    note.textContent='Your report was sent to management.';
+  });
+}
+async function staff() {
+  const data = await api('dashboard');
+  main.innerHTML = `<section class="frame section"><div class="spread"><div><p class="eyebrow">Housekeeping</p><h1>Staff portal</h1></div>${logout}</div><div class="dashboard-grid"><section class="panel"><h2>Report a room issue</h2>${form('staff-report',`<label>Apartment<select name="room" required>${options()}</select></label>`+reportFields('staff'),'Submit report')}</section><section class="panel"><h2>Submitted reports</h2>${reports(data.reports)}</section></div></section>`;
+  wireLogout();
+  wire('staff-report',async data=>{
+    await api('reports',data);
+    await staff();
+    document.querySelector('#staff-report .notice').textContent='Report submitted to management.';
+  });
+}
+async function owner() {
+  const data = await api('dashboard');
+  const storedQr = document.querySelector('#qr-card')?.dataset.room;
+  const open = data.reports.filter(r=>r.status==='Open').length;
+  const metrics = [
+    ['Arrivals today',data.bookings.filter(b=>b.arrival===today).length],
+    ['Departures today',data.bookings.filter(b=>b.departure===today).length],
+    ['Open reports',open]
+  ];
+  main.innerHTML = `<section class="frame section"><div class="spread"><div><p class="eyebrow">Property management</p><h1>Owner dashboard</h1></div>${logout}</div><div class="grid metrics">${metrics.map(([label,num])=>`<div class="panel"><div class="metric">${num}</div>${label}</div>`).join('')}</div><div class="dashboard-grid"><div><section class="panel"><h2>Reservations</h2>${bookings(data.bookings,true)}</section><section class="panel"><h2>Room QR codes</h2>${form('qr',`<label>Apartment<select name="room" required>${options()}</select></label>`,'Generate QR code')}<div id="qr-card" class="qr-card"></div></section></div><section class="panel"><h2>Guest and staff reports</h2>${reports(data.reports,true)}</section></div></section>`;
+  wireLogout();
+  const showQR = room => {
+    const link = location.origin+'/room/'+room;
+    const endpoint = '/api/qr?room='+room;
+    const card = document.querySelector('#qr-card');
+    card.dataset.room=room;
+    card.innerHTML=`<h3>${esc(roomName(room))} · ${room}</h3><p>Scan to extend your stay or report an issue.</p><img src="${endpoint}" alt="QR code for apartment ${room}"><p><a href="${esc(link)}">${esc(link)}</a></p><a class="outline button" href="${endpoint}" download="me-luxury-room-${room}.svg">Download QR</a> <button type="button" class="outline" id="print">Print card</button>`;
+    document.querySelector('#print').onclick=()=>window.print();
+  };
+  wire('qr',({room})=>showQR(room));
+  if (storedQr) showQR(storedQr);
+  for(const report of data.reports) wire('resolve-'+report.id,async()=>{await api('resolve',{id:report.id});await owner();});
+}
+async function init() {
+  const [catalogData,session] = await Promise.all([api('rooms'),api('session')]);
+  ({rooms,today}=catalogData);
+  ({user}=session);
+  const accountLink=document.getElementById('account-link');
+  if(user){accountLink.textContent=user.role==='guest'?'My stays':'Dashboard';accountLink.href=user.role==='guest'?'/account':'/'+user.role;}
+  if (path==='/' || path==='/stays') return catalog();
+  if (path==='/account') return account();
+  if (path==='/owner' || path==='/staff') {
+    const role=path.slice(1);
+    if(!user) return auth(false,role==='owner'?'Owner dashboard':'Staff portal');
+    if(user.role===role) return role==='owner'?owner():staff();
+    main.innerHTML=`<section class="narrow section"><h1>Access restricted</h1><p>Sign in with an account for this portal.</p>${logout}</section>`;
+    return wireLogout();
+  }
+  const room=roomFor(path.split('/')[2]);
+  if (!room) {main.innerHTML='<section class="frame section"><h1>Apartment unavailable</h1><a class="button" href="/stays">Browse apartments</a></section>';return;}
+  return path.startsWith('/room/')?roomService(room):apartment(room);
+}
+init().catch(error=>{main.innerHTML=`<section class="frame section"><h1>Unable to load this page</h1><p role="alert">${esc(error.message)}</p></section>`;});
