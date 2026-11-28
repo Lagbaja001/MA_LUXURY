@@ -94,13 +94,12 @@ button:disabled { opacity: .55; cursor: wait; }
 .apartment-category + .apartment-category { margin-top: 18px; border-top: 1px solid var(--line); }
 .apartment-category > :is(h2,h3) { margin-bottom: 18px; font-size: clamp(1.3rem,2vw,1.7rem); letter-spacing: -.04em; }
 .apartment-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: clamp(13px,2vw,29px); }
-.listing-link { display: block; text-decoration: none; padding: 0 6% 10px 0; }
-.card-image { overflow: hidden; border-radius: 4px; background: #e9e2dc; aspect-ratio: .96; }
+.listing-link { display: block; height: 100%; text-decoration: none; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: var(--white); }
+.card-image { overflow: hidden; background: #e9e2dc; aspect-ratio: 1.24; }
 .card-image img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 55%; transition: transform .24s ease; }
 .listing-link:hover img { transform: scale(1.035); }
 .listing-caption {
-  position: relative; width: 95%; margin: -24px 0 0 auto; transform: translateX(6.3%); padding: 12px 13px 10px;
-  border: 1px solid var(--line); border-radius: 3px; background: var(--paper); box-shadow: 0 3px 8px #27201b12;
+  padding: 13px 15px 16px;
 }
 .listing-caption :is(h2,h3,h4) { font-size: clamp(1rem,1.55vw,1.3rem); line-height: 1.17; letter-spacing: -.035em; }
 .listing-caption p { margin: 4px 0 0; font-size: .875rem; color: var(--muted); }
@@ -112,7 +111,7 @@ button:disabled { opacity: .55; cursor: wait; }
 .apartment-heading h1 { font-size: clamp(2.85rem,6vw,5.45rem); }
 .apartment-heading p { color: var(--muted); margin: 8px 0 0; }
 .booking-jump { display: none; white-space: nowrap; }
-.apartment-layout { display: grid; grid-template-columns: minmax(0,2.25fr) minmax(280px,1fr); gap: 22px 32px; align-items: start; grid-template-areas: "media booking" "description booking"; }
+.apartment-layout { display: grid; grid-template-columns: minmax(0,2.25fr) minmax(280px,1fr); gap: 22px 32px; align-items: start; grid-template-areas: "media booking" "calendar booking" "description booking"; }
 .apartment-media { margin: 0; grid-area: media; }
 .media-stage { background: #191719; }
 .media-stage [hidden] { display: none; }
@@ -178,7 +177,7 @@ button:disabled { opacity: .55; cursor: wait; }
   .hero-cover { height: clamp(290px,54vw,400px); }
   .apartment-grid { grid-template-columns: repeat(2,1fr); }
   .apartment-layout, .dashboard-grid { grid-template-columns: 1fr; }
-  .apartment-layout { grid-template-areas: "media" "booking" "description"; }
+  .apartment-layout { grid-template-areas: "media" "calendar" "booking" "description"; }
   .booking-panel { position: static; }
   .booking-jump { display: inline-flex; }
   .booking-panel .fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -201,7 +200,7 @@ button:disabled { opacity: .55; cursor: wait; }
   .category-nav { gap: 5px; padding-bottom: 12px; }
   .category-nav a { font-size: .875rem; padding: 6px 9px; min-height: 38px; }
   .apartment-grid { gap: 12px 11px; }
-  .listing-caption { margin-top: -13px; padding: 9px 8px 7px; }
+  .listing-caption { padding: 10px; }
   .listing-caption :is(h2,h3,h4) { font-size: 1rem; }
   .apartment-heading { align-items: flex-start; flex-direction: column; gap: 11px; }
   .booking-jump { font-size: .875rem; min-height: 41px; }
@@ -271,4 +270,46 @@ button.gallery-thumb[aria-current="true"] { border-color: var(--accent); }
 }
 @media(prefers-reduced-motion: reduce) {
   .rotating-frame img { transition: none; }
+}
+
+
+.availability {
+  grid-area: calendar; border-top: 1px solid var(--line); padding-top: 24px; scroll-margin-top: 18px;
+}
+.availability > p { color: var(--muted); margin: 8px 0 15px; }
+.calendar-nav { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
+.calendar-nav button { font-size: .875rem; }
+.calendar-months { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 21px; }
+.calendar-month { min-width: 0; }
+.calendar-month h3 { margin-bottom: 9px; font-size: 1rem; }
+.calendar-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 3px; text-align: center; }
+.calendar-grid .weekday { padding: 6px 0; color: var(--muted); font-size: .875rem; font-weight: 600; }
+button.calendar-day {
+  padding: 0; min-height: 43px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--white); color: var(--ink); font-size: .9rem; font-weight: 600;
+}
+button.calendar-day:hover:not(:disabled) { border-color: var(--accent); background: #f4ebe8; }
+button.calendar-day:disabled { background: #efede9; color: #756d65; opacity: 1; cursor: default; text-decoration: line-through; }
+button.calendar-day.checkout-only { border-color: var(--accent); border-style: dashed; }
+button.calendar-day.in-range { background: #f4ebe8; border-color: #e7cfca; }
+button.calendar-day.boundary, button.calendar-day.boundary:hover:not(:disabled) {
+  background: var(--accent); border-color: var(--accent); color: var(--white); text-decoration: none;
+}
+.calendar-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; }
+.calendar-footer p { color: var(--muted); margin: 0; font-size: .875rem; }
+.calendar-swatch { display: inline-block; width: 12px; height: 12px; border: 1px solid var(--line); background: #efede9; border-radius: 2px; }
+button.text-button, button.text-button:hover { background: transparent; border: 0; color: var(--accent); text-decoration: underline; padding-inline: 4px; }
+button.text-button:disabled, .reservation-form button:disabled { cursor: default; }
+.reservation-dates { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); margin: 0; border: 1px solid var(--line); border-radius: 4px; }
+.reservation-dates > div { padding: 9px 10px; min-width: 0; }
+.reservation-dates > div + div { border-left: 1px solid var(--line); }
+.reservation-dates dt { font-size: .85rem; font-weight: 700; }
+.reservation-dates dd { margin: 4px 0 0; color: var(--muted); font-size: .9rem; }
+.reservation-form button { width: 100%; }
+.reservation-form .date-link { color: var(--accent); font-weight: 600; font-size: .9rem; }
+.reservation-form #stay-length:empty { display: none; }
+.reservation-form p { font-size: .875rem; }
+@media(max-width: 1000px) and (min-width: 801px), (max-width: 560px) {
+  .calendar-months { grid-template-columns: 1fr; }
+  .calendar-month:nth-child(2) { display: none; }
 }

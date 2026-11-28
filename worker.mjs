@@ -104,6 +104,28 @@ async function api(request, env, url) {
   });
   const stmt = (sql, ...args) => env.DB.prepare(sql).bind(...args);
   const all = async (sql, ...args) => (await stmt(sql, ...args).all()).results;
+  if (get && path === '/api/availability') {
+    const room = roomFor(url.searchParams.get('room'));
+    if (room.retired) fail('This apartment is no longer offered.',410);
+    const conflicts = conflictingRooms(room);
+    const start = today();
+    const reservations = await all(
+      `SELECT arrival, departure FROM bookings
+       WHERE room IN (${placeholders(conflicts)}) AND departure>?
+       ORDER BY arrival, departure`, ...conflicts, start
+    );
+    const blocked = [];
+    for (const reservation of reservations) {
+      const arrival = reservation.arrival < start ? start : reservation.arrival;
+      const last = blocked.at(-1);
+      if (last && arrival <= last.departure) {
+        if (reservation.departure > last.departure) last.departure = reservation.departure;
+      } else {
+        blocked.push({arrival, departure:reservation.departure});
+      }
+    }
+    return json({today:start, blocked});
+  }
   const session = request.headers.get('Cookie')?.match(/(?:^|; )me_session=([a-f0-9]{64})(?:;|$)/)?.[1];
   const secure = url.protocol === 'https:' ? '; Secure' : '';
   const cookie = (value, age) => ({'Set-Cookie':`me_session=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`});

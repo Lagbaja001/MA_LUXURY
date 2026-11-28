@@ -205,11 +205,163 @@ function wirePropertyMedia(room) {
     tour.addEventListener('close',()=>video.pause());
   }
 }
+const dayMs = 86400000;
+const dateLabel = new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+const fullDateLabel = new Intl.DateTimeFormat('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+const monthLabel = new Intl.DateTimeFormat('en-GB',{month:'long',year:'numeric',timeZone:'UTC'});
+const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') &&
+  Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
+const monthStart = value => new Date(value.slice(0,7)+'-01');
+const shiftMonth = (month, offset) => {
+  const copy = new Date(month);
+  copy.setUTCMonth(copy.getUTCMonth()+offset);
+  return copy;
+};
+
+function availabilitySection() {
+  return `<section class="availability" id="dates" aria-labelledby="availability-heading">
+    <h2 id="availability-heading">Availability</h2>
+    <p id="date-instructions" aria-live="polite">Loading available dates…</p>
+    <div id="calendar-body" hidden>
+      <div class="calendar-nav"><button type="button" class="outline" id="previous-month">Previous month</button><button type="button" class="outline" id="next-month">Next month</button></div>
+      <div id="calendar-months" class="calendar-months"></div>
+      <div class="calendar-footer"><p><span class="calendar-swatch"></span> Unavailable for check-in</p><button type="button" class="text-button" id="clear-dates" disabled>Clear dates</button></div>
+    </div>
+    <button type="button" id="retry-availability" class="outline" hidden>Retry</button>
+  </section>`;
+}
+
+function reservationSection(room) {
+  if (room.retired) return '<p>This preview apartment has been retired.</p>';
+  const action = user?.role === 'guest' ? 'Reserve apartment' : 'Sign in to book';
+  return `<form id="book" class="form reservation-form">
+    <dl class="reservation-dates"><div><dt>Check-in</dt><dd id="summary-arrival">Select a date</dd></div><div><dt>Checkout</dt><dd id="summary-departure">Select a date</dd></div></dl>
+    <a class="date-link" href="#dates">Choose dates</a>
+    <p class="muted" id="stay-length" aria-live="polite"></p>
+    <button type="submit" disabled>${action}</button>
+    <p class="muted">Preview reservation · Rates pending</p>
+    ${note}
+  </form>`;
+}
+
+async function wireAvailability(room) {
+  const instructions = document.getElementById('date-instructions');
+  const months = document.getElementById('calendar-months');
+  const prev = document.getElementById('previous-month');
+  const next = document.getElementById('next-month');
+  const clear = document.getElementById('clear-dates');
+  const retry = document.getElementById('retry-availability');
+  const body = document.getElementById('calendar-body');
+  const reservation = document.getElementById('book');
+  const submit = reservation.querySelector('button[type=submit]');
+  const message = reservation.querySelector('.notice');
+  let blocked = [];
+  let start = today;
+  let month = monthStart(today);
+  let arrival = params.get('arrival') ?? '';
+  let departure = params.get('departure') ?? '';
+  let ready = false;
+  const booked = value => blocked.some(range=>range.arrival <= value && value < range.departure);
+  const freeArrival = value => validDate(value) && value >= start && !booked(value);
+  const nights = value => (Date.parse(value)-Date.parse(arrival))/dayMs;
+  const freeDeparture = value => validDate(value) && nights(value)>=1 && nights(value)<=90 &&
+    !blocked.some(range=>range.arrival<value && range.departure>arrival);
+
+  function calendarMonth(value) {
+    const first = (value.getUTCDay()+6)%7;
+    const count = Math.round((shiftMonth(value,1)-value)/dayMs);
+    const days = Array.from({length:count},(_,index)=>{
+      const date = new Date(value.getTime()+index*dayMs);
+      const iso = date.toISOString().slice(0,10);
+      const selectingEnd = arrival && !departure && iso>arrival;
+      const available = selectingEnd ? freeDeparture(iso) : freeArrival(iso);
+      const checkoutOnly = available && selectingEnd && booked(iso);
+      const boundary = iso===arrival || iso===departure;
+      const inRange = departure && iso>arrival && iso<departure;
+      const status = iso===arrival ? ', check-in' : iso===departure ? ', checkout' : checkoutOnly ? ', checkout only' : !available ? ', unavailable' : '';
+      return `<button type="button" class="calendar-day${boundary?' boundary':inRange?' in-range':''}${checkoutOnly?' checkout-only':''}" data-date="${iso}" aria-label="${fullDateLabel.format(date)}${status}" aria-pressed="${Boolean(boundary)}" ${available?'':'disabled'}>${index+1}</button>`;
+    }).join('');
+    return `<section class="calendar-month" aria-label="${monthLabel.format(value)}">
+      <h3>${monthLabel.format(value)}</h3>
+      <div class="calendar-grid">${['Mo','Tu','We','Th','Fr','Sa','Su'].map(day=>`<span class="weekday" aria-hidden="true">${day}</span>`).join('')}${'<span aria-hidden="true"></span>'.repeat(first)}${days}</div>
+    </section>`;
+  }
+  function render(focusDate) {
+    instructions.textContent = departure ? 'Dates selected. Review your stay before reserving.'
+      : arrival ? 'Select checkout. A stay can be up to 90 nights.' : 'Select check-in to start.';
+    months.innerHTML = calendarMonth(month)+calendarMonth(shiftMonth(month,1));
+    if (focusDate) months.querySelector(`[data-date="${focusDate}"]`)?.focus();
+    prev.disabled = month <= monthStart(start);
+    clear.disabled = !arrival;
+    document.getElementById('summary-arrival').textContent = arrival ? dateLabel.format(new Date(arrival)) : 'Select a date';
+    document.getElementById('summary-departure').textContent = departure ? dateLabel.format(new Date(departure)) : 'Select a date';
+    const length = nights(departure);
+    document.getElementById('stay-length').textContent = departure ? `${length} ${length===1?'night':'nights'}` : '';
+    submit.disabled = !departure;
+  }
+  async function refresh() {
+    ready = false;
+    submit.disabled = true;
+    retry.hidden = true;
+    instructions.textContent = 'Loading available dates…';
+    try {
+      const availability = await api('availability?room='+encodeURIComponent(room.id));
+      start = availability.today;
+      blocked = availability.blocked;
+      if (!freeArrival(arrival)) arrival = '';
+      if (!arrival || !freeDeparture(departure)) departure = '';
+      month = arrival ? monthStart(arrival) : monthStart(start);
+      ready = true;
+      body.hidden = false;
+      render();
+    } catch {
+      instructions.textContent = 'Available dates could not be loaded.';
+      body.hidden = true;
+      retry.hidden = false;
+    }
+  }
+  prev.onclick = ()=>{ month = shiftMonth(month,-1); render(); };
+  next.onclick = ()=>{ month = shiftMonth(month,1); render(); };
+  clear.onclick = ()=>{ arrival = ''; departure = ''; render(); };
+  retry.onclick = refresh;
+  months.addEventListener('click',event=>{
+    const button = event.target.closest('[data-date]');
+    if (!ready || !button || button.disabled) return;
+    const {date} = button.dataset;
+    if (arrival && !departure && date>arrival && freeDeparture(date)) departure = date;
+    else if (freeArrival(date)) { arrival = date; departure = ''; }
+    message.textContent = '';
+    render(date);
+  });
+  reservation.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if (!ready || !departure) return;
+    if (!user) {
+      const dates = new URLSearchParams({arrival,departure});
+      location.href = '/account?next='+encodeURIComponent(path+'?'+dates+'#reserve');
+      return;
+    }
+    if (user.role !== 'guest') {
+      message.setAttribute('data-error','');
+      message.textContent = 'Sign in with a guest account to reserve this apartment.';
+      return;
+    }
+    ready = false;
+    submit.disabled = true;
+    message.textContent = '';
+    try {
+      await api('bookings',{room:room.id,arrival,departure});
+      location.href='/account?booked=1';
+    } catch (error) {
+      message.setAttribute('data-error','');
+      message.textContent = error.message;
+      await refresh();
+    }
+  });
+  await refresh();
+}
+
 function apartment(room) {
-  const booking = room.retired ? '<p>This preview apartment has been retired.</p>'
-    : !user ? signInLink('Sign in to book')
-    : user.role !== 'guest' ? '<p>Use a guest account to book an apartment.</p>'
-    : form('book',`<div class="fields">${input('Check-in','arrival','date',`min="${today}"`)}${input('Checkout','departure','date',`min="${today}"`)}</div><p class="muted">Preview reservation · Rates pending</p>`,'Reserve apartment');
   const related = room.group ? rooms.filter(other => other.group === room.group && other.id !== room.id) : [];
   main.innerHTML = `<section class="frame apartment-page">
     <a class="back" href="/stays">All apartments</a>
@@ -222,11 +374,12 @@ function apartment(room) {
           </div>
           <figcaption><span>Preview media is temporarily assigned.</span>${room.photo && room.video ? '<button type="button" id="media-toggle" class="outline" aria-controls="apartment-video" aria-expanded="false">Watch sample video</button>' : ''}</figcaption>
         </figure>` : ''}
+        ${room.retired ? '' : availabilitySection()}
         <div class="apartment-description">
           <h2>About this apartment</h2><p>${esc(room.description ?? 'A listing from the earlier preview.')}</p>
           ${related.length ? `<div class="related-layouts"><h3>Other configurations</h3><ul>${related.map(other=>`<li><a href="/apartment/${other.id}"><strong>${esc(other.name)}</strong><span>${esc(typeLabel(other.type))}</span></a></li>`).join('')}</ul></div>` : ''}
         </div>
-      <aside id="reserve" class="panel booking-panel"><h2>Reserve your stay</h2>${booking}</aside>
+      <aside id="reserve" class="panel booking-panel"><h2>Reserve your stay</h2>${reservationSection(room)}</aside>
     </div>
   </section>`;
   if (room.gallery?.length) wirePropertyMedia(room);
@@ -242,7 +395,7 @@ function apartment(room) {
     if (showVideo) video.play().catch(()=>{});
     else video.pause();
   });
-  wire('book', async data => { await api('bookings',{...data,room:room.id}); location.href='/account?booked=1'; });
+  if (!room.retired) return wireAvailability(room);
 }
 function auth(signup=false, title='Your guest account') {
   const portal = path === '/owner' || path === '/staff';
@@ -251,7 +404,8 @@ function auth(signup=false, title='Your guest account') {
   wire('auth', async data => {
     const result = await api(signup?'signup':'login',data);
     const next = params.get('next');
-    if (next && /^\/(room|apartment)\/[a-z0-9-]+$/.test(next)) location.href=next;
+    const destination = next?.startsWith('/') ? new URL(next,location.origin) : null;
+    if (destination?.origin === location.origin && /^\/(room|apartment)\/[a-z0-9-]+$/.test(destination.pathname)) location.href=destination.href;
     else if (portal) location.reload();
     else location.href=result.user.role==='guest'?'/account':'/'+result.user.role;
   });

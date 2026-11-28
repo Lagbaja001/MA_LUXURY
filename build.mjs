@@ -1,4 +1,4 @@
-import {copyFile, mkdir, readdir, readFile, writeFile} from 'node:fs/promises';
+import {copyFile, mkdir, readdir, readFile, rename, writeFile} from 'node:fs/promises';
 
 const out = new URL('./dist/server/',import.meta.url);
 const assetFiles = {'index.html':'text/html; charset=utf-8','styles.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8'};
@@ -33,6 +33,8 @@ export function qrMatrix(link) {
 }
 `;
 await mkdir(out,{recursive:true});
-await writeFile(new URL('assets.mjs',out),code);
+const stagedAssets = new URL(`assets-${process.pid}.tmp`,out);
+await writeFile(stagedAssets,code);
+await rename(stagedAssets,new URL('assets.mjs',out));
 await copyFile(new URL('./worker.mjs',import.meta.url),new URL('index.js',out));
 await copyFile(new URL('./rooms.mjs',import.meta.url),new URL('rooms.mjs',out));
