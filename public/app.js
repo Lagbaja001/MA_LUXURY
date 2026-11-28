@@ -1,14 +1,13 @@
 const main = document.querySelector('main');
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
-const price = value => '₦' + value.toLocaleString('en-NG');
 const image = (room, width=820) => `https://images.unsplash.com/${room.image}?auto=format&fit=crop&w=${width}&q=80`;
 const path = location.pathname.replace(/\/$/,'') || '/';
 const params = new URLSearchParams(location.search);
-let apartmentTypes, rooms, today, user;
-const roomFor = id => rooms.find(room => room.id === id);
+let apartmentTypes, rooms, legacyRooms, today, user;
+const roomFor = id => rooms.find(room => room.id === id) ?? legacyRooms.find(room => room.id === id);
 const roomName = id => roomFor(id)?.name ?? id;
 const typeLabel = id => apartmentTypes.find(type => type.id === id)?.label ?? id;
-const capacity = room => `${room.guests} guests · ${room.bedrooms ? room.bedrooms+' bedrooms' : 'Open plan'}`;
+const capacity = room => room.bedrooms ? room.bedrooms+' bedrooms' : 'Open plan';
 async function api(path,data) {
   const result = await fetch('/api/'+path, data === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const body = await result.json();
@@ -38,7 +37,7 @@ function wire(id, handler) {
 const note = '<p class="notice" role="status" aria-live="polite"></p>';
 const input = (label,name,type='text',extra='') => `<label>${label}<input name="${name}" type="${type}" required ${extra}></label>`;
 const form = (id,content,action) => `<form id="${id}" class="form">${content}<button>${action}</button>${note}</form>`;
-const options = () => rooms.map(r => `<option value="${r.id}">${r.id} · ${esc(r.name)}</option>`).join('');
+const options = () => rooms.map(r => `<option value="${r.id}">${esc(r.name)} · ${esc(typeLabel(r.type))}</option>`).join('');
 const listing = room => `<article class="card apartment-card">
   <a class="card-image" href="/apartment/${room.id}" aria-label="View ${esc(room.name)}">
     <img loading="lazy" src="${image(room)}" alt="Illustrative apartment interior">
@@ -46,9 +45,9 @@ const listing = room => `<article class="card apartment-card">
   </a>
   <div class="card-content">
     <h3>${esc(room.name)}</h3>
-    <p class="capacity">${capacity(room)}</p>
+    <p class="capacity">${room.group ? 'Convertible apartment' : 'Standalone apartment'}</p>
     <p class="card-description">${esc(room.description)}</p>
-    <div class="spread"><span><strong>${price(room.price)}</strong> <small>/ night</small></span><a class="button outline" href="/apartment/${room.id}">View apartment</a></div>
+    <div class="spread"><a class="button outline" href="/apartment/${room.id}">View apartment</a></div>
   </div>
 </article>`;
 function catalog() {
@@ -62,21 +61,24 @@ function catalog() {
   const tabs = [{id:'',label:'All apartments'},...apartmentTypes];
   const filter = type => `${path}${type ? '?type='+type : ''}#apartments`;
   main.innerHTML = hero + `<section id="apartments" class="frame section">
-    <div class="section-title"><div><h2>Explore the apartments</h2><p class="muted">Sample listings, photos and nightly rates for this preview.</p></div></div>
+    <div class="section-title"><div><h2>Explore the apartments</h2><p class="muted">Apartment photos are illustrative. Rates are pending.</p></div></div>
     <nav class="category-nav" aria-label="Apartment types">${tabs.map(type=>`<a href="${filter(type.id)}" ${selected===type.id?'aria-current="true"':''}>${esc(type.label)}</a>`).join('')}</nav>
-    <div class="grid apartment-grid">${rooms.filter(room => !selected || room.type===selected).map(listing).join('')}</div>
+    ${apartmentTypes.filter(type => !selected || type.id === selected).map(type => `<section class="apartment-category" aria-labelledby="category-${type.id}">
+      <h3 id="category-${type.id}">${esc(type.label)}</h3>
+      <div class="grid apartment-grid">${rooms.filter(room => room.type === type.id).map(listing).join('')}</div>
+    </section>`).join('')}
   </section>`;
 }
 function signInLink(label='Sign in') { return `<a class="button" href="/account?next=${encodeURIComponent(path)}">${label}</a>`; }
 function apartment(room) {
-  const booking = !user ? signInLink('Sign in to book') : user.role !== 'guest' ? '<p>Use a guest account to book an apartment.</p>' : form('book',`<div class="fields">${input('Check-in','arrival','date',`min="${today}"`)}${input('Checkout','departure','date',`min="${today}"`)}</div><p id="quote" class="muted">Sample rate · ${price(room.price)} / night</p>`,'Reserve apartment');
-  main.innerHTML = `<section class="frame section"><a class="back" href="/stays">All apartments</a><div class="detail"><div><img class="detail-image" src="${image(room,1200)}" alt="Illustrative apartment interior">${room.video ? `<video controls playsinline preload="metadata" src="${esc(room.video)}"></video>` : ''}</div><div><p class="eyebrow">${esc(typeLabel(room.type))} · Sample apartment</p><h1>${esc(room.name)}</h1><p>${esc(room.description)}</p><p>${capacity(room)}</p><section class="panel"><h2>Reserve your stay</h2>${booking}</section></div></div></section>`;
-  document.getElementById('book')?.addEventListener('input', event => {
-    const fields = new FormData(event.currentTarget);
-    const nights = (Date.parse(fields.get('departure'))-Date.parse(fields.get('arrival')))/86400000;
-    if (nights > 0) document.querySelector('#quote').textContent = `${nights} ${nights===1?'night':'nights'} · ${price(nights*room.price)} sample total`;
-    else document.querySelector('#quote').textContent = `Sample rate · ${price(room.price)} / night`;
-  });
+  const booking = room.retired ? '<p>This preview apartment has been retired.</p>'
+    : !user ? signInLink('Sign in to book')
+    : user.role !== 'guest' ? '<p>Use a guest account to book an apartment.</p>'
+    : form('book',`<div class="fields">${input('Check-in','arrival','date',`min="${today}"`)}${input('Checkout','departure','date',`min="${today}"`)}</div><p class="muted">Preview reservation · Rates pending</p>`,'Reserve apartment');
+  const related = room.group ? rooms.filter(other => other.group === room.group && other.id !== room.id) : [];
+  main.innerHTML = `<section class="frame section"><a class="back" href="/stays">All apartments</a><div class="detail"><div><img class="detail-image" src="${image(room,1200)}" alt="Illustrative apartment interior">${room.video ? `<video controls playsinline preload="metadata" src="${esc(room.video)}"></video>` : ''}</div><div><p class="eyebrow">${esc(typeLabel(room.type))}</p><h1>${esc(room.name)}</h1><p>${esc(room.description ?? 'A listing from the earlier preview.')}</p><p>${capacity(room)}</p>
+    ${related.length ? `<div class="related-layouts"><strong>Other configurations</strong><div>${related.map(other => `<a class="button outline" href="/apartment/${other.id}">${esc(other.name)}</a>`).join('')}</div></div>` : ''}
+    <section class="panel"><h2>Reserve your stay</h2>${booking}</section></div></div></section>`;
   wire('book', async data => { await api('bookings',{...data,room:room.id}); location.href='/account?booked=1'; });
 }
 function auth(signup=false, title='Your guest account') {
@@ -86,7 +88,7 @@ function auth(signup=false, title='Your guest account') {
   wire('auth', async data => {
     const result = await api(signup?'signup':'login',data);
     const next = params.get('next');
-    if (next && /^\/(room|apartment)\/\w+$/.test(next)) location.href=next;
+    if (next && /^\/(room|apartment)\/[a-z0-9-]+$/.test(next)) location.href=next;
     else if (portal) location.reload();
     else location.href=result.user.role==='guest'?'/account':'/'+result.user.role;
   });
@@ -162,7 +164,7 @@ async function owner() {
 }
 async function init() {
   const [catalogData,session] = await Promise.all([api('rooms'),api('session')]);
-  ({apartmentTypes,rooms,today}=catalogData);
+  ({apartmentTypes,rooms,legacyRooms,today}=catalogData);
   ({user}=session);
   const accountLink=document.getElementById('account-link');
   if(user){accountLink.textContent=user.role==='guest'?'My stays':'Dashboard';accountLink.href=user.role==='guest'?'/account':'/'+user.role;}

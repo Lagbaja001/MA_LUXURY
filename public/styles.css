@@ -49,3 +49,8 @@ header nav{min-height:78px}
 .report-status[data-status="Resolved"]{background:#e6eee6;color:#274a35}
 @media(max-width:600px){.hero{min-height:460px}.hero-content{padding:44px 0 50px}.category-nav a{padding:8px 12px}.category-nav{margin-bottom:20px}.apartment-grid{gap:17px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.card-image img{transition:none}}
+.apartment-category + .apartment-category{margin-top:44px}
+.apartment-category>h3{margin-bottom:15px;font-size:2.1rem}
+.related-layouts{margin:20px 0 24px}
+.related-layouts>div{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
+.related-layouts .button{font-size:.875rem}

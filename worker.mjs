@@ -1,4 +1,4 @@
-import { apartmentTypes, rooms } from './rooms.mjs';
+import { apartmentTypes, legacyRooms, rooms } from './rooms.mjs';
 import { assets, qrMatrix } from './assets.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
@@ -28,7 +28,12 @@ function dates(arrival, departure) {
   const days = (date(departure) - date(arrival)) / 86400000;
   if (days < 1 || days > 90) fail('Choose a stay between 1 and 90 nights.');
 }
-const roomFor = id => rooms.find(room => room.id === id) ?? fail('Room not found.',404);
+const allRooms = [...rooms, ...legacyRooms];
+const roomFor = id => allRooms.find(room => room.id === id) ?? fail('Room not found.',404);
+const conflictingRooms = room => allRooms.filter(other =>
+  other.resources.some(resource => room.resources.includes(resource))
+).map(other => other.id);
+const placeholders = values => values.map(() => '?').join(',');
 const categories = {'guest':['Cleanliness','Amenities','Noise','Other'], 'staff':['Damage','Maintenance','Supplies','Other']};
 
 export default {
@@ -39,7 +44,7 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner|staff|room\/\w+|apartment\/\w+)\/?$/.test(url.pathname)) {
+      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner|staff|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
         return new Response(assets['/index.html'][1], {headers:{'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':'same-origin'}});
       }
       if (!url.pathname.startsWith('/api/')) return json({error:'Page not found.'},404);
@@ -54,7 +59,7 @@ export default {
 async function api(request, env, url) {
   const path = url.pathname;
   const get = request.method === 'GET';
-  if (get && path === '/api/rooms') return json({apartmentTypes,rooms,today:today(),demo:true});
+  if (get && path === '/api/rooms') return json({apartmentTypes,rooms,legacyRooms,today:today(),demo:true});
   const stmt = (sql, ...args) => env.DB.prepare(sql).bind(...args);
   const all = async (sql, ...args) => (await stmt(sql, ...args).all()).results;
   const session = request.headers.get('Cookie')?.match(/(?:^|; )me_session=([a-f0-9]{64})(?:;|$)/)?.[1];
@@ -126,12 +131,14 @@ async function api(request, env, url) {
   if (!get && path === '/api/bookings') {
     if (user.role !== 'guest') fail('Guest account required.',403);
     const room = roomFor(data.room);
+    if (room.retired) fail('This preview apartment is no longer offered.',410);
+    const conflicts = conflictingRooms(room);
     dates(data.arrival,data.departure);
     if (data.arrival < today()) fail('Check-in must be today or later.');
     const id = crypto.randomUUID();
     const result = await stmt(`INSERT INTO bookings SELECT ?,?,?,?,? WHERE NOT EXISTS
-      (SELECT 1 FROM bookings WHERE room=? AND arrival<? AND departure>?)`,
-      id,user.id,room.id,data.arrival,data.departure,room.id,data.departure,data.arrival).run();
+      (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND arrival<? AND departure>?)`,
+      id,user.id,room.id,data.arrival,data.departure,...conflicts,data.departure,data.arrival).run();
     if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
     return json({id},201);
   }
@@ -139,12 +146,14 @@ async function api(request, env, url) {
     if (user.role !== 'guest' || typeof data.id !== 'string') fail('Guest booking required.',403);
     const booking = await stmt('SELECT * FROM bookings WHERE id=? AND account=?',data.id,user.id).first();
     if (!booking) fail('Booking not found.',404);
-    if (booking.room !== roomFor(data.room).id || booking.arrival > today() || booking.departure < today()) fail('An active booking for this room is required.');
+    const room = roomFor(data.room);
+    if (booking.room !== room.id || booking.arrival > today() || booking.departure < today()) fail('An active booking for this room is required.');
     dates(booking.arrival,data.departure);
     if (data.departure <= booking.departure) fail('Choose a date after your current checkout.');
+    const conflicts = conflictingRooms(room);
     const result = await stmt(`UPDATE bookings SET departure=? WHERE id=? AND departure=? AND NOT EXISTS
-      (SELECT 1 FROM bookings WHERE room=? AND id<>? AND arrival<? AND departure>?)`,
-      data.departure,booking.id,booking.departure,booking.room,booking.id,data.departure,booking.departure).run();
+      (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND id<>? AND arrival<? AND departure>?)`,
+      data.departure,booking.id,booking.departure,...conflicts,booking.id,data.departure,booking.departure).run();
     if (!result.meta.changes) fail('These dates are unavailable or your booking has changed.',409);
     return json({id:booking.id});
   }
