@@ -51,12 +51,28 @@ footer>div { flex-wrap: wrap; }
 .button.outline:hover, button.outline:hover { background: #f1ece6; }
 button:disabled { opacity: .55; cursor: wait; }
 
-.home-intro { display: grid; grid-template-columns: minmax(0,.82fr) minmax(0,1.18fr); gap: clamp(30px, 6vw, 98px); align-items: center; padding-block: 46px 52px; }
-.home-copy h1 { font-size: clamp(3.7rem, 8.1vw, 7.6rem); }
-.home-copy p { color: var(--muted); margin: 18px 0 25px; }
-.home-photos { position: relative; display: grid; grid-template-columns: 1.08fr .92fr; gap: 10px; }
-.home-photos .rotating-frame, .home-photos > img { width: 100%; height: clamp(295px, 37vw, 470px); background: #e9e2dc; }
-.home-photos img { display: block; object-fit: cover; object-position: 50% 57%; }
+.home-intro {
+  display: grid; grid-template-columns: minmax(0,1.04fr) minmax(0,.96fr);
+  grid-template-areas: "photos copy"; gap: clamp(40px,7.2vw,110px);
+  align-items: center; padding-block: 55px 64px;
+}
+.home-copy { grid-area: copy; }
+.home-copy h1 { font: 700 clamp(3.3rem,6.5vw,6.4rem)/.92 "DM Sans",system-ui,sans-serif; letter-spacing: -.075em; overflow-wrap: anywhere; }
+.home-copy p { color: var(--muted); margin: 23px 0 25px; max-width: 35ch; }
+.home-copy .button { padding-inline: 20px; }
+.home-photos { grid-area: photos; position: relative; min-width: 0; padding: 0 13% 26px 0; }
+.hero-cover { height: clamp(330px,38vw,490px); overflow: hidden; border-radius: 5px; background: #e9e2dc; }
+.hero-cover > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.hero-cover img { object-position: 50% 49%; }
+.hero-property {
+  position: absolute; right: 0; bottom: 0; width: min(46%,232px); padding: 8px;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 4px;
+  box-shadow: 0 6px 14px #27201b20; text-decoration: none;
+}
+.hero-property .rotating-frame { aspect-ratio: 1.17; background: #e9e2dc; }
+.hero-property-title { display: grid; gap: 2px; padding: 7px 3px 3px; font-weight: 700; }
+.hero-property-title small { font-size: .875rem; font-weight: 500; }
+.hero-property:hover .hero-property-title { color: var(--accent); }
 
 .catalog { padding-block: 45px 75px; }
 .home .catalog { padding-top: 26px; border-top: 1px solid var(--line); }
@@ -144,10 +160,9 @@ button:disabled { opacity: .55; cursor: wait; }
   .booking-panel .fields { grid-template-columns: 1fr; }
 }
 @media(max-width: 800px) {
-  .home-intro { gap: 26px; }
-  .home-copy h1 { font-size: clamp(2.8rem,8vw,4.3rem); }
-  .home-photos { grid-template-columns: 1fr; }
-  .home-photos > .rotating-frame:nth-child(2) { display: none; }
+  .home-intro { gap: 31px; }
+  .home-copy h1 { font-size: clamp(2.6rem,7.1vw,4.2rem); }
+  .hero-cover { height: clamp(290px,54vw,400px); }
   .apartment-grid { grid-template-columns: repeat(2,1fr); }
   .apartment-layout, .dashboard-grid { grid-template-columns: 1fr; }
   .apartment-layout { grid-template-areas: "media" "booking" "description"; }
@@ -159,10 +174,14 @@ button:disabled { opacity: .55; cursor: wait; }
   header nav { min-height: 62px; }
   .navlinks, footer>div { gap: 15px; }
   .navlinks a, footer a { font-size: .875rem; }
-  .home-intro { grid-template-columns: 1fr; gap: 24px; padding-block: 37px 27px; }
-  .home-copy h1 { font-size: clamp(3.5rem,15vw,5.2rem); }
-  .home-photos { grid-template-columns: 1fr 1fr; gap: 6px; }
-  .home-photos .rotating-frame, .home-photos > img, .home-photos > .rotating-frame:nth-child(2) { display: block; height: min(52vw,245px); }
+  .home-intro {
+    grid-template-columns: 1fr; grid-template-areas: "copy" "photos";
+    gap: 25px; padding-block: 32px 36px;
+  }
+  .home-copy h1 { font-size: clamp(3rem,13vw,5rem); }
+  .home-copy p { margin: 15px 0 19px; }
+  .hero-cover { height: clamp(249px,70vw,320px); }
+  .hero-property-title { font-size: .94rem; }
   .catalog, .section, .apartment-page { padding-block: 29px 48px; }
   .catalog-heading { display: grid; gap: 5px; margin-bottom: 11px; }
   .category-nav { column-gap: 14px; row-gap: 0; }
@@ -227,7 +246,7 @@ button.gallery-thumb[aria-current="true"] { border-color: var(--accent); }
 }
 .rotating-frame img.rotation-visible { opacity: 1; }
 .home-photos .rotation-button {
-  position: absolute; right: 10px; bottom: 10px;
+  position: absolute; left: 10px; bottom: 36px;
   color: var(--ink); background: var(--paper); border-color: var(--line);
   font-size: .875rem; padding-inline: 11px;
 }

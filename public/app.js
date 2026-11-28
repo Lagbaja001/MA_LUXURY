@@ -114,10 +114,14 @@ function catalog() {
   const featuredPhotos = [0,1,2,8,15,11].map(index=>sourcePhotos[index]).filter(Boolean);
   main.classList.toggle('home',home);
   main.innerHTML = (home ? `<section class="frame home-intro">
-    <div class="home-copy"><h1>Serviced<br>apartments</h1><p>Studios, two-bedroom and three-bedroom stays.</p>
-    <a class="button" href="/stays">Browse apartments</a></div>
+    <div class="home-copy">
+      <h1>Find your<br>apartment.</h1>
+      <p>Browse MA Luxury’s serviced apartments, from studios to three-bedroom stays.</p>
+      <a class="button" href="/stays">Browse apartments</a>
+    </div>
     <div class="home-photos" id="home-photos">
-      ${featuredPhotos.length>1 ? `${rotatingPhoto(featuredPhotos,0,'Countryside Max interior',true)}${rotatingPhoto(featuredPhotos,1,'Countryside Max interior')}${photoRotationButton}` : photo(featured,'fetchpriority="high"')}
+      <div class="hero-cover">${featuredPhotos.length>1 ? rotatingPhoto(featuredPhotos,0,'Countryside Max interior',true) : photo(featured,'fetchpriority="high"')}</div>
+      ${featuredPhotos.length>1 ? `<a class="hero-property" href="/apartment/countryside-max">${rotatingPhoto(featuredPhotos,1,'Countryside Max interior')}<span class="hero-property-title">Countryside Max<small>Three bedrooms</small></span></a>${photoRotationButton}` : ''}
     </div>
   </section>` : '') + renderCatalog(home);
   if (home) wirePhotoRotation(document.getElementById('home-photos'),featuredPhotos,'Countryside Max interior',2);
