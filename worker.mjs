@@ -1,5 +1,5 @@
 import { apartmentTypes, legacyRooms, rooms } from './rooms.mjs';
-import { assets, qrMatrix } from './assets.mjs';
+import { assets, clips, qrMatrix } from './assets.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), {status}); };
@@ -34,12 +34,38 @@ const conflictingRooms = room => allRooms.filter(other =>
   other.resources.some(resource => room.resources.includes(resource))
 ).map(other => other.id);
 const placeholders = values => values.map(() => '?').join(',');
+function serveClip(request, encoded) {
+  const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
+  const headers = new Headers({
+    'Content-Type':'video/mp4',
+    'Accept-Ranges':'bytes',
+    'Cache-Control':'private, max-age=300',
+    'Content-Length':String(bytes.length)
+  });
+  if (request.method === 'HEAD') return new Response(null,{headers});
+  const range = request.headers.get('Range');
+  if (!range) return new Response(bytes,{headers});
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+  const start = match?.[1] ? Number(match[1]) : Math.max(0,bytes.length-Number(match?.[2]));
+  const end = match?.[1] && match?.[2] ? Math.min(Number(match[2]),bytes.length-1) : bytes.length-1;
+  if (!match || !Number.isSafeInteger(start) || start > end) {
+    headers.set('Content-Range','bytes */'+bytes.length);
+    headers.delete('Content-Length');
+    return new Response(null,{status:416,headers});
+  }
+  headers.set('Content-Range',`bytes ${start}-${end}/${bytes.length}`);
+  headers.set('Content-Length',String(end-start+1));
+  return new Response(bytes.subarray(start,end+1),{status:206,headers});
+}
 const categories = {'guest':['Cleanliness','Amenities','Noise','Other'], 'staff':['Damage','Maintenance','Supplies','Other']};
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     try {
+      if (['GET','HEAD'].includes(request.method) && Object.hasOwn(clips,url.pathname)) {
+        return serveClip(request,clips[url.pathname]);
+      }
       if (request.method === 'GET' && Object.hasOwn(assets, url.pathname)) {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
@@ -59,7 +85,14 @@ export default {
 async function api(request, env, url) {
   const path = url.pathname;
   const get = request.method === 'GET';
-  if (get && path === '/api/rooms') return json({apartmentTypes,rooms,legacyRooms,today:today(),demo:true});
+  if (get && path === '/api/rooms') return json({
+    apartmentTypes,
+    rooms:rooms.map(room => {
+      const video = '/previews/'+room.id+'.mp4';
+      return Object.hasOwn(clips,video) ? {...room,video} : room;
+    }),
+    legacyRooms,today:today(),demo:true
+  });
   const stmt = (sql, ...args) => env.DB.prepare(sql).bind(...args);
   const all = async (sql, ...args) => (await stmt(sql, ...args).all()).results;
   const session = request.headers.get('Cookie')?.match(/(?:^|; )me_session=([a-f0-9]{64})(?:;|$)/)?.[1];

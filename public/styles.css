@@ -54,3 +54,7 @@ header nav{min-height:78px}
 .related-layouts{margin:20px 0 24px}
 .related-layouts>div{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
 .related-layouts .button{font-size:.875rem}
+.walkthrough{margin:18px 0 0;background:var(--white);border:1px solid var(--line);border-radius:11px;overflow:hidden}
+.walkthrough figcaption{display:grid;gap:4px;padding:14px 17px}
+.walkthrough figcaption span{font-size:.9rem;color:var(--dim)}
+.walkthrough video{display:block;margin:0;width:100%;height:clamp(270px,38vw,430px);background:#14211b;object-fit:contain}

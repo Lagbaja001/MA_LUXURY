@@ -61,7 +61,7 @@ function catalog() {
   const tabs = [{id:'',label:'All apartments'},...apartmentTypes];
   const filter = type => `${path}${type ? '?type='+type : ''}#apartments`;
   main.innerHTML = hero + `<section id="apartments" class="frame section">
-    <div class="section-title"><div><h2>Explore the apartments</h2><p class="muted">Apartment photos are illustrative. Rates are pending.</p></div></div>
+    <div class="section-title"><div><h2>Explore the apartments</h2><p class="muted">Photos are illustrative. Preview videos are temporarily assigned. Rates are pending.</p></div></div>
     <nav class="category-nav" aria-label="Apartment types">${tabs.map(type=>`<a href="${filter(type.id)}" ${selected===type.id?'aria-current="true"':''}>${esc(type.label)}</a>`).join('')}</nav>
     ${apartmentTypes.filter(type => !selected || type.id === selected).map(type => `<section class="apartment-category" aria-labelledby="category-${type.id}">
       <h3 id="category-${type.id}">${esc(type.label)}</h3>
@@ -76,7 +76,7 @@ function apartment(room) {
     : user.role !== 'guest' ? '<p>Use a guest account to book an apartment.</p>'
     : form('book',`<div class="fields">${input('Check-in','arrival','date',`min="${today}"`)}${input('Checkout','departure','date',`min="${today}"`)}</div><p class="muted">Preview reservation · Rates pending</p>`,'Reserve apartment');
   const related = room.group ? rooms.filter(other => other.group === room.group && other.id !== room.id) : [];
-  main.innerHTML = `<section class="frame section"><a class="back" href="/stays">All apartments</a><div class="detail"><div><img class="detail-image" src="${image(room,1200)}" alt="Illustrative apartment interior">${room.video ? `<video controls playsinline preload="metadata" src="${esc(room.video)}"></video>` : ''}</div><div><p class="eyebrow">${esc(typeLabel(room.type))}</p><h1>${esc(room.name)}</h1><p>${esc(room.description ?? 'A listing from the earlier preview.')}</p><p>${capacity(room)}</p>
+  main.innerHTML = `<section class="frame section"><a class="back" href="/stays">All apartments</a><div class="detail"><div><img class="detail-image" src="${image(room,1200)}" alt="Illustrative apartment interior">${room.video ? `<figure class="walkthrough" aria-labelledby="walkthrough-title"><figcaption><strong id="walkthrough-title">Sample walkthrough</strong><span>Temporary pairing for this preview.</span></figcaption><video controls playsinline preload="metadata" aria-label="Sample apartment walkthrough" src="${esc(room.video)}"></video></figure>` : ''}</div><div><p class="eyebrow">${esc(typeLabel(room.type))}</p><h1>${esc(room.name)}</h1><p>${esc(room.description ?? 'A listing from the earlier preview.')}</p><p>${capacity(room)}</p>
     ${related.length ? `<div class="related-layouts"><strong>Other configurations</strong><div>${related.map(other => `<a class="button outline" href="/apartment/${other.id}">${esc(other.name)}</a>`).join('')}</div></div>` : ''}
     <section class="panel"><h2>Reserve your stay</h2>${booking}</section></div></div></section>`;
   wire('book', async data => { await api('bookings',{...data,room:room.id}); location.href='/account?booked=1'; });
