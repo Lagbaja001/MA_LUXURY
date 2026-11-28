@@ -54,8 +54,9 @@ button:disabled { opacity: .55; cursor: wait; }
 .home-intro { display: grid; grid-template-columns: minmax(0,.82fr) minmax(0,1.18fr); gap: clamp(30px, 6vw, 98px); align-items: center; padding-block: 46px 52px; }
 .home-copy h1 { font-size: clamp(3.7rem, 8.1vw, 7.6rem); }
 .home-copy p { color: var(--muted); margin: 18px 0 25px; }
-.home-photos { display: grid; grid-template-columns: 1.08fr .92fr; gap: 10px; }
-.home-photos img { display: block; width: 100%; height: clamp(295px, 37vw, 470px); object-fit: cover; object-position: 50% 57%; background: #e9e2dc; }
+.home-photos { position: relative; display: grid; grid-template-columns: 1.08fr .92fr; gap: 10px; }
+.home-photos .rotating-frame, .home-photos > img { width: 100%; height: clamp(295px, 37vw, 470px); background: #e9e2dc; }
+.home-photos img { display: block; object-fit: cover; object-position: 50% 57%; }
 
 .catalog { padding-block: 45px 75px; }
 .home .catalog { padding-top: 26px; border-top: 1px solid var(--line); }
@@ -146,7 +147,7 @@ button:disabled { opacity: .55; cursor: wait; }
   .home-intro { gap: 26px; }
   .home-copy h1 { font-size: clamp(2.8rem,8vw,4.3rem); }
   .home-photos { grid-template-columns: 1fr; }
-  .home-photos img:nth-child(2) { display: none; }
+  .home-photos > .rotating-frame:nth-child(2) { display: none; }
   .apartment-grid { grid-template-columns: repeat(2,1fr); }
   .apartment-layout, .dashboard-grid { grid-template-columns: 1fr; }
   .apartment-layout { grid-template-areas: "media" "booking" "description"; }
@@ -161,7 +162,7 @@ button:disabled { opacity: .55; cursor: wait; }
   .home-intro { grid-template-columns: 1fr; gap: 24px; padding-block: 37px 27px; }
   .home-copy h1 { font-size: clamp(3.5rem,15vw,5.2rem); }
   .home-photos { grid-template-columns: 1fr 1fr; gap: 6px; }
-  .home-photos img, .home-photos img:nth-child(2) { display: block; height: min(52vw,245px); }
+  .home-photos .rotating-frame, .home-photos > img, .home-photos > .rotating-frame:nth-child(2) { display: block; height: min(52vw,245px); }
   .catalog, .section, .apartment-page { padding-block: 29px 48px; }
   .catalog-heading { display: grid; gap: 5px; margin-bottom: 11px; }
   .category-nav { column-gap: 14px; row-gap: 0; }
@@ -216,4 +217,24 @@ button.gallery-thumb[aria-current="true"] { border-color: var(--accent); }
   .property-mosaic { height: clamp(210px,63vw,300px); gap: 4px; }
   .media-actions button { flex: 1; padding-inline: 10px; font-size: .9rem; }
   .gallery-image,.tour-video { height: 56dvh; }
+}
+
+
+.rotating-frame { display: block; position: relative; overflow: hidden; width: 100%; height: 100%; }
+.rotating-frame img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  opacity: 0; transition: opacity 650ms ease;
+}
+.rotating-frame img.rotation-visible { opacity: 1; }
+.home-photos .rotation-button {
+  position: absolute; right: 10px; bottom: 10px;
+  color: var(--ink); background: var(--paper); border-color: var(--line);
+  font-size: .875rem; padding-inline: 11px;
+}
+.media-actions .rotation-button { margin-inline-start: auto; }
+@media(max-width:560px) {
+  .media-actions .rotation-button { margin-inline-start: 0; }
+}
+@media(prefers-reduced-motion: reduce) {
+  .rotating-frame img { transition: none; }
 }

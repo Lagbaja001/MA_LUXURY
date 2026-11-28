@@ -39,6 +39,67 @@ const options = () => rooms.map(r => `<option value="${r.id}">${esc(r.name)} · 
 const photo = (room, attributes = '') => room?.photo
   ? `<img src="${esc(room.photo)}" alt="${room.gallery?.length ? esc(room.name)+' interior' : 'Interior from a temporarily assigned property video'}" ${attributes}>`
   : '';
+const roomPhotos = room => [room.photo,...(room.gallery ?? [])].filter(Boolean);
+const photoRotationButton = '<button type="button" class="outline rotation-button" data-rotation-button>Pause photos</button>';
+function rotatingPhoto(photos, index, label, priority=false) {
+  return `<span class="rotating-frame" data-rotation-index="${index}">
+    <img class="rotation-visible" src="${esc(photos[index])}" alt="${esc(label)}" ${priority ? 'fetchpriority="high"' : ''}>
+    <img alt="">
+  </span>`;
+}
+function wirePhotoRotation(stage, photos, label, step=1) {
+  if (!stage || photos.length < 2) return;
+  const frames = [...stage.querySelectorAll('[data-rotation-index]')];
+  const button = stage.querySelector('[data-rotation-button]');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let timer;
+  let loading = false;
+  let generation = 0;
+
+  async function advance() {
+    if (loading || document.hidden || document.querySelector('dialog[open]')) return;
+    loading = true;
+    const started = generation;
+    try {
+      const swaps = await Promise.all(frames.map(async frame => {
+        const index = (Number(frame.dataset.rotationIndex)+step)%photos.length;
+        const previous = frame.querySelector('.rotation-visible');
+        const next = frame.querySelector('img:not(.rotation-visible)');
+        next.src = photos[index];
+        await next.decode();
+        return {frame,index,previous,next};
+      }));
+      if (!timer || generation !== started || document.hidden || document.querySelector('dialog[open]')) return;
+      for (const {frame,index,previous,next} of swaps) {
+        next.alt = label;
+        previous.alt = '';
+        next.classList.add('rotation-visible');
+        previous.classList.remove('rotation-visible');
+        frame.dataset.rotationIndex = index;
+        const tile = frame.closest('[data-open-photo]');
+        if (tile) {
+          tile.dataset.openPhoto = index;
+          tile.setAttribute('aria-label',`Open ${label} ${index+1}`);
+        }
+      }
+    } catch {
+      // Preserve the current photo if the next one fails to load.
+    } finally {
+      loading = false;
+    }
+  }
+
+  function setPlaying(playing) {
+    generation++;
+    clearInterval(timer);
+    timer = playing ? setInterval(advance,6000) : undefined;
+    button.textContent = playing ? 'Pause photos' : 'Play photos';
+  }
+
+  button.addEventListener('click',()=>setPlaying(!timer));
+  reducedMotion.addEventListener('change',event=>setPlaying(!event.matches));
+  setPlaying(!reducedMotion.matches);
+}
 const listing = (room, eager) => `<article class="apartment-card">
   <a class="listing-link" href="/apartment/${room.id}">
     <div class="card-image">${photo(room,eager?'':'loading="lazy"')}</div>
@@ -49,15 +110,17 @@ const listing = (room, eager) => `<article class="apartment-card">
 function catalog() {
   const home = path === '/';
   const featured = roomFor('countryside-max');
+  const sourcePhotos = roomPhotos(featured);
+  const featuredPhotos = [0,1,2,8,15,11].map(index=>sourcePhotos[index]).filter(Boolean);
   main.classList.toggle('home',home);
   main.innerHTML = (home ? `<section class="frame home-intro">
     <div class="home-copy"><h1>Serviced<br>apartments</h1><p>Studios, two-bedroom and three-bedroom stays.</p>
     <a class="button" href="/stays">Browse apartments</a></div>
-    <div class="home-photos">
-      ${photo(featured,'fetchpriority="high"')}
-      ${photo({...featured,photo:featured.gallery[0] ?? featured.photo})}
+    <div class="home-photos" id="home-photos">
+      ${featuredPhotos.length>1 ? `${rotatingPhoto(featuredPhotos,0,'Countryside Max interior',true)}${rotatingPhoto(featuredPhotos,1,'Countryside Max interior')}${photoRotationButton}` : photo(featured,'fetchpriority="high"')}
     </div>
   </section>` : '') + renderCatalog(home);
+  if (home) wirePhotoRotation(document.getElementById('home-photos'),featuredPhotos,'Countryside Max interior',2);
 }
 function renderCatalog(home) {
   const selected = apartmentTypes.some(type => type.id === params.get('type')) ? params.get('type') : '';
@@ -77,11 +140,11 @@ function renderCatalog(home) {
 function signInLink(label='Sign in') { return `<a class="button" href="/account?next=${encodeURIComponent(path)}">${label}</a>`; }
 function propertyMedia(room) {
   const name = esc(room.name);
-  const photos = [room.photo,...room.gallery].filter(Boolean);
+  const photos = roomPhotos(room);
   const gallery = photos.map((src,index) => `<button type="button" class="gallery-thumb" data-photo="${index}" aria-label="View photo ${index+1}"><img src="${esc(src)}" alt="" loading="lazy"></button>`).join('');
   return `<section class="apartment-media property-media" aria-label="${name} photos and video">
-    <div class="property-mosaic">${photos.slice(0,3).map((src,index)=>`<button type="button" class="photo-tile" data-open-photo="${index}" aria-label="Open ${name} photo ${index+1}"><img src="${esc(src)}" alt="" ${index===0?'fetchpriority="high"':''}></button>`).join('')}</div>
-    <div class="media-actions"><button type="button" class="outline" data-open-photo="0">View all ${photos.length} photos</button>${room.video ? '<button type="button" id="open-tour">Video tour</button>' : ''}</div>
+    <div class="property-mosaic">${photos.slice(0,3).map((_,index)=>`<button type="button" class="photo-tile" data-open-photo="${index}" aria-label="Open ${name} photo ${index+1}">${rotatingPhoto(photos,index,room.name+' interior',index===0)}</button>`).join('')}</div>
+    <div class="media-actions"><button type="button" class="outline" data-open-photo="0">View all ${photos.length} photos</button>${room.video ? '<button type="button" id="open-tour">Video tour</button>' : ''}${photoRotationButton}</div>
     <dialog id="property-gallery" class="property-dialog" aria-labelledby="gallery-heading">
       <div class="dialog-bar"><h2 id="gallery-heading">${name} photos</h2><form method="dialog"><button class="outline">Close</button></form></div>
       <img id="gallery-image" class="gallery-image" alt="">
@@ -95,7 +158,8 @@ function propertyMedia(room) {
   </section>`;
 }
 function wirePropertyMedia(room) {
-  const photos = [room.photo,...room.gallery].filter(Boolean);
+  const photos = roomPhotos(room);
+  wirePhotoRotation(main.querySelector('.property-media'),photos,room.name+' interior',Math.min(3,photos.length-1));
   const dialog = document.getElementById('property-gallery');
   const image = document.getElementById('gallery-image');
   const count = document.getElementById('photo-count');
