@@ -5,9 +5,9 @@ export const apartmentTypes = [
 ];
 
 const layouts = {
-  'three-bedroom': {bedrooms:3, image:'photo-1600210492486-724fe5c67fb0'},
-  'two-bedroom': {bedrooms:2, image:'photo-1600607687939-ce8a6c25118c'},
-  studio: {bedrooms:0, image:'photo-1616486338812-3dadae4b4ace'}
+  'three-bedroom': {bedrooms:3},
+  'two-bedroom': {bedrooms:2},
+  studio: {bedrooms:0}
 };
 
 function convertible(id, name) {

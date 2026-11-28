@@ -1,13 +1,11 @@
 const main = document.querySelector('main');
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
-const image = (room, width=820) => `https://images.unsplash.com/${room.image}?auto=format&fit=crop&w=${width}&q=80`;
 const path = location.pathname.replace(/\/$/,'') || '/';
 const params = new URLSearchParams(location.search);
 let apartmentTypes, rooms, legacyRooms, today, user;
 const roomFor = id => rooms.find(room => room.id === id) ?? legacyRooms.find(room => room.id === id);
 const roomName = id => roomFor(id)?.name ?? id;
 const typeLabel = id => apartmentTypes.find(type => type.id === id)?.label ?? id;
-const capacity = room => room.bedrooms ? room.bedrooms+' bedrooms' : 'Open plan';
 async function api(path,data) {
   const result = await fetch('/api/'+path, data === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const body = await result.json();
@@ -38,34 +36,40 @@ const note = '<p class="notice" role="status" aria-live="polite"></p>';
 const input = (label,name,type='text',extra='') => `<label>${label}<input name="${name}" type="${type}" required ${extra}></label>`;
 const form = (id,content,action) => `<form id="${id}" class="form">${content}<button>${action}</button>${note}</form>`;
 const options = () => rooms.map(r => `<option value="${r.id}">${esc(r.name)} · ${esc(typeLabel(r.type))}</option>`).join('');
-const listing = room => `<article class="card apartment-card">
-  <a class="card-image" href="/apartment/${room.id}" aria-label="View ${esc(room.name)}">
-    <img loading="lazy" src="${image(room)}" alt="Illustrative apartment interior">
-    <span class="type-label">${esc(typeLabel(room.type))}</span>
+const photo = (room, attributes = '') => room?.photo
+  ? `<img src="${esc(room.photo)}" alt="Interior from a temporarily assigned property video" ${attributes}>`
+  : '';
+const listing = (room, eager) => `<article class="apartment-card">
+  <a class="listing-link" href="/apartment/${room.id}">
+    <div class="card-image">${photo(room,eager?'':'loading="lazy"')}</div>
+    <div class="listing-caption"><h3>${esc(room.name)}</h3></div>
+    <p>${room.group ? 'Convertible layout' : 'Standalone apartment'}</p>
   </a>
-  <div class="card-content">
-    <h3>${esc(room.name)}</h3>
-    <p class="capacity">${room.group ? 'Convertible apartment' : 'Standalone apartment'}</p>
-    <p class="card-description">${esc(room.description)}</p>
-    <div class="spread"><a class="button outline" href="/apartment/${room.id}">View apartment</a></div>
-  </div>
 </article>`;
 function catalog() {
-  const hero = path === '/' ? `<section class="hero"><div class="frame"><div class="hero-content">
-    <p class="eyebrow">ME Luxury Serviced Apartments</p>
-    <h1>Space to<br><em>settle in.</em></h1>
-    <p>Find a private apartment for a weekend away, a work trip, or time with family.</p>
-    <a class="button" href="#apartments">Explore apartments</a>
-  </div></div></section>` : '';
+  const home = path === '/';
+  main.classList.toggle('home',home);
+  main.innerHTML = (home ? `<section class="frame home-intro">
+    <div class="home-copy"><h1>Serviced<br>apartments</h1><p>Studios, two-bedroom and three-bedroom stays.</p>
+    <a class="button" href="/stays">Browse apartments</a></div>
+    <div class="home-photos">
+      ${photo(roomFor('westmont-max'),'fetchpriority="high"')}
+      ${photo(roomFor('derry-studio'))}
+    </div>
+  </section>` : '') + renderCatalog(home);
+}
+function renderCatalog(home) {
   const selected = apartmentTypes.some(type => type.id === params.get('type')) ? params.get('type') : '';
-  const tabs = [{id:'',label:'All apartments'},...apartmentTypes];
-  const filter = type => `${path}${type ? '?type='+type : ''}#apartments`;
-  main.innerHTML = hero + `<section id="apartments" class="frame section">
-    <div class="section-title"><div><h2>Explore the apartments</h2><p class="muted">Photos are illustrative. Preview videos are temporarily assigned. Rates are pending.</p></div></div>
+  const tabs = [{id:'',label:'All'},...apartmentTypes];
+  const filter = type => `/stays${type ? '?type='+type : ''}`;
+  const heading = home ? 'h2' : 'h1';
+  const categoryHeading = home ? 'h3' : 'h2';
+  return `<section id="apartments" class="frame catalog">
+    <div class="catalog-heading"><${heading}>Apartments</${heading}><p>Photos and videos are temporarily assigned.</p></div>
     <nav class="category-nav" aria-label="Apartment types">${tabs.map(type=>`<a href="${filter(type.id)}" ${selected===type.id?'aria-current="true"':''}>${esc(type.label)}</a>`).join('')}</nav>
-    ${apartmentTypes.filter(type => !selected || type.id === selected).map(type => `<section class="apartment-category" aria-labelledby="category-${type.id}">
-      <h3 id="category-${type.id}">${esc(type.label)}</h3>
-      <div class="grid apartment-grid">${rooms.filter(room => room.type === type.id).map(listing).join('')}</div>
+    ${apartmentTypes.filter(type => !selected || type.id === selected).map((type,index) => `<section class="apartment-category" aria-labelledby="category-${type.id}">
+      <${categoryHeading} id="category-${type.id}">${esc(type.label)}</${categoryHeading}>
+      <div class="apartment-grid">${rooms.filter(room => room.type === type.id).map((room,i)=>listing(room,!home && index===0 && i<2)).join('')}</div>
     </section>`).join('')}
   </section>`;
 }
@@ -76,9 +80,36 @@ function apartment(room) {
     : user.role !== 'guest' ? '<p>Use a guest account to book an apartment.</p>'
     : form('book',`<div class="fields">${input('Check-in','arrival','date',`min="${today}"`)}${input('Checkout','departure','date',`min="${today}"`)}</div><p class="muted">Preview reservation · Rates pending</p>`,'Reserve apartment');
   const related = room.group ? rooms.filter(other => other.group === room.group && other.id !== room.id) : [];
-  main.innerHTML = `<section class="frame section"><a class="back" href="/stays">All apartments</a><div class="detail"><div><img class="detail-image" src="${image(room,1200)}" alt="Illustrative apartment interior">${room.video ? `<figure class="walkthrough" aria-labelledby="walkthrough-title"><figcaption><strong id="walkthrough-title">Sample walkthrough</strong><span>Temporary pairing for this preview.</span></figcaption><video controls playsinline preload="metadata" aria-label="Sample apartment walkthrough" src="${esc(room.video)}"></video></figure>` : ''}</div><div><p class="eyebrow">${esc(typeLabel(room.type))}</p><h1>${esc(room.name)}</h1><p>${esc(room.description ?? 'A listing from the earlier preview.')}</p><p>${capacity(room)}</p>
-    ${related.length ? `<div class="related-layouts"><strong>Other configurations</strong><div>${related.map(other => `<a class="button outline" href="/apartment/${other.id}">${esc(other.name)}</a>`).join('')}</div></div>` : ''}
-    <section class="panel"><h2>Reserve your stay</h2>${booking}</section></div></div></section>`;
+  main.innerHTML = `<section class="frame apartment-page">
+    <a class="back" href="/stays">All apartments</a>
+    <div class="apartment-heading"><h1>${esc(room.name)}</h1><p>${esc(typeLabel(room.type))}${room.group ? ' · Convertible layout' : ''}</p></div>
+    <div class="apartment-layout">
+        ${room.photo || room.video ? `<figure class="apartment-media">
+          <div class="media-stage">
+            ${room.photo ? `<div class="still" id="apartment-still">${photo(room,'fetchpriority="high"')}</div>` : ''}
+            ${room.video ? `<video id="apartment-video" ${room.photo ? 'hidden' : ''} controls playsinline preload="none" ${room.photo ? `poster="${esc(room.photo)}"` : ''} aria-label="Sample apartment video" src="${esc(room.video)}"></video>` : ''}
+          </div>
+          <figcaption><span>Preview media is temporarily assigned.</span>${room.photo && room.video ? '<button type="button" id="media-toggle" class="outline" aria-controls="apartment-video" aria-expanded="false">Watch sample video</button>' : ''}</figcaption>
+        </figure>` : ''}
+        <div class="apartment-description">
+          <h2>About this apartment</h2><p>${esc(room.description ?? 'A listing from the earlier preview.')}</p>
+          ${related.length ? `<div class="related-layouts"><h3>Other configurations</h3><ul>${related.map(other=>`<li><a href="/apartment/${other.id}"><strong>${esc(other.name)}</strong><span>${esc(typeLabel(other.type))}</span></a></li>`).join('')}</ul></div>` : ''}
+        </div>
+      <aside class="panel booking-panel"><h2>Reserve your stay</h2>${booking}</aside>
+    </div>
+  </section>`;
+  const toggle = document.getElementById('media-toggle');
+  toggle?.addEventListener('click', () => {
+    const video = document.getElementById('apartment-video');
+    const still = document.getElementById('apartment-still');
+    const showVideo = video.hidden;
+    video.hidden = !showVideo;
+    still.hidden = showVideo;
+    toggle.textContent = showVideo ? 'Show photo' : 'Watch sample video';
+    toggle.setAttribute('aria-expanded',String(showVideo));
+    if (showVideo) video.play().catch(()=>{});
+    else video.pause();
+  });
   wire('book', async data => { await api('bookings',{...data,room:room.id}); location.href='/account?booked=1'; });
 }
 function auth(signup=false, title='Your guest account') {
