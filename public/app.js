@@ -37,7 +37,7 @@ const input = (label,name,type='text',extra='') => `<label>${label}<input name="
 const form = (id,content,action) => `<form id="${id}" class="form">${content}<button>${action}</button>${note}</form>`;
 const options = () => rooms.map(r => `<option value="${r.id}">${esc(r.name)} · ${esc(typeLabel(r.type))}</option>`).join('');
 const photo = (room, attributes = '') => room?.photo
-  ? `<img src="${esc(room.photo)}" alt="Interior from a temporarily assigned property video" ${attributes}>`
+  ? `<img src="${esc(room.photo)}" alt="${room.gallery?.length ? esc(room.name)+' interior' : 'Interior from a temporarily assigned property video'}" ${attributes}>`
   : '';
 const listing = (room, eager) => `<article class="apartment-card">
   <a class="listing-link" href="/apartment/${room.id}">
@@ -48,13 +48,14 @@ const listing = (room, eager) => `<article class="apartment-card">
 </article>`;
 function catalog() {
   const home = path === '/';
+  const featured = roomFor('countryside-max');
   main.classList.toggle('home',home);
   main.innerHTML = (home ? `<section class="frame home-intro">
     <div class="home-copy"><h1>Serviced<br>apartments</h1><p>Studios, two-bedroom and three-bedroom stays.</p>
     <a class="button" href="/stays">Browse apartments</a></div>
     <div class="home-photos">
-      ${photo(roomFor('westmont-max'),'fetchpriority="high"')}
-      ${photo(roomFor('derry-studio'))}
+      ${photo(featured,'fetchpriority="high"')}
+      ${photo({...featured,photo:featured.gallery[0] ?? featured.photo})}
     </div>
   </section>` : '') + renderCatalog(home);
 }
@@ -65,7 +66,7 @@ function renderCatalog(home) {
   const heading = home ? 'h2' : 'h1';
   const categoryHeading = home ? 'h3' : 'h2';
   return `<section id="apartments" class="frame catalog">
-    <div class="catalog-heading"><${heading}>Apartments</${heading}><p>Photos and videos are temporarily assigned.</p></div>
+    <div class="catalog-heading"><${heading}>Apartments</${heading}><p>Some photos and videos are temporarily assigned.</p></div>
     <nav class="category-nav" aria-label="Apartment types">${tabs.map(type=>`<a href="${filter(type.id)}" ${selected===type.id?'aria-current="true"':''}>${esc(type.label)}</a>`).join('')}</nav>
     ${apartmentTypes.filter(type => !selected || type.id === selected).map((type,index) => `<section class="apartment-category" aria-labelledby="category-${type.id}">
       <${categoryHeading} id="category-${type.id}">${esc(type.label)}</${categoryHeading}>
@@ -74,6 +75,64 @@ function renderCatalog(home) {
   </section>`;
 }
 function signInLink(label='Sign in') { return `<a class="button" href="/account?next=${encodeURIComponent(path)}">${label}</a>`; }
+function propertyMedia(room) {
+  const name = esc(room.name);
+  const photos = [room.photo,...room.gallery].filter(Boolean);
+  const gallery = photos.map((src,index) => `<button type="button" class="gallery-thumb" data-photo="${index}" aria-label="View photo ${index+1}"><img src="${esc(src)}" alt="" loading="lazy"></button>`).join('');
+  return `<section class="apartment-media property-media" aria-label="${name} photos and video">
+    <div class="property-mosaic">${photos.slice(0,3).map((src,index)=>`<button type="button" class="photo-tile" data-open-photo="${index}" aria-label="Open ${name} photo ${index+1}"><img src="${esc(src)}" alt="" ${index===0?'fetchpriority="high"':''}></button>`).join('')}</div>
+    <div class="media-actions"><button type="button" class="outline" data-open-photo="0">View all ${photos.length} photos</button>${room.video ? '<button type="button" id="open-tour">Video tour</button>' : ''}</div>
+    <dialog id="property-gallery" class="property-dialog" aria-labelledby="gallery-heading">
+      <div class="dialog-bar"><h2 id="gallery-heading">${name} photos</h2><form method="dialog"><button class="outline">Close</button></form></div>
+      <img id="gallery-image" class="gallery-image" alt="">
+      <div class="gallery-controls"><button type="button" class="outline" id="previous-photo">Previous</button><span id="photo-count" aria-live="polite"></span><button type="button" class="outline" id="next-photo">Next</button></div>
+      <div class="gallery-thumbs">${gallery}</div>
+    </dialog>
+    ${room.video ? `<dialog id="property-tour" class="property-dialog" aria-labelledby="tour-heading">
+      <div class="dialog-bar"><h2 id="tour-heading">${name} video tour</h2><form method="dialog"><button class="outline">Close</button></form></div>
+      <video id="tour-video" class="tour-video" src="${esc(room.video)}" poster="${esc(room.photo ?? '')}" controls playsinline muted preload="none" aria-label="${name} silent video tour"></video>
+    </dialog>` : ''}
+  </section>`;
+}
+function wirePropertyMedia(room) {
+  const photos = [room.photo,...room.gallery].filter(Boolean);
+  const dialog = document.getElementById('property-gallery');
+  const image = document.getElementById('gallery-image');
+  const count = document.getElementById('photo-count');
+  const thumbs = [...dialog.querySelectorAll('[data-photo]')];
+  let index = 0;
+  function show(next) {
+    index = (next+photos.length)%photos.length;
+    image.src = photos[index];
+    image.alt = `${room.name} photo ${index+1}`;
+    count.textContent = `${index+1} of ${photos.length}`;
+    thumbs.forEach((item,i)=>item.setAttribute('aria-current',String(i===index)));
+  }
+  for (const button of main.querySelectorAll('[data-open-photo]')) {
+    button.addEventListener('click',()=>{
+      show(Number(button.dataset.openPhoto));
+      dialog.showModal();
+    });
+  }
+  thumbs.forEach((button,i)=>button.addEventListener('click',()=>show(i)));
+  document.getElementById('previous-photo').onclick=()=>show(index-1);
+  document.getElementById('next-photo').onclick=()=>show(index+1);
+  dialog.addEventListener('keydown',event=>{
+    if (event.key==='ArrowLeft' || event.key==='ArrowRight') {
+      event.preventDefault();
+      show(index+(event.key==='ArrowRight'?1:-1));
+    }
+  });
+  const tour = document.getElementById('property-tour');
+  if (tour) {
+    const video = document.getElementById('tour-video');
+    document.getElementById('open-tour').onclick=()=>{
+      tour.showModal();
+      video.play().catch(()=>{});
+    };
+    tour.addEventListener('close',()=>video.pause());
+  }
+}
 function apartment(room) {
   const booking = room.retired ? '<p>This preview apartment has been retired.</p>'
     : !user ? signInLink('Sign in to book')
@@ -84,7 +143,7 @@ function apartment(room) {
     <a class="back" href="/stays">All apartments</a>
     <div class="apartment-heading"><h1>${esc(room.name)}</h1><p>${esc(typeLabel(room.type))}${room.group ? ' · Convertible layout' : ''}</p></div>
     <div class="apartment-layout">
-        ${room.photo || room.video ? `<figure class="apartment-media">
+        ${room.gallery?.length ? propertyMedia(room) : room.photo || room.video ? `<figure class="apartment-media">
           <div class="media-stage">
             ${room.photo ? `<div class="still" id="apartment-still">${photo(room,'fetchpriority="high"')}</div>` : ''}
             ${room.video ? `<video id="apartment-video" ${room.photo ? 'hidden' : ''} controls playsinline preload="none" ${room.photo ? `poster="${esc(room.photo)}"` : ''} aria-label="Sample apartment video" src="${esc(room.video)}"></video>` : ''}
@@ -98,6 +157,7 @@ function apartment(room) {
       <aside class="panel booking-panel"><h2>Reserve your stay</h2>${booking}</aside>
     </div>
   </section>`;
+  if (room.gallery?.length) wirePropertyMedia(room);
   const toggle = document.getElementById('media-toggle');
   toggle?.addEventListener('click', () => {
     const video = document.getElementById('apartment-video');
@@ -186,7 +246,7 @@ async function owner() {
     const endpoint = '/api/qr?room='+room;
     const card = document.querySelector('#qr-card');
     card.dataset.room=room;
-    card.innerHTML=`<h3>${esc(roomName(room))} · ${room}</h3><p>Scan to extend your stay or report an issue.</p><img src="${endpoint}" alt="QR code for apartment ${room}"><p><a href="${esc(link)}">${esc(link)}</a></p><a class="outline button" href="${endpoint}" download="me-luxury-room-${room}.svg">Download QR</a> <button type="button" class="outline" id="print">Print card</button>`;
+    card.innerHTML=`<h3>${esc(roomName(room))} · ${room}</h3><p>Scan to extend your stay or report an issue.</p><img src="${endpoint}" alt="QR code for apartment ${room}"><p><a href="${esc(link)}">${esc(link)}</a></p><a class="outline button" href="${endpoint}" download="ma-luxury-room-${room}.svg">Download QR</a> <button type="button" class="outline" id="print">Print card</button>`;
     document.querySelector('#print').onclick=()=>window.print();
   };
   wire('qr',({room})=>showQR(room));

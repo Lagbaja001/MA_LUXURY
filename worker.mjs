@@ -92,7 +92,13 @@ async function api(request, env, url) {
     rooms:rooms.map(room => {
       const video = '/previews/'+room.id+'.mp4';
       const photo = '/previews/'+room.id+'.jpg';
-      return {...room, video:Object.hasOwn(media,video) ? video : null, photo:Object.hasOwn(media,photo) ? photo : null};
+      const gallery = Object.keys(media).filter(path => path.startsWith('/previews/'+room.id+'-photo-')).sort();
+      return {
+        ...room,
+        video:Object.hasOwn(media,video) ? video : null,
+        photo:Object.hasOwn(media,photo) ? photo : null,
+        gallery
+      };
     }),
     legacyRooms,today:today(),demo:true
   });

@@ -50,6 +50,6 @@ if (process.env.ME_TEST !== '1') {
   createServer((req,res)=>handler(req,res).catch(error=>{
     console.error(error);
     res.writeHead(500).end();
-  })).listen(port,'127.0.0.1',()=>console.log(`ME Luxury running at http://localhost:${port}`));
+  })).listen(port,'127.0.0.1',()=>console.log(`MA Luxury running at http://localhost:${port}`));
 }
 export const fetchLocal = request => worker.fetch(request,{...process.env,DB});
