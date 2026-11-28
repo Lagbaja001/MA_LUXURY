@@ -100,11 +100,13 @@ function wirePhotoRotation(stage, photos, label, step=1) {
   reducedMotion.addEventListener('change',event=>setPlaying(!event.matches));
   setPlaying(!reducedMotion.matches);
 }
-const listing = (room, eager) => `<article class="apartment-card">
+const listing = (room, eager, heading) => `<article class="apartment-card">
   <a class="listing-link" href="/apartment/${room.id}">
     <div class="card-image">${photo(room,eager?'':'loading="lazy"')}</div>
-    <div class="listing-caption"><h3>${esc(room.name)}</h3></div>
-    <p>${room.group ? 'Convertible layout' : 'Standalone apartment'}</p>
+    <div class="listing-caption">
+      <${heading}>${esc(room.name)}</${heading}>
+      <p>${room.group ? 'Convertible layout' : 'Standalone apartment'}</p>
+    </div>
   </a>
 </article>`;
 function catalog() {
@@ -132,12 +134,14 @@ function renderCatalog(home) {
   const filter = type => `/stays${type ? '?type='+type : ''}`;
   const heading = home ? 'h2' : 'h1';
   const categoryHeading = home ? 'h3' : 'h2';
+  const listingHeading = selected ? 'h2' : home ? 'h4' : 'h3';
+  const selectedLabel = selected ? typeLabel(selected) : 'Apartments';
   return `<section id="apartments" class="frame catalog">
-    <div class="catalog-heading"><${heading}>Apartments</${heading}><p>Some photos and videos are temporarily assigned.</p></div>
+    <div class="catalog-heading"><${heading}>${esc(selectedLabel)}</${heading}><p>Some photos and videos are temporarily assigned.</p></div>
     <nav class="category-nav" aria-label="Apartment types">${tabs.map(type=>`<a href="${filter(type.id)}" ${selected===type.id?'aria-current="true"':''}>${esc(type.label)}</a>`).join('')}</nav>
-    ${apartmentTypes.filter(type => !selected || type.id === selected).map((type,index) => `<section class="apartment-category" aria-labelledby="category-${type.id}">
-      <${categoryHeading} id="category-${type.id}">${esc(type.label)}</${categoryHeading}>
-      <div class="apartment-grid">${rooms.filter(room => room.type === type.id).map((room,i)=>listing(room,!home && index===0 && i<2)).join('')}</div>
+    ${apartmentTypes.filter(type => !selected || type.id === selected).map((type,index) => `<section class="apartment-category" ${selected ? `aria-label="${esc(type.label)}"` : `aria-labelledby="category-${type.id}"`}>
+      ${selected ? '' : `<${categoryHeading} id="category-${type.id}">${esc(type.label)}</${categoryHeading}>`}
+      <div class="apartment-grid">${rooms.filter(room => room.type === type.id).map((room,i)=>listing(room,!home && index===0 && i<2,listingHeading)).join('')}</div>
     </section>`).join('')}
   </section>`;
 }
@@ -209,7 +213,7 @@ function apartment(room) {
   const related = room.group ? rooms.filter(other => other.group === room.group && other.id !== room.id) : [];
   main.innerHTML = `<section class="frame apartment-page">
     <a class="back" href="/stays">All apartments</a>
-    <div class="apartment-heading"><h1>${esc(room.name)}</h1><p>${esc(typeLabel(room.type))}${room.group ? ' · Convertible layout' : ''}</p></div>
+    <div class="apartment-heading"><div><h1>${esc(room.name)}</h1><p>${esc(typeLabel(room.type))}${room.group ? ' · Convertible layout' : ''}</p></div>${room.retired ? '' : '<a class="button outline booking-jump" href="#reserve">Reserve your stay</a>'}</div>
     <div class="apartment-layout">
         ${room.gallery?.length ? propertyMedia(room) : room.photo || room.video ? `<figure class="apartment-media">
           <div class="media-stage">
@@ -222,7 +226,7 @@ function apartment(room) {
           <h2>About this apartment</h2><p>${esc(room.description ?? 'A listing from the earlier preview.')}</p>
           ${related.length ? `<div class="related-layouts"><h3>Other configurations</h3><ul>${related.map(other=>`<li><a href="/apartment/${other.id}"><strong>${esc(other.name)}</strong><span>${esc(typeLabel(other.type))}</span></a></li>`).join('')}</ul></div>` : ''}
         </div>
-      <aside class="panel booking-panel"><h2>Reserve your stay</h2>${booking}</aside>
+      <aside id="reserve" class="panel booking-panel"><h2>Reserve your stay</h2>${booking}</aside>
     </div>
   </section>`;
   if (room.gallery?.length) wirePropertyMedia(room);

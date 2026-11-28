@@ -24,7 +24,7 @@ button, input, select, textarea { font: inherit; }
 .frame, header nav, footer { width: min(1260px, calc(100% - 80px)); margin-inline: auto; }
 .section { padding-block: 56px 80px; }
 .narrow { width: min(580px, calc(100% - 48px)); margin-inline: auto; }
-h1, h2, h3 { margin: 0; font-weight: 600; line-height: 1.12; }
+h1, h2, h3, h4 { margin: 0; font-weight: 600; line-height: 1.12; }
 h1 { font: 500 clamp(2.9rem, 6vw, 5rem)/.99 var(--serif); letter-spacing: -.045em; }
 h2 { font-size: 1.4rem; letter-spacing: -.03em; }
 h3 { font-size: 1.13rem; letter-spacing: -.015em; }
@@ -74,31 +74,44 @@ button:disabled { opacity: .55; cursor: wait; }
 .hero-property-title small { font-size: .875rem; font-weight: 500; }
 .hero-property:hover .hero-property-title { color: var(--accent); }
 
-.catalog { padding-block: 45px 75px; }
-.home .catalog { padding-top: 26px; border-top: 1px solid var(--line); }
-.catalog-heading { display: flex; justify-content: space-between; gap: 24px; align-items: baseline; margin-bottom: 25px; }
-.catalog-heading h2 { font: 500 clamp(2.65rem,5vw,4.15rem)/1 var(--serif); letter-spacing: -.04em; }
-.catalog-heading p { margin: 0; color: var(--muted); font-size: .9rem; }
-.category-nav { display: flex; gap: 26px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.category-nav a { display: inline-flex; align-items: center; min-height: 46px; border-bottom: 2px solid transparent; padding-inline: 1px; text-decoration: none; color: var(--muted); font-weight: 600; }
-.category-nav a:hover { color: var(--ink); }
-.category-nav a[aria-current="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+.catalog { padding-block: 46px 76px; }
+.home .catalog { padding-top: 32px; border-top: 1px solid var(--line); }
+.catalog-heading { display: flex; justify-content: space-between; gap: 24px; align-items: baseline; margin-bottom: 22px; }
+.catalog-heading :is(h1,h2), .apartment-heading h1 {
+  font: 700 clamp(2.9rem,6.5vw,5.8rem)/.95 "DM Sans",system-ui,sans-serif;
+  letter-spacing: -.072em;
+}
+.home .catalog-heading h2 { font-size: clamp(2.75rem,5vw,4.5rem); }
+.catalog-heading p { max-width: 37ch; margin: 0; color: var(--muted); font-size: .9rem; }
+.category-nav { display: flex; gap: 8px; padding-bottom: 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.category-nav a {
+  display: inline-flex; align-items: center; min-height: 44px; border: 1px solid var(--line); border-radius: 40px;
+  padding: 8px 15px; text-decoration: none; font-weight: 600;
+}
+.category-nav a:hover { border-color: var(--muted); }
+.category-nav a[aria-current="true"] { background: var(--ink); border-color: var(--ink); color: var(--white); }
 .apartment-category { padding-top: 30px; }
-.apartment-category + .apartment-category { margin-top: 19px; border-top: 1px solid var(--line); }
-.apartment-category > :is(h2,h3) { margin-bottom: 17px; font-size: 1.26rem; }
-.apartment-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 18px; }
-.listing-link { display: block; text-decoration: none; padding-bottom: 10px; }
-.card-image { overflow: hidden; background: #e9e2dc; aspect-ratio: 1.07; }
+.apartment-category + .apartment-category { margin-top: 18px; border-top: 1px solid var(--line); }
+.apartment-category > :is(h2,h3) { margin-bottom: 18px; font-size: clamp(1.3rem,2vw,1.7rem); letter-spacing: -.04em; }
+.apartment-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: clamp(13px,2vw,29px); }
+.listing-link { display: block; text-decoration: none; padding: 0 6% 10px 0; }
+.card-image { overflow: hidden; border-radius: 4px; background: #e9e2dc; aspect-ratio: .96; }
 .card-image img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 55%; transition: transform .24s ease; }
 .listing-link:hover img { transform: scale(1.035); }
-.listing-caption { display: flex; gap: 6px; align-items: baseline; justify-content: space-between; margin-top: 13px; }
-.listing-caption span { color: var(--accent); }
-.listing-link p { margin: 4px 0 0; font-size: .9rem; color: var(--muted); }
+.listing-caption {
+  position: relative; width: 95%; margin: -24px 0 0 auto; transform: translateX(6.3%); padding: 12px 13px 10px;
+  border: 1px solid var(--line); border-radius: 3px; background: var(--paper); box-shadow: 0 3px 8px #27201b12;
+}
+.listing-caption :is(h2,h3,h4) { font-size: clamp(1rem,1.55vw,1.3rem); line-height: 1.17; letter-spacing: -.035em; }
+.listing-caption p { margin: 4px 0 0; font-size: .875rem; color: var(--muted); }
+.listing-link:hover :is(h2,h3,h4) { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 
 .apartment-page { padding-block: 34px 75px; }
 .back { display: inline-block; font-size: .93rem; text-underline-offset: 4px; margin-bottom: 21px; }
-.apartment-heading { margin-bottom: 25px; }
+.apartment-heading { display: flex; justify-content: space-between; align-items: end; gap: 18px; margin-bottom: 24px; }
+.apartment-heading h1 { font-size: clamp(2.85rem,6vw,5.45rem); }
 .apartment-heading p { color: var(--muted); margin: 8px 0 0; }
+.booking-jump { display: none; white-space: nowrap; }
 .apartment-layout { display: grid; grid-template-columns: minmax(0,2.25fr) minmax(280px,1fr); gap: 22px 32px; align-items: start; grid-template-areas: "media booking" "description booking"; }
 .apartment-media { margin: 0; grid-area: media; }
 .media-stage { background: #191719; }
@@ -115,7 +128,7 @@ button:disabled { opacity: .55; cursor: wait; }
 .related-layouts a { display: flex; justify-content: space-between; gap: 14px; padding-block: 11px; border-bottom: 1px solid var(--line); text-decoration: none; }
 .related-layouts a:hover strong { text-decoration: underline; }
 .related-layouts span { color: var(--muted); font-size: .9rem; }
-.booking-panel { position: sticky; top: 24px; grid-area: booking; }
+.booking-panel { position: sticky; top: 24px; grid-area: booking; border-top: 3px solid var(--accent); scroll-margin-top: 16px; }
 .booking-panel > .button { width: 100%; }
 
 .spread { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
@@ -167,6 +180,7 @@ button:disabled { opacity: .55; cursor: wait; }
   .apartment-layout, .dashboard-grid { grid-template-columns: 1fr; }
   .apartment-layout { grid-template-areas: "media" "booking" "description"; }
   .booking-panel { position: static; }
+  .booking-jump { display: inline-flex; }
   .booking-panel .fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media(max-width: 560px) {
@@ -184,12 +198,13 @@ button:disabled { opacity: .55; cursor: wait; }
   .hero-property-title { font-size: .94rem; }
   .catalog, .section, .apartment-page { padding-block: 29px 48px; }
   .catalog-heading { display: grid; gap: 5px; margin-bottom: 11px; }
-  .category-nav { column-gap: 14px; row-gap: 0; }
-  .category-nav a { font-size: .875rem; }
-  .apartment-grid { gap: 16px 10px; }
-  .listing-caption { margin-top: 9px; }
-  .listing-caption h3 { font-size: 1rem; }
-  .listing-link p { font-size: .875rem; }
+  .category-nav { gap: 5px; padding-bottom: 12px; }
+  .category-nav a { font-size: .875rem; padding: 6px 9px; min-height: 38px; }
+  .apartment-grid { gap: 12px 11px; }
+  .listing-caption { margin-top: -13px; padding: 9px 8px 7px; }
+  .listing-caption :is(h2,h3,h4) { font-size: 1rem; }
+  .apartment-heading { align-items: flex-start; flex-direction: column; gap: 11px; }
+  .booking-jump { font-size: .875rem; min-height: 41px; }
   .media-stage img, .media-stage video { height: clamp(200px,60vw,300px); }
   .metrics { grid-template-columns: 1fr; gap: 7px; }
   .metrics .panel { padding: 12px 16px; }
