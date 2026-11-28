@@ -1,4 +1,4 @@
-import { rooms } from './rooms.mjs';
+import { apartmentTypes, rooms } from './rooms.mjs';
 import { assets, qrMatrix } from './assets.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
@@ -54,7 +54,7 @@ export default {
 async function api(request, env, url) {
   const path = url.pathname;
   const get = request.method === 'GET';
-  if (get && path === '/api/rooms') return json({rooms,today:today(),demo:true});
+  if (get && path === '/api/rooms') return json({apartmentTypes,rooms,today:today(),demo:true});
   const stmt = (sql, ...args) => env.DB.prepare(sql).bind(...args);
   const all = async (sql, ...args) => (await stmt(sql, ...args).all()).results;
   const session = request.headers.get('Cookie')?.match(/(?:^|; )me_session=([a-f0-9]{64})(?:;|$)/)?.[1];

@@ -6,3 +6,46 @@ footer{min-height:110px;border-top:1px solid var(--line);color:var(--dim)}footer
 @media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}.detail,.dashboard-grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:600px){nav,footer,.frame,.narrow{width:calc(100% - 32px)}nav,footer,.navlinks,footer>div{gap:10px}.navlinks a{font-size:.875rem}.navlinks .button{padding:8px 10px}.mark{width:34px;height:34px}.hero{min-height:440px}.grid{grid-template-columns:1fr}.section{padding:36px 0 48px}.section-title{display:block}.metrics{grid-template-columns:1fr}.dashboard-grid{gap:16px}footer{align-items:flex-start;flex-direction:column;justify-content:center}footer span:not(.mark){display:none}}
 @media print{body *{visibility:hidden}.qr-card,.qr-card *{visibility:visible}.qr-card{position:absolute;inset:0}.qr-card button,.qr-card .button{display:none}}
+
+/* Apartment catalog and portal details */
+:root{--cream:#f7f5ef;--deep:#17382f;--line:#dfdfd4;--white:#fffefa}
+html{scroll-behavior:smooth}
+header{background:#fffefa}
+header nav{min-height:78px}
+.brand{letter-spacing:.035em}
+.mark{background:var(--deep);color:#f3dcb5;border:0}
+.navlinks>a:not(.button){font-size:.95rem;font-weight:600}
+.hero{min-height:560px;background-image:linear-gradient(90deg,#0b241bf5 0%,#14271fd4 32%,#12251e4d 68%,#12251e26),url('https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1800&q=80')}
+.hero-content{padding:54px 0 66px}
+.hero h1{font-size:clamp(4rem,9vw,7.25rem);line-height:.89;margin:20px 0 24px}
+.hero h1 em{color:#f5d5a4}
+.hero p:not(.eyebrow){margin-bottom:22px}
+.hero .button{min-height:50px;padding-inline:22px}
+.eyebrow{letter-spacing:.15em}
+.section-title{align-items:start;margin-bottom:24px}
+.category-nav{width:100%;justify-content:flex-start;align-items:center;min-height:auto;gap:8px;flex-wrap:wrap;margin:0 0 26px;padding:0 0 16px;border-bottom:1px solid var(--line)}
+.category-nav a{padding:9px 16px;border:1px solid #d6d9cf;border-radius:30px;text-decoration:none;font-size:.9rem;font-weight:600;background:var(--white)}
+.category-nav a:hover{border-color:var(--deep)}
+.category-nav [aria-current="true"]{background:var(--deep);color:white;border-color:var(--deep)}
+.apartment-grid{gap:24px}
+.apartment-card{border-radius:11px;box-shadow:0 5px 22px #213b2510;display:flex;flex-direction:column}
+.card-image{display:block;position:relative;overflow:hidden}
+.card-image img{aspect-ratio:1.48;transition:transform .3s ease}
+.card-image:hover img{transform:scale(1.035)}
+.type-label{position:absolute;top:16px;left:16px;border-radius:4px;background:var(--white);padding:6px 11px;font-size:.875rem;font-weight:700;color:var(--deep)}
+.card-content{display:flex;flex:1;flex-direction:column;padding:22px}
+.card-content h3{margin-bottom:6px;font-size:2.25rem}
+.card-content .capacity{margin:0;color:var(--dim);font-size:.92rem}
+.card-content .card-description{margin:14px 0 18px}
+.apartment-card .spread{margin-top:auto;padding-top:16px;border-top:1px solid var(--line);flex-wrap:wrap;gap:10px}
+.card-content .button{font-size:.9rem}
+.panel{border-radius:11px;box-shadow:0 4px 18px #213b250a}
+.metrics .panel{border-top:3px solid #a1875b}
+.dashboard-grid .list li{padding:16px 0}
+.list .form{margin-top:10px;justify-items:start}
+.list .form button{font-size:.875rem;background:transparent;color:var(--deep)}
+.report-meta{display:flex;gap:8px;align-items:center;margin:8px 0;text-transform:capitalize}
+.report-status{background:#f2ead9;padding:3px 8px;border-radius:12px;font-size:.875rem;color:#55421d}
+.report-status[data-status="Resolved"]{background:#e6eee6;color:#274a35}
+@media(max-width:600px){.hero{min-height:460px}.hero-content{padding:44px 0 50px}.category-nav a{padding:8px 12px}.category-nav{margin-bottom:20px}.apartment-grid{gap:17px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.card-image img{transition:none}}

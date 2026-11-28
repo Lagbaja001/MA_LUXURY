@@ -4,9 +4,11 @@ const price = value => '₦' + value.toLocaleString('en-NG');
 const image = (room, width=820) => `https://images.unsplash.com/${room.image}?auto=format&fit=crop&w=${width}&q=80`;
 const path = location.pathname.replace(/\/$/,'') || '/';
 const params = new URLSearchParams(location.search);
-let rooms, today, user;
+let apartmentTypes, rooms, today, user;
 const roomFor = id => rooms.find(room => room.id === id);
 const roomName = id => roomFor(id)?.name ?? id;
+const typeLabel = id => apartmentTypes.find(type => type.id === id)?.label ?? id;
+const capacity = room => `${room.guests} guests · ${room.bedrooms ? room.bedrooms+' bedrooms' : 'Open plan'}`;
 async function api(path,data) {
   const result = await fetch('/api/'+path, data === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const body = await result.json();
@@ -37,18 +39,38 @@ const note = '<p class="notice" role="status" aria-live="polite"></p>';
 const input = (label,name,type='text',extra='') => `<label>${label}<input name="${name}" type="${type}" required ${extra}></label>`;
 const form = (id,content,action) => `<form id="${id}" class="form">${content}<button>${action}</button>${note}</form>`;
 const options = () => rooms.map(r => `<option value="${r.id}">${r.id} · ${esc(r.name)}</option>`).join('');
-const listing = room => `<article class="card"><a href="/apartment/${room.id}" aria-label="View ${esc(room.name)}"><img loading="lazy" src="${image(room)}" alt="Illustrative apartment interior"></a><div class="card-content"><p class="eyebrow">${esc(room.type)}</p><h3>${esc(room.name)}</h3><p class="muted">${room.guests} guests · ${room.beds} ${room.beds===1?'bed':'beds'}</p><div class="spread"><span><strong>${price(room.price)}</strong> <small>/ night</small></span><a class="button outline" href="/apartment/${room.id}">View stay</a></div></div></article>`;
+const listing = room => `<article class="card apartment-card">
+  <a class="card-image" href="/apartment/${room.id}" aria-label="View ${esc(room.name)}">
+    <img loading="lazy" src="${image(room)}" alt="Illustrative apartment interior">
+    <span class="type-label">${esc(typeLabel(room.type))}</span>
+  </a>
+  <div class="card-content">
+    <h3>${esc(room.name)}</h3>
+    <p class="capacity">${capacity(room)}</p>
+    <p class="card-description">${esc(room.description)}</p>
+    <div class="spread"><span><strong>${price(room.price)}</strong> <small>/ night</small></span><a class="button outline" href="/apartment/${room.id}">View apartment</a></div>
+  </div>
+</article>`;
 function catalog() {
-  const hero = path === '/' ? '<section class="hero"><div class="frame"><p class="eyebrow">ME Luxury Serviced Apartments</p><h1>Make yourself<br><em>at home.</em></h1><p>Find an apartment for your next night away or a longer stay.</p><a class="button" href="#apartments">Explore apartments</a></div></section>' : '';
-  main.innerHTML = hero + `<section id="apartments" class="frame section"><div class="section-title"><div><h2>Find your stay</h2><p class="muted">Sample apartments, rates and imagery for this preview.</p></div><label>Apartment type <select id="type-filter"><option value="">All apartments</option>${rooms.map(r=>`<option>${esc(r.type)}</option>`).join('')}</select></label></div><div class="grid" id="listings">${rooms.map(listing).join('')}</div></section>`;
-  document.querySelector('#type-filter').onchange = event => {
-    document.querySelector('#listings').innerHTML = rooms.filter(room => !event.target.value || room.type === event.target.value).map(listing).join('');
-  };
+  const hero = path === '/' ? `<section class="hero"><div class="frame"><div class="hero-content">
+    <p class="eyebrow">ME Luxury Serviced Apartments</p>
+    <h1>Space to<br><em>settle in.</em></h1>
+    <p>Find a private apartment for a weekend away, a work trip, or time with family.</p>
+    <a class="button" href="#apartments">Explore apartments</a>
+  </div></div></section>` : '';
+  const selected = apartmentTypes.some(type => type.id === params.get('type')) ? params.get('type') : '';
+  const tabs = [{id:'',label:'All apartments'},...apartmentTypes];
+  const filter = type => `${path}${type ? '?type='+type : ''}#apartments`;
+  main.innerHTML = hero + `<section id="apartments" class="frame section">
+    <div class="section-title"><div><h2>Explore the apartments</h2><p class="muted">Sample listings, photos and nightly rates for this preview.</p></div></div>
+    <nav class="category-nav" aria-label="Apartment types">${tabs.map(type=>`<a href="${filter(type.id)}" ${selected===type.id?'aria-current="true"':''}>${esc(type.label)}</a>`).join('')}</nav>
+    <div class="grid apartment-grid">${rooms.filter(room => !selected || room.type===selected).map(listing).join('')}</div>
+  </section>`;
 }
 function signInLink(label='Sign in') { return `<a class="button" href="/account?next=${encodeURIComponent(path)}">${label}</a>`; }
 function apartment(room) {
   const booking = !user ? signInLink('Sign in to book') : user.role !== 'guest' ? '<p>Use a guest account to book an apartment.</p>' : form('book',`<div class="fields">${input('Check-in','arrival','date',`min="${today}"`)}${input('Checkout','departure','date',`min="${today}"`)}</div><p id="quote" class="muted">Sample rate · ${price(room.price)} / night</p>`,'Reserve apartment');
-  main.innerHTML = `<section class="frame section"><a class="back" href="/stays">All apartments</a><div class="detail"><div><img class="detail-image" src="${image(room,1200)}" alt="Illustrative apartment interior">${room.video ? `<video controls playsinline preload="metadata" src="${esc(room.video)}"></video>` : ''}</div><div><p class="eyebrow">${esc(room.type)} · Sample apartment</p><h1>${esc(room.name)}</h1><p>${esc(room.description)}</p><p>${room.guests} guests · ${room.beds} ${room.beds===1?'bed':'beds'}</p><section class="panel"><h2>Reserve your stay</h2>${booking}</section></div></div></section>`;
+  main.innerHTML = `<section class="frame section"><a class="back" href="/stays">All apartments</a><div class="detail"><div><img class="detail-image" src="${image(room,1200)}" alt="Illustrative apartment interior">${room.video ? `<video controls playsinline preload="metadata" src="${esc(room.video)}"></video>` : ''}</div><div><p class="eyebrow">${esc(typeLabel(room.type))} · Sample apartment</p><h1>${esc(room.name)}</h1><p>${esc(room.description)}</p><p>${capacity(room)}</p><section class="panel"><h2>Reserve your stay</h2>${booking}</section></div></div></section>`;
   document.getElementById('book')?.addEventListener('input', event => {
     const fields = new FormData(event.currentTarget);
     const nights = (Date.parse(fields.get('departure'))-Date.parse(fields.get('arrival')))/86400000;
@@ -75,7 +97,7 @@ function bookings(list,owner=false) {
   return list.length ? `<ul class="list">${list.map(b=>`<li><strong>${esc(roomName(b.room))}</strong><p>${esc(b.arrival)} to ${esc(b.departure)}</p>${owner?`<small>${esc(b.email)}</small>`:''}</li>`).join('')}</ul>` : '<p class="muted">No reservations yet.</p>';
 }
 function reports(list,owner=false) {
-  return list.length ? `<ul class="list">${list.map(r=>`<li><strong>${esc(roomName(r.room))} · ${esc(r.category)}</strong><p>${esc(r.details)}</p><small>${owner?`${esc(r.role)} · `:''}${esc(r.status)}</small>${owner&&r.status==='Open'?form('resolve-'+r.id,'','Mark resolved'):''}</li>`).join('')}</ul>` : '<p class="muted">No reports yet.</p>';
+  return list.length ? `<ul class="list">${list.map(r=>`<li><strong>${esc(roomName(r.room))} · ${esc(r.category)}</strong><p>${esc(r.details)}</p><small class="report-meta">${owner?`${esc(r.role)} · `: ''}<span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></small>${owner&&r.status==='Open'?form('resolve-'+r.id,'','Mark resolved'):''}</li>`).join('')}</ul>` : '<p class="muted">No reports yet.</p>';
 }
 const reportFields = role => `<label>Category<select name="category" required>${(role==='staff'?['Damage','Maintenance','Supplies','Other']:['Cleanliness','Amenities','Noise','Other']).map(c=>`<option>${c}</option>`).join('')}</select></label><label>What happened?<textarea name="details" required maxlength="2000"></textarea></label>`;
 async function account() {
@@ -140,7 +162,7 @@ async function owner() {
 }
 async function init() {
   const [catalogData,session] = await Promise.all([api('rooms'),api('session')]);
-  ({rooms,today}=catalogData);
+  ({apartmentTypes,rooms,today}=catalogData);
   ({user}=session);
   const accountLink=document.getElementById('account-link');
   if(user){accountLink.textContent=user.role==='guest'?'My stays':'Dashboard';accountLink.href=user.role==='guest'?'/account':'/'+user.role;}
