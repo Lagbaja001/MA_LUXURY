@@ -151,7 +151,6 @@ async function reserveDates(stmt, account, room, arrival, departure, status, rea
 
 const identityTypes = ['nin','passport','drivers_license'];
 const maxIdentityBytes = 4*1024*1024;
-const maxIdentityTotal = 16*1024*1024;
 const maxGuests = 12;
 const guestIdentity = (id,person) => person===1 ? id : id+'/guest-'+person;
 const identityPath = id => 'booking-id/'+id;
@@ -163,7 +162,7 @@ async function identityKey(env) {
 async function boundedForm(request) {
   const type = request.headers.get('Content-Type') ?? '';
   if (!type.startsWith('multipart/form-data;') || !request.body) fail('Select an ID document to request this booking.');
-  const limit = maxIdentityTotal+35000;
+  const limit = maxIdentityBytes+16000;
   const reader = request.body.getReader();
   const bytes = new Uint8Array(limit);
   let length = 0;
@@ -172,7 +171,7 @@ async function boundedForm(request) {
     if (done) break;
     if (length+value.length>limit) {
       await reader.cancel();
-      fail('All ID documents together must be 16 MB or less.',413);
+      fail('Upload one ID document of 4 MB or less.',413);
     }
     bytes.set(value,length);
     length+=value.length;
@@ -215,51 +214,31 @@ async function submitBooking(request, env, stmt, user) {
   const bookedFor = form.get('bookedFor');
   if (!Number.isInteger(guestCount) || guestCount<1 || guestCount>maxGuests) fail('Choose between 1 and 12 staying guests.');
   if (!['self','someone_else'].includes(bookedFor)) fail('Choose who will stay at the apartment.');
-  const names = form.getAll('guestName');
-  const types = form.getAll('idType');
-  const numbers = form.getAll('idNumber');
-  const files = form.getAll('identityDocument');
-  if ([names,types,numbers,files].some(list=>list.length!==guestCount)) fail('Add the name and ID of every staying guest.');
-  let totalBytes = 0;
-  const guests = [];
-  for (let index=0; index<guestCount; index++) {
-    const person = index+1;
-    const name = requiredText(names[index],`guest ${person}’s legal name`,120);
-    const type = types[index];
-    if (!identityTypes.includes(type)) fail(`Choose the ID type for guest ${person}.`);
-    const number = type==='nin' ? String(numbers[index] ?? '').trim() : '';
-    if (type==='nin' && !/^\d{11}$/.test(number)) fail(`Enter the 11-digit NIN for guest ${person}.`);
-    const file = files[index];
-    if (!(file instanceof Blob) || !file.size || file.size>maxIdentityBytes) fail(`Upload one ID of 4 MB or less for guest ${person}.`);
-    identityContentType(new Uint8Array(await file.slice(0,8).arrayBuffer()));
-    totalBytes += file.size;
-    guests.push({person,name,type,number,file});
+  if (['guestName','idType','identityDocument'].some(field=>form.getAll(field).length!==1)) {
+    fail('Add the lead staying guest’s name and one ID document.');
   }
-  if (totalBytes>maxIdentityTotal) fail('All ID documents together must be 16 MB or less.',413);
+  const name = requiredText(form.get('guestName'),'the staying guest’s legal name',120);
+  const type = form.get('idType');
+  if (!identityTypes.includes(type)) fail('Choose the staying guest’s ID type.');
+  const number = type==='nin' ? String(form.get('idNumber') ?? '').trim() : '';
+  if (type==='nin' && !/^\d{11}$/.test(number)) fail('Enter the 11-digit NIN of the ID holder.');
+  const file = form.get('identityDocument');
+  if (!(file instanceof Blob) || !file.size || file.size>maxIdentityBytes) fail('Upload one ID of 4 MB or less.');
+  const document = new Uint8Array(await file.arrayBuffer());
+  identityContentType(document);
   const room = await roomFor(stmt,form.get('room'),true);
   const id = crypto.randomUUID();
   const insert = bookingInsert(stmt,id,user.id,room,form.get('arrival'),form.get('departure'),'pending');
-  const [primary,...additional] = guests;
-  const uploads = [];
   try {
-    for (const guest of guests) {
-      const key = guestIdentity(id,guest.person);
-      uploads.push(key);
-      await storeIdentity(env,key,new Uint8Array(await guest.file.arrayBuffer()),guest.number);
-    }
+    await storeIdentity(env,id,document,number);
     const [result] = await env.DB.batch([insert,stmt(
       'INSERT INTO booking_identity (booking,guest_name,booked_for,id_type,guest_count) SELECT id,?,?,?,? FROM bookings WHERE id=?',
-      primary.name,bookedFor,primary.type,guestCount,id),
-      ...additional.map(guest=>stmt(
-        'INSERT INTO additional_booking_guests (booking,person,guest_name,id_type) SELECT booking,?,?,? FROM booking_identity WHERE booking=?',
-        guest.person,guest.name,guest.type,id))]);
+      name,bookedFor,type,guestCount,id)]);
     if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
   } catch (error) {
     try {
-      if (!await stmt('SELECT id FROM bookings WHERE id=?',id).first()) {
-        await Promise.allSettled(uploads.map(key=>env.IDENTITY_BUCKET.delete(identityPath(key))));
-      }
-    } catch { /* Keep the encrypted objects if the booking state could not be verified. */ }
+      if (!await stmt('SELECT id FROM bookings WHERE id=?',id).first()) await env.IDENTITY_BUCKET?.delete(identityPath(id));
+    } catch { /* Keep the encrypted object if the booking state could not be verified. */ }
     throw error;
   }
   return json({id,status:'pending'},201);
@@ -663,11 +642,14 @@ async function api(request, env, url) {
     if (user.role!=='owner') fail('Owner access required.',403);
     const id = get ? url.searchParams.get('booking') : data.booking;
     if (typeof id !== 'string') fail('Booking not found.',404);
-    const record = await stmt(`SELECT i.id_type,i.guest_count,i.removed_at,b.status FROM booking_identity i JOIN bookings b ON b.id=i.booking WHERE i.booking=?`,id).first();
+    const record = await stmt(`SELECT i.removed_at,b.status FROM booking_identity i JOIN bookings b ON b.id=i.booking WHERE i.booking=?`,id).first();
     if (!record || record.removed_at) fail('This ID document is no longer available.',404);
     if (get) {
       const person = Number(url.searchParams.get('person') ?? 1);
-      if (!Number.isInteger(person) || person<1 || person>record.guest_count) fail('Guest ID not found.',404);
+      if (!Number.isInteger(person) || person<1 || person>maxGuests) fail('Guest ID not found.',404);
+      if (person>1 && !await stmt('SELECT person FROM additional_booking_guests WHERE booking=? AND person=?',id,person).first()) {
+        fail('Guest ID not found.',404);
+      }
       const {number,document} = await readIdentity(env,guestIdentity(id,person));
       if (url.searchParams.get('view')==='number') return json({number});
       const type = identityContentType(document);
@@ -679,8 +661,9 @@ async function api(request, env, url) {
     }
     if (!['checked_out','cancelled'].includes(record.status)) fail('The ID can be removed after checkout or cancellation.',409);
     if (!env.IDENTITY_BUCKET) fail('Identity storage is temporarily unavailable.',503);
-    await Promise.all(Array.from({length:record.guest_count},(_,index)=>
-      env.IDENTITY_BUCKET.delete(identityPath(guestIdentity(id,index+1)))));
+    const additional = await all('SELECT person FROM additional_booking_guests WHERE booking=?',id);
+    await Promise.all([1,...additional.map(guest=>guest.person)].map(person=>
+      env.IDENTITY_BUCKET.delete(identityPath(guestIdentity(id,person)))));
     await stmt('UPDATE booking_identity SET removed_at=? WHERE booking=? AND removed_at IS NULL',new Date().toISOString(),id).run();
     return json({});
   }
