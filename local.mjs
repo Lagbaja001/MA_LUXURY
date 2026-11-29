@@ -19,6 +19,9 @@ try {
   if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='caution_fees'").get()) {
     sqlite.exec(readFileSync(new URL('./drizzle/0003_caution_fees.sql',import.meta.url),'utf8'));
   }
+  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='stay_transactions'").get()) {
+    sqlite.exec(readFileSync(new URL('./drizzle/0004_customer_finance.sql',import.meta.url),'utf8'));
+  }
   sqlite.exec('COMMIT');
 } catch (error) {
   sqlite.exec('ROLLBACK');

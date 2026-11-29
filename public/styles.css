@@ -426,3 +426,31 @@ button.text-button:disabled, .reservation-form button:disabled { cursor: default
 .fee-decisions details { margin-top: 8px; }
 .fee-decisions summary { cursor: pointer; width: fit-content; font-weight: 700; color: var(--accent); }
 .guest-fee { color: var(--accent); }
+
+.finance-metrics { grid-template-columns: repeat(auto-fit,minmax(min(100%,145px),1fr)); }
+.finance-metrics .metric { font-size: clamp(1.1rem,2.4vw,1.9rem); overflow-wrap: anywhere; }
+.finance-columns { margin-bottom: 15px; }
+.finance-period { margin-top: 15px; }
+#finance-period { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; margin-bottom: 15px; }
+#finance-period .notice { flex-basis: 100%; }
+.finance-search { display: grid; gap: 6px; max-width: 320px; margin-bottom: 12px; font-weight: 700; }
+.finance-search input { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 5px; }
+.table-scroll { overflow-x: auto; }
+.finance-table { border-collapse: collapse; width: 100%; min-width: 490px; font-size: .92rem; }
+.finance-table th, .finance-table td { padding: 11px 9px; border-bottom: 1px solid var(--line); text-align: start; }
+.finance-table thead th { background: var(--canvas); font-size: .85rem; }
+.finance-table a { color: var(--accent); text-underline-offset: 3px; }
+.loyalty-tier { display: inline-block; padding: 3px 7px; border-radius: 4px; background: #f3e6dc; color: #653c2b; }
+.loyalty-tier[data-tier="Silver"] { background: #eaedf0; color: #364957; }
+.loyalty-tier[data-tier="Gold"] { background: #f8ebcb; color: #64511d; }
+#loyalty-rules fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 6px; padding: 10px; }
+#loyalty-rules legend { padding-inline: 4px; font-weight: 700; }
+#loyalty-rules > button { justify-self: start; }
+.stay-nights { margin-top: 8px; }
+.stay-nights summary { cursor: pointer; color: var(--accent); font-size: .9rem; }
+.stay-nights ul { margin: 6px 0 0; padding-left: 18px; }
+.stay-nights ul li { border: 0; padding: 3px 0; }
+@media(max-width:560px) {
+  .workspace .finance-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .workspace .finance-metrics .panel { padding: 10px; }
+}

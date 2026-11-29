@@ -68,13 +68,46 @@ function passwordValue(value) {
   if (typeof value !== 'string' || value.length < 12 || value.length > 128) fail('Use a password of 12 to 128 characters.');
   return value;
 }
-function feeAmount(value) {
+function amountInKobo(value) {
   if (typeof value !== 'string' || !/^\d{1,9}(?:\.\d{1,2})?$/.test(value)) fail('Enter a valid amount in naira.');
   const [naira,kobo=''] = value.split('.');
   const amount = Number(naira)*100+Number(kobo.padEnd(2,'0'));
   if (amount <= 0) fail('Enter an amount greater than zero.');
   return amount;
 }
+const defaultLoyalty = {silver_stays:3,silver_kobo:25000000,gold_stays:8,gold_kobo:75000000};
+const transactionNet = "CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END";
+const loyaltyTier = (totals,rules) => totals.completed>=rules.gold_stays && totals.net_kobo>=rules.gold_kobo ? 'Gold'
+  : totals.completed>=rules.silver_stays && totals.net_kobo>=rules.silver_kobo ? 'Silver' : 'Bronze';
+const guestSummary = (scoped=false) => `SELECT a.id,a.email,COALESCE(m.paid_kobo,0) AS paid_kobo,
+  COALESCE(m.refunded_kobo,0) AS refunded_kobo,COALESCE(m.net_kobo,0) AS net_kobo,
+  COALESCE(s.completed,0) AS completed,COALESCE(s.nights,0) AS nights
+  FROM accounts a
+  LEFT JOIN (SELECT b.account,
+    SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE 0 END) AS paid_kobo,
+    SUM(CASE WHEN t.kind='refund' THEN t.amount_kobo ELSE 0 END) AS refunded_kobo,
+    SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END) AS net_kobo
+    FROM bookings b JOIN stay_transactions t ON t.booking=b.id ${scoped?'WHERE b.account=?':''} GROUP BY b.account) m ON m.account=a.id
+  LEFT JOIN (SELECT account, COUNT(*) AS completed, CAST(SUM(julianday(departure)-julianday(arrival)) AS INTEGER) AS nights
+    FROM bookings WHERE status='checked_out' ${scoped?'AND account=?':''} GROUP BY account) s ON s.account=a.id
+  WHERE a.role='guest' ${scoped?'AND a.id=?':''}`;
+async function getRules(stmt) {
+  return await stmt('SELECT silver_stays,silver_kobo,gold_stays,gold_kobo FROM loyalty_rules WHERE id=1').first() ?? defaultLoyalty;
+}
+const dateShift = (value,days) => new Date(Date.parse(value)+days*86400000).toISOString().slice(0,10);
+function dayRange(url) {
+  const end = url.searchParams.get('to') ?? today();
+  const endTime = date(end);
+  const start = url.searchParams.get('from') ?? dateShift(end,-29);
+  const startTime = date(start);
+  if (end>today() || startTime>endTime || endTime-startTime>365*86400000) fail('Choose up to 366 days ending today or earlier.');
+  return {start,end};
+}
+function stayThreshold(value) {
+  if (typeof value !== 'string' || !/^\d{1,5}$/.test(value) || Number(value)<1) fail('Enter a completed-stay threshold greater than zero.');
+  return Number(value);
+}
+
 function coverLink(value) {
   if (value === '' || value == null) return '';
   const raw = requiredText(value,'a cover photo URL',1800);
@@ -150,7 +183,7 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees))?|staff(?:\/activate)?|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
+      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees|finance))?|staff(?:\/activate)?|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
         return new Response(assets['/index.html'][1], {headers:{
           'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':url.pathname.startsWith('/staff/activate') ? 'no-referrer' : 'same-origin',
           ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
@@ -294,6 +327,73 @@ async function api(request, env, url) {
     link.hash = new URLSearchParams({email,token:inviteToken}).toString();
     return json({email,link:link.href,expires},201);
   }
+  if (get && path==='/api/my-spend') {
+    if (user.role!=='guest') fail('Guest account required.',403);
+    const rules = await getRules(stmt);
+    const summary = await stmt(guestSummary(true),user.id,user.id,user.id).first();
+    const byBooking = await all(`SELECT t.booking,SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END) AS net_kobo
+      FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE b.account=? GROUP BY t.booking`,user.id);
+    return json({summary:{...summary,tier:loyaltyTier(summary,rules)},byBooking});
+  }
+  if (get && path==='/api/finance') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    const {start,end} = dayRange(url);
+    const rules = await getRules(stmt);
+    const customerId = url.searchParams.get('customer');
+    const customers = customerId
+      ? await all(guestSummary(true),customerId,customerId,customerId)
+      : await all(guestSummary()+' ORDER BY net_kobo DESC, completed DESC, a.email');
+    const summaries = customers.map(customer=>({...customer,tier:loyaltyTier(customer,rules)}));
+    const customer = customerId ? summaries.find(entry=>entry.id===customerId) : null;
+    if (customerId && !customer) fail('Customer not found.',404);
+    const ledgerScope = customer ? ' AND b.account=?' : '';
+    const scopeArgs = customer ? [customer.id] : [];
+    const days = await all(`SELECT t.paid_on,
+      SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE 0 END) AS paid_kobo,
+      SUM(CASE WHEN t.kind='refund' THEN t.amount_kobo ELSE 0 END) AS refunded_kobo,
+      SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END) AS net_kobo
+      FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE t.paid_on BETWEEN ? AND ?${ledgerScope}
+      GROUP BY t.paid_on ORDER BY t.paid_on DESC`,start,end,...scopeArgs);
+    const bookings = customer ? await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,
+      COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS net_kobo
+      FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room
+      WHERE b.account=? AND b.reason='' ORDER BY b.arrival DESC`,customer.id) : [];
+    const transactions = customer ? await all(`SELECT t.booking,t.kind,t.amount_kobo,t.paid_on,t.reference
+      FROM stay_transactions t JOIN bookings b ON b.id=t.booking
+      WHERE b.account=? AND t.paid_on BETWEEN ? AND ? ORDER BY t.paid_on DESC,t.created DESC`,customer.id,start,end) : [];
+    return json({customers:customer?[]:summaries,customer,rules,days,bookings,transactions,start,end});
+  }
+  if (!get && path==='/api/stay-transaction') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    if (typeof data.booking!=='string' || !['payment','refund'].includes(data.kind)) fail('Select a booking and transaction type.');
+    const amount = amountInKobo(data.amount);
+    const reference = requiredText(data.reference,'a transaction reference',120);
+    date(data.paidOn);
+    if (data.paidOn>today()) fail('The transaction date cannot be in the future.');
+    const result = await stmt(`INSERT INTO stay_transactions
+      (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created)
+      SELECT ?,b.id,?,?,?,?,?,? FROM bookings b JOIN accounts a ON a.id=b.account
+      WHERE b.id=? AND a.role='guest' AND b.reason=''
+        AND (?='payment' OR ?<=COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0))
+      ON CONFLICT(kind,reference) DO NOTHING`,
+      crypto.randomUUID(),data.kind,amount,data.paidOn,reference,user.id,new Date().toISOString(),
+      data.booking,data.kind,amount).run();
+    if (!result.meta.changes) fail('Check the booking, refund amount, or duplicate transaction reference.',409);
+    return json({},201);
+  }
+  if (!get && path==='/api/loyalty-rules') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    const silverStays = stayThreshold(data.silverStays);
+    const goldStays = stayThreshold(data.goldStays);
+    const silverSpend = amountInKobo(data.silverSpend);
+    const goldSpend = amountInKobo(data.goldSpend);
+    if (goldStays<=silverStays || goldSpend<=silverSpend) fail('Gold must require more completed stays and more spending than Silver.');
+    await stmt(`INSERT INTO loyalty_rules (id,silver_stays,silver_kobo,gold_stays,gold_kobo)
+      VALUES (1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+      silver_stays=excluded.silver_stays,silver_kobo=excluded.silver_kobo,
+      gold_stays=excluded.gold_stays,gold_kobo=excluded.gold_kobo`,silverStays,silverSpend,goldStays,goldSpend).run();
+    return json({});
+  }
   if (get && path==='/api/caution-fees') {
     if (user.role !== 'owner') fail('Owner access required.',403);
     const fees = await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,a.email,p.name AS roomName,
@@ -313,7 +413,7 @@ async function api(request, env, url) {
     if (data.action==='record-collection') {
       result = await stmt(`INSERT INTO caution_fees (booking,amount_kobo,status,collected_by,collected_at)
         SELECT id,?,'held',?,? FROM bookings WHERE id=? AND status IN ('confirmed','checked_in','checked_out')
-        ON CONFLICT(booking) DO NOTHING`,feeAmount(data.amount),user.id,now,data.id).run();
+        ON CONFLICT(booking) DO NOTHING`,amountInKobo(data.amount),user.id,now,data.id).run();
     } else if (data.action==='approve-refund' || data.action==='withhold') {
       const withhold = data.action==='withhold';
       const reason = withhold ? requiredText(data.reason,'a withholding reason',500) : '';

@@ -449,6 +449,7 @@ function bookings(list,owner=false,empty='No reservations yet.') {
     <div class="reservation-row"><strong>${esc(b.roomName ?? roomName(b.room))}</strong><span class="booking-status" data-status="${esc(b.status)}">${esc(bookingLabels[b.status])}</span></div>
     <p>${dateLabel.format(new Date(b.arrival))} to ${dateLabel.format(new Date(b.departure))}</p>
     ${b.reason ? `<p>${esc(b.reason)}</p>` : `<small>Reference ${esc(bookingReference(b.id))}${owner?' · '+esc(b.email):''}</small>`}
+    ${Number.isFinite(b.net_kobo) ? `<p>Stay spend ${esc(naira(b.net_kobo))}</p>` : ''}
     ${b.feeStatus ? `<p class="guest-fee">Caution fee ${esc(naira(b.amount_kobo))} · ${esc(feeLabels[b.feeStatus])}</p>${b.feeReason ? `<p>${esc(b.feeReason)}</p>` : ''}` : ''}
     ${owner ? ownerButtons(b) : ''}
   </li>`).join('')}</ul>`;
@@ -468,12 +469,15 @@ const workspaceHeading = (title, detail='') => `<div class="workspace-heading"><
 async function account() {
   if (!user) return auth();
   if (user.role !== 'guest') {location.replace('/'+user.role);return;}
-  const data = await api('dashboard');
+  const [data,spend] = await Promise.all([api('dashboard'),api('my-spend')]);
+  const paidByBooking = new Map(spend.byBooking.map(row=>[row.booking,row.net_kobo]));
+  const enrichedBookings = data.bookings.map(booking=>({...booking,net_kobo:paidByBooking.get(booking.id)}));
   const request = data.bookings.find(booking=>booking.id===params.get('request'));
   const confirmation = request ? `<p class="notice" role="status">Booking reference <strong>${esc(bookingReference(request.id))}</strong> · ${esc(bookingLabels[request.status])}</p>` : '';
   main.innerHTML = workspace('Guest account',[['my-reservations','Reservations'],['my-reports','My reports']],
     `${workspaceHeading('My stays',user.email)}${confirmation}
-      <div class="dashboard-grid"><section id="my-reservations" class="panel"><h2>Reservations</h2>${bookings(data.bookings)}${data.bookings.length?'':'<a class="button outline" href="/stays">Browse apartments</a>'}</section><section id="my-reports" class="panel"><h2>My reports</h2>${reports(data.reports)}</section></div>`);
+      ${financeMetrics([['Total spent',naira(spend.summary.net_kobo)],['Completed stays',spend.summary.completed],['Loyalty tier',spend.summary.tier]])}
+      <div class="dashboard-grid"><section id="my-reservations" class="panel"><h2>Reservations</h2>${bookings(enrichedBookings)}${data.bookings.length?'':'<a class="button outline" href="/stays">Browse apartments</a>'}</section><section id="my-reports" class="panel"><h2>My reports</h2>${reports(data.reports)}</section></div>`);
   wireLogout();
 }
 async function roomService(room) {
@@ -535,7 +539,7 @@ async function owner(operationDate=today, feedback='') {
   ];
   main.innerHTML = workspace('Property management',[
     ['owner-requests','Booking requests'],['owner-operations','Arrivals and departures'],['owner-reservations','Reservations'],
-    ['owner-repairs','Repair blocks'],['owner-qr','Room QR codes'],['owner-reports','Reports'],['/owner/staff','Staff accounts'],['/owner/caution-fees','Caution fees'],['/owner/partners','Partner properties']
+    ['owner-repairs','Repair blocks'],['owner-qr','Room QR codes'],['owner-reports','Reports'],['/owner/staff','Staff accounts'],['/owner/caution-fees','Caution fees'],['/owner/finance','Finances and loyalty'],['/owner/partners','Partner properties']
   ],`<div class="owner-page">${workspaceHeading('Owner dashboard')}
     <p class="notice" id="owner-feedback" role="status">${esc(feedback)}</p>
     <div class="grid metrics">${metrics.map(([label,num])=>`<div class="panel"><div class="metric">${num}</div>${label}</div>`).join('')}</div>
@@ -657,7 +661,7 @@ async function partnerCatalog(feedback='') {
 }
 const ownerModuleLinks = [
   ['/owner','Operations'],['/owner/staff','Staff accounts'],
-  ['/owner/caution-fees','Caution fees'],['/owner/partners','Partner properties']
+  ['/owner/caution-fees','Caution fees'],['/owner/finance','Finances and loyalty'],['/owner/partners','Partner properties']
 ];
 
 async function staffDirectory(invitation) {
@@ -743,6 +747,116 @@ async function cautionFees(feedback='') {
   }
 }
 
+function financeMetrics(metrics) {
+  return `<div class="grid metrics finance-metrics">${metrics.map(([label,value])=>
+    `<div class="panel"><div class="metric">${esc(value)}</div>${esc(label)}</div>`).join('')}</div>`;
+}
+const financeLink = values => '/owner/finance?'+new URLSearchParams(values);
+const tierBadge = tier => `<span class="loyalty-tier" data-tier="${esc(tier)}">${esc(tier)}</span>`;
+
+function dayTable(rows) {
+  if (!rows.length) return '<p class="muted">No stay payments or refunds in this period.</p>';
+  return `<div class="table-scroll" tabindex="0" role="region" aria-label="Stay payments by day"><table class="finance-table">
+    <thead><tr><th scope="col">Transaction date</th><th scope="col">Paid</th><th scope="col">Refunded</th><th scope="col">Net spend</th></tr></thead>
+    <tbody>${rows.map(row=>`<tr><th scope="row">${dateLabel.format(new Date(row.paid_on))}</th><td>${esc(naira(row.paid_kobo))}</td><td>${esc(naira(row.refunded_kobo))}</td><td>${esc(naira(row.net_kobo))}</td></tr>`).join('')}</tbody>
+  </table></div>`;
+}
+function loyaltyForm(rules) {
+  return form('loyalty-rules',`<p class="muted">Bronze is the starting tier. Silver and Gold each require both completed stays and the minimum net stay spend.</p>
+    <fieldset><legend>Silver</legend><div class="fields">
+      ${input('Completed stays','silverStays','number',`min="1" max="99999" value="${rules.silver_stays}"`)}
+      ${input('Minimum spend (₦)','silverSpend','text',`inputmode="decimal" value="${rules.silver_kobo/100}"`)}
+    </div></fieldset><fieldset><legend>Gold</legend><div class="fields">
+      ${input('Completed stays','goldStays','number',`min="1" max="99999" value="${rules.gold_stays}"`)}
+      ${input('Minimum spend (₦)','goldSpend','text',`inputmode="decimal" value="${rules.gold_kobo/100}"`)}
+    </div></fieldset>`,'Save tier rules');
+}
+function customerDirectory(customers,start,end) {
+  if (!customers.length) return '<p class="muted">Customer accounts will appear here.</p>';
+  return `<label class="finance-search">Find a customer<input type="search" id="customer-search" placeholder="Search by email"></label>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Customer spending"><table class="finance-table">
+      <thead><tr><th scope="col">Customer</th><th scope="col">Net spend</th><th scope="col">Completed stays</th><th scope="col">Nights stayed</th><th scope="col">Tier</th></tr></thead>
+      <tbody>${customers.map(customer=>`<tr data-customer-email="${esc(customer.email)}"><th scope="row"><a href="${esc(financeLink({customer:customer.id,from:start,to:end}))}">${esc(customer.email)}</a></th>
+        <td>${esc(naira(customer.net_kobo))}</td><td>${customer.completed}</td><td>${customer.nights}</td><td>${tierBadge(customer.tier)}</td></tr>`).join('')}</tbody>
+    </table></div><p id="finance-search-empty" class="muted" hidden>No customers match this email.</p>`;
+}
+function stayHistory(bookings) {
+  if (!bookings.length) return '<p class="muted">This customer has no bookings yet.</p>';
+  return `<ul class="list">${bookings.map(booking=>{
+    const nights = (Date.parse(booking.departure)-Date.parse(booking.arrival))/86400000;
+    const complete = booking.status==='checked_out';
+    return `<li><div class="reservation-row"><strong>${esc(booking.roomName ?? roomName(booking.room))}</strong><span class="booking-status">${esc(bookingLabels[booking.status])}</span></div>
+      <p>${dateLabel.format(new Date(booking.arrival))} to ${dateLabel.format(new Date(booking.departure))} · ${nights} ${nights===1?'night':'nights'}</p>
+      <p>${esc(naira(booking.net_kobo))} net spend · ${esc(bookingReference(booking.id))}</p>
+      ${complete ? `<details class="stay-nights"><summary>View nights stayed</summary><ul>${Array.from({length:nights},(_,i)=>
+        `<li>${fullDateLabel.format(new Date(Date.parse(booking.arrival)+i*86400000))}</li>`).join('')}</ul></details>` : ''}
+    </li>`;
+  }).join('')}</ul>`;
+}
+function transactionForm(bookings) {
+  if (!bookings.length) return '<p class="muted">A booking is required to record a payment or refund.</p>';
+  return form('stay-transaction',`<label>Booking<select name="booking" required>${bookings.map(booking=>`<option value="${esc(booking.id)}">${esc(booking.roomName ?? roomName(booking.room))} · ${esc(bookingReference(booking.id))}</option>`).join('')}</select></label>
+    <div class="fields"><label>Transaction type<select name="kind"><option value="payment">Payment received</option><option value="refund">Refund sent</option></select></label>
+    ${input('Amount (₦)','amount','text','inputmode="decimal" placeholder="50000.00"')}</div>
+    <div class="fields">${input('Transaction date','paidOn','date',`max="${today}" value="${today}"`)}
+    ${input('Transaction reference','reference','text','maxlength="120"')}</div>`,'Record transaction');
+}
+function customerLedger(transactions,bookings) {
+  if (!transactions.length) return '<p class="muted">No transactions in this period.</p>';
+  return `<ul class="list">${transactions.map(item=>{
+    const booking = bookings.find(b=>b.id===item.booking);
+    return `<li><div class="reservation-row"><strong>${item.kind==='payment'?'Payment received':'Refund sent'}</strong><strong>${esc(naira(item.amount_kobo))}</strong></div>
+      <p>${dateLabel.format(new Date(item.paid_on))} · ${esc(booking?.roomName ?? roomName(booking?.room))}</p><small>${esc(item.reference)}</small></li>`;
+  }).join('')}</ul>`;
+}
+
+async function finance(feedback='') {
+  const query = new URLSearchParams();
+  for (const field of ['customer','from','to']) if (params.has(field)) query.set(field,params.get(field));
+  const data = await api('finance?'+query);
+  const {customers,customer,rules,days,bookings:stays,transactions,start,end} = data;
+  const total = customers.reduce((sum,row)=>sum+row.net_kobo,0);
+  const periodNet = days.reduce((sum,row)=>sum+row.net_kobo,0);
+  const metrics = customer
+    ? [['All-time net spend',naira(customer.net_kobo)],['Completed stays',customer.completed],['Nights stayed',customer.nights],['Loyalty tier',customer.tier]]
+    : [['All-time net stay spend',naira(total)],['Net spend in period',naira(periodNet)],['Guest accounts',customers.length]];
+  main.innerHTML = workspace('Property management',ownerModuleLinks,`${workspaceHeading(customer?'Customer finances':'Finances and loyalty',customer?.email)}
+    ${customer ? `<a class="back" href="${esc(financeLink({from:start,to:end}))}">All customers</a>` : ''}
+    <p class="notice" role="status">${esc(feedback)}</p>
+    ${financeMetrics(metrics)}
+    ${customer ? `<div class="dashboard-grid finance-columns"><section class="panel"><h2>Stay history</h2>${stayHistory(stays)}</section>
+      <section class="panel"><h2>Record a stay payment or refund</h2><p class="muted">Enter transactions that have already taken place.</p>${transactionForm(stays)}</section></div>`
+      : `<section class="panel"><h2>Customer spending</h2><p class="muted">Ranked by recorded stay payments less refunds. Caution fees are tracked separately.</p>${customerDirectory(customers,start,end)}</section>`}
+    <section class="panel finance-period"><h2>Spending by day</h2>
+      ${form('finance-period',`<div class="fields">${input('From','from','date',`max="${today}" value="${start}"`)}
+        ${input('To','to','date',`max="${today}" value="${end}"`)}</div>`,'Apply dates')}
+      ${dayTable(days)}</section>
+    ${customer ? `<section class="panel"><h2>Transactions in this period</h2>${customerLedger(transactions,stays)}</section>`
+      : `<section class="panel"><h2>Loyalty rules</h2>${loyaltyForm(rules)}</section>`}`);
+  wireLogout();
+  wire('finance-period',async values=>{
+    if (values.from>values.to || Date.parse(values.to)-Date.parse(values.from)>365*86400000) throw Error('Choose up to 366 days.');
+    location.href=financeLink(customer ? {...values,customer:customer.id} : values);
+  });
+  wire('stay-transaction',async values=>{
+    await api('stay-transaction',values);
+    await finance('Transaction recorded.');
+  });
+  wire('loyalty-rules',async values=>{
+    await api('loyalty-rules',values);
+    await finance('Loyalty rules updated.');
+  });
+  document.getElementById('customer-search')?.addEventListener('input',event=>{
+    const term = event.target.value.trim().toLowerCase();
+    let matches = 0;
+    for (const row of main.querySelectorAll('[data-customer-email]')) {
+      row.hidden = !row.dataset.customerEmail.toLowerCase().includes(term);
+      if (!row.hidden) matches++;
+    }
+    document.getElementById('finance-search-empty').hidden = matches > 0;
+  });
+}
+
 async function init() {
   const [catalogData,session] = await Promise.all([api('rooms'),api('session')]);
   ({apartmentTypes,rooms,legacyRooms,today}=catalogData);
@@ -765,6 +879,7 @@ async function init() {
       if (path==='/owner/partners') return partnerCatalog();
       if (path==='/owner/staff') return staffDirectory();
       if (path==='/owner/caution-fees') return cautionFees();
+      if (path==='/owner/finance') return finance();
       return owner();
     }
     main.innerHTML=`<section class="narrow section"><h1>Access restricted</h1><p>Sign in with an account for this portal.</p>${logout}</section>`;
