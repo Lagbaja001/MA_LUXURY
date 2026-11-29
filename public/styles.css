@@ -270,15 +270,7 @@ button.gallery-thumb[aria-current="true"] { border-color: var(--accent); }
   opacity: 0; transition: opacity 650ms ease;
 }
 .rotating-frame img.rotation-visible { opacity: 1; }
-.home-photos .rotation-button {
-  position: absolute; left: 16px; top: 14px; bottom: auto;
-  color: var(--ink); background: var(--paper); border-color: var(--line);
-  font-size: .875rem; padding-inline: 11px;
-}
-.media-actions .rotation-button { margin-inline-start: auto; }
-@media(max-width:560px) {
-  .media-actions .rotation-button { margin-inline-start: 0; }
-}
+
 @media(prefers-reduced-motion: reduce) {
   .rotating-frame img { transition: none; }
 }
@@ -394,8 +386,7 @@ button.text-button:disabled, .reservation-form button:disabled { cursor: default
   .navlinks .account-link { padding: 6px 8px; }
   .home-intro { margin-top: 12px; }
   .home-copy { padding: 25px 21px; }
-  .home-photos .rotation-button { left: 10px; top: 10px; }
-  .hero-property { left: 9px; right: 9px; bottom: 9px; padding: 9px 10px; }
+    .hero-property { left: 9px; right: 9px; bottom: 9px; padding: 9px 10px; }
   .auth-layout { grid-template-columns: 1fr; padding-block: 29px 48px; }
   .auth-photo { min-height: 0; }
   .auth-photo img { height: 210px; }
@@ -480,3 +471,10 @@ button.text-button:disabled, .reservation-form button:disabled { cursor: default
 .guest-id-fields legend { font-weight: 800; padding-inline: 4px; }
 #review-guests { margin: 0; padding-inline-start: 17px; }
 #review-guests li+li { margin-top: 4px; }
+
+
+.cleaning-history { margin-top: 15px; border-top: 1px solid var(--line); padding-top: 10px; }
+.cleaning-history summary { color: var(--accent); cursor: pointer; font-weight: 800; }
+.cleaning-history .list { margin-top: 12px; }
+.cleaning-list .form button { background: var(--accent); color: var(--white); border-color: var(--accent); }
+.cleaning-list .form button:hover { background: var(--accent-hover); }

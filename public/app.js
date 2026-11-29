@@ -4,7 +4,7 @@ const path = location.pathname.replace(/\/$/,'') || '/';
 const params = new URLSearchParams(location.search);
 let apartmentTypes, rooms, legacyRooms, today, user;
 const roomFor = id => rooms.find(room => room.id === id) ?? legacyRooms.find(room => room.id === id);
-const roomName = id => roomFor(id)?.name ?? id;
+const roomName = id => id==='property-surroundings' ? 'Property surroundings' : roomFor(id)?.name ?? id;
 const typeLabel = id => apartmentTypes.find(type => type.id === id)?.label ?? id;
 async function api(path,data) {
   const result = await fetch('/api/'+path, data === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -40,7 +40,6 @@ const photo = (room, attributes = '') => room?.photo
   ? `<img src="${esc(room.photo)}" referrerpolicy="no-referrer" alt="${room.partner || room.gallery?.length ? esc(room.name)+' interior' : 'Interior from a temporarily assigned property video'}" ${attributes}>`
   : '';
 const roomPhotos = room => [room.photo,...(room.gallery ?? [])].filter(Boolean);
-const photoRotationButton = '<button type="button" class="outline rotation-button" data-rotation-button>Pause photos</button>';
 function rotatingPhoto(photos, index, label, priority=false) {
   return `<span class="rotating-frame" data-rotation-index="${index}">
     <img class="rotation-visible" src="${esc(photos[index])}" alt="${esc(label)}" ${priority ? 'fetchpriority="high"' : ''}>
@@ -50,14 +49,15 @@ function rotatingPhoto(photos, index, label, priority=false) {
 function wirePhotoRotation(stage, photos, label, step=1) {
   if (!stage || photos.length < 2) return;
   const frames = [...stage.querySelectorAll('[data-rotation-index]')];
-  const button = stage.querySelector('[data-rotation-button]');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let timer;
   let loading = false;
   let generation = 0;
 
+  const paused = () => document.hidden || !stage.isConnected ||
+    stage.matches(':hover, :focus-within') || document.querySelector('dialog[open]');
   async function advance() {
-    if (loading || document.hidden || document.querySelector('dialog[open]')) return;
+    if (loading || paused()) return;
     loading = true;
     const started = generation;
     try {
@@ -69,7 +69,7 @@ function wirePhotoRotation(stage, photos, label, step=1) {
         await next.decode();
         return {frame,index,previous,next};
       }));
-      if (!timer || generation !== started || document.hidden || document.querySelector('dialog[open]')) return;
+      if (!timer || generation !== started || paused()) return;
       for (const {frame,index,previous,next} of swaps) {
         next.alt = label;
         previous.alt = '';
@@ -92,11 +92,9 @@ function wirePhotoRotation(stage, photos, label, step=1) {
   function setPlaying(playing) {
     generation++;
     clearInterval(timer);
-    timer = playing ? setInterval(advance,6000) : undefined;
-    button.textContent = playing ? 'Pause photos' : 'Play photos';
+    timer = playing ? setInterval(advance,12000) : undefined;
   }
 
-  button.addEventListener('click',()=>setPlaying(!timer));
   reducedMotion.addEventListener('change',event=>setPlaying(!event.matches));
   setPlaying(!reducedMotion.matches);
 }
@@ -124,7 +122,7 @@ function catalog() {
     </div>
     <div class="home-photos" id="home-photos">
       <div class="hero-cover">${featuredPhotos.length>1 ? rotatingPhoto(featuredPhotos,0,'Countryside Max interior',true) : photo(featured,'fetchpriority="high"')}</div>
-      ${featuredPhotos.length>1 ? `<div class="hero-secondary">${rotatingPhoto(featuredPhotos,1,'Countryside Max interior')}</div><a class="hero-property" href="/apartment/countryside-max"><span class="hero-property-title">Countryside Max<small>Three bedrooms</small></span><span class="hero-property-action">View apartment</span></a>${photoRotationButton}` : ''}
+      ${featuredPhotos.length>1 ? `<div class="hero-secondary">${rotatingPhoto(featuredPhotos,1,'Countryside Max interior')}</div><a class="hero-property" href="/apartment/countryside-max"><span class="hero-property-title">Countryside Max<small>Three bedrooms</small></span><span class="hero-property-action">View apartment</span></a>` : ''}
     </div>
   </section>` : '') + renderCatalog(home);
   if (home) wirePhotoRotation(document.getElementById('home-photos'),featuredPhotos,'Countryside Max interior',2);
@@ -153,7 +151,7 @@ function propertyMedia(room) {
   const gallery = photos.map((src,index) => `<button type="button" class="gallery-thumb" data-photo="${index}" aria-label="View photo ${index+1}"><img src="${esc(src)}" alt="" loading="lazy"></button>`).join('');
   return `<section class="apartment-media property-media" aria-label="${name} photos and video">
     <div class="property-mosaic">${photos.slice(0,3).map((_,index)=>`<button type="button" class="photo-tile" data-open-photo="${index}" aria-label="Open ${name} photo ${index+1}">${rotatingPhoto(photos,index,room.name+' interior',index===0)}</button>`).join('')}</div>
-    <div class="media-actions"><button type="button" class="outline" data-open-photo="0">View all ${photos.length} photos</button>${room.video ? '<button type="button" id="open-tour">Video tour</button>' : ''}${photoRotationButton}</div>
+    <div class="media-actions"><button type="button" class="outline" data-open-photo="0">View all ${photos.length} photos</button>${room.video ? '<button type="button" id="open-tour">Video tour</button>' : ''}</div>
     <dialog id="property-gallery" class="property-dialog" aria-labelledby="gallery-heading">
       <div class="dialog-bar"><h2 id="gallery-heading">${name} photos</h2><form method="dialog"><button class="outline">Close</button></form></div>
       <img id="gallery-image" class="gallery-image" alt="">
@@ -598,7 +596,7 @@ function bookings(list,owner=false,empty='No reservations yet.') {
 function reports(list,owner=false) {
   return list.length ? `<ul class="list">${list.map(r=>`<li><strong>${esc(r.roomName ?? roomName(r.room))} · ${esc(r.category)}</strong><p>${esc(r.details)}</p><small class="report-meta">${owner?`${esc(r.role)} · ${esc(r.email)} · `: ''}<span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></small>${owner&&r.status==='Open'?form('resolve-'+r.id,'','Mark resolved'):''}</li>`).join('')}</ul>` : '<p class="muted">No reports yet.</p>';
 }
-const reportFields = role => `<label>Category<select name="category" required>${(role==='staff'?['Damage','Maintenance','Supplies','Other']:['Cleanliness','Amenities','Noise','Other']).map(c=>`<option>${c}</option>`).join('')}</select></label><label>What happened?<textarea name="details" required maxlength="2000"></textarea></label>`;
+const reportFields = role => `<label>Category<select name="category" required>${(role==='staff'?['Damage','Maintenance','Supplies','Environment','Other']:['Cleanliness','Amenities','Noise','Other']).map(c=>`<option>${c}</option>`).join('')}</select></label><label>What happened?<textarea name="details" required maxlength="2000"></textarea></label>`;
 function workspace(label, links, content) {
   return `<div class="frame workspace">
     <aside class="workspace-sidebar"><p>${label}</p><nav aria-label="${label} navigation">${links.map(([id,text])=>`<a href="${id.startsWith('/')?id:'#'+id}" ${id===path?'aria-current="page"':''}>${text}</a>`).join('')}</nav></aside>
@@ -653,18 +651,85 @@ async function roomService(room) {
     note.textContent='Your report was sent to management.';
   });
 }
-async function staff() {
-  const data = await api('dashboard');
-  main.innerHTML = workspace('Housekeeping',[['file-report','Report an issue'],['staff-history','Submitted reports']],
-    `${workspaceHeading('Staff portal')}
-      <div class="dashboard-grid"><section id="file-report" class="panel"><h2>Report a room issue</h2>${form('staff-report',`<label>Apartment<select name="room" required>${options(data.partnerRooms)}</select></label>`+reportFields('staff'),'Submit report')}</section><section id="staff-history" class="panel"><h2>Submitted reports</h2>${reports(data.reports)}</section></div>`);
-  wireLogout();
-  wire('staff-report',async data=>{
-    await api('reports',data);
-    await staff();
-    document.querySelector('#staff-report .notice').textContent='Report submitted to management.';
+const cleaningLabels = {scheduled:'Scheduled',in_progress:'In progress',completed:'Completed',cancelled:'Cancelled'};
+const clockLabel = new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Africa/Lagos'});
+const scheduledLabel = new Intl.DateTimeFormat('en-GB',{hour:'numeric',minute:'2-digit',hour12:true,timeZone:'UTC'});
+const scheduledTime = value => scheduledLabel.format(new Date('2000-01-01T'+value+':00Z'));
+
+function cleaningList(assignments,owner=false,empty='No cleaning assignments.') {
+  if (!assignments.length) return `<p class="muted">${empty}</p>`;
+  return `<ul class="list cleaning-list">${assignments.map(shift=>{
+    const room = shift.roomName ?? roomName(shift.room);
+    const missed = shift.status==='scheduled' && shift.work_date<today;
+    const action = owner && shift.status==='scheduled' ? ['cancel','Cancel assignment']
+      : !owner && shift.status==='scheduled' && shift.work_date===today ? ['clock-in','Clock in']
+      : !owner && shift.status==='in_progress' ? ['clock-out','Clock out'] : null;
+    return `<li><div class="reservation-row"><strong>${esc(room)}</strong><span class="booking-status" data-status="${shift.status==='scheduled'?'pending':'confirmed'}">${missed?'Missed':esc(cleaningLabels[shift.status])}</span></div>
+      <p>${fullDateLabel.format(new Date(shift.work_date))} · ${scheduledTime(shift.start_time)} to ${scheduledTime(shift.end_time)}</p>
+      ${owner ? `<small>${esc(shift.staffEmail)}</small>` : ''}
+      ${shift.instructions ? `<p>${esc(shift.instructions)}</p>` : ''}
+      ${shift.clock_in ? `<p><strong>Clocked in</strong> ${clockLabel.format(new Date(shift.clock_in))}</p>` : ''}
+      ${shift.clock_out ? `<p><strong>Clocked out</strong> ${clockLabel.format(new Date(shift.clock_out))}</p>` : ''}
+      ${action ? form('clean-'+shift.id,'',action[1]) : ''}
+    </li>`;
+  }).join('')}</ul>`;
+}
+function wireCleaningActions(assignments,owner,refresh) {
+  for (const shift of assignments) wire('clean-'+shift.id,async()=>{
+    const action = owner ? 'cancel' : shift.status==='in_progress' ? 'clock-out' : 'clock-in';
+    if (owner && !confirm('Cancel this cleaning assignment?')) return;
+    await api('cleaning-action',{id:shift.id,action});
+    await refresh(owner?'Cleaning assignment cancelled.':action==='clock-in'?'Clock-in recorded.':'Clock-out recorded.');
   });
 }
+
+async function staff(feedback='') {
+  const [data,schedule] = await Promise.all([api('dashboard'),api('cleaning')]);
+  today = schedule.today;
+  const upcoming = schedule.assignments.filter(shift=>shift.status==='in_progress' || (shift.status==='scheduled' && shift.work_date>=schedule.today));
+  const history = schedule.assignments.filter(shift=>!upcoming.includes(shift)).reverse();
+  main.innerHTML = workspace('Housekeeping',[['staff-schedule','Cleaning schedule'],['file-report','Report an issue'],['staff-history','Submitted reports']],
+    `${workspaceHeading('Staff portal')}<p class="notice" role="status">${esc(feedback)}</p>
+      <section id="staff-schedule" class="panel"><h2>Cleaning schedule</h2><p class="muted">Times are shown in Lagos time. Clock in on the scheduled date, then clock out when finished.</p>
+        ${cleaningList(upcoming,false,'No upcoming cleanings assigned.')}
+        ${history.length ? `<details class="cleaning-history"><summary>Past assignments</summary>${cleaningList(history)}</details>` : ''}
+      </section>
+      <div class="dashboard-grid owner-columns"><section id="file-report" class="panel"><h2>Report an issue</h2>${form('staff-report',
+        `<label>Location<select name="room" required><option value="">Choose a location</option><option value="property-surroundings">Property surroundings</option>${options(data.partnerRooms)}</select></label>`+
+        reportFields('staff'),'Submit report')}</section><section id="staff-history" class="panel"><h2>Submitted reports</h2>${reports(data.reports)}</section></div>`);
+  wireLogout();
+  wireCleaningActions(upcoming,false,staff);
+  const report = document.getElementById('staff-report');
+  report.elements.room.onchange = ()=>{
+    if (report.elements.room.value==='property-surroundings') report.elements.category.value='Environment';
+  };
+  wire('staff-report',async values=>{ await api('reports',values); await staff('Report sent to management.'); });
+}
+
+async function housekeeping(feedback='') {
+  const [schedule,directory] = await Promise.all([api('cleaning'),api('staff-directory')]);
+  today = schedule.today;
+  const activeStaff = directory.staff.filter(member=>member.status==='active');
+  const assignments = schedule.assignments.filter(shift=>shift.status!=='cancelled');
+  const upcoming = assignments.filter(shift=>shift.work_date>=schedule.today || shift.status==='in_progress');
+  const history = schedule.assignments.filter(shift=>!upcoming.includes(shift)).reverse();
+  main.innerHTML = workspace('Property management',ownerModuleLinks,`${workspaceHeading('Cleaning schedule')}
+    <p class="notice" role="status">${esc(feedback)}</p>
+    <div class="dashboard-grid"><section class="panel"><h2>Assign a cleaning</h2>${activeStaff.length ? form('cleaning-assignment',
+      `<label>Staff member<select name="staff" required><option value="">Choose staff</option>${activeStaff.map(member=>`<option value="${esc(member.id)}">${esc(member.email)}</option>`).join('')}</select></label>
+      <label>Apartment<select name="room" required><option value="">Choose an apartment</option>${options(schedule.partnerRooms)}</select></label>
+      ${input('Cleaning date','workDate','date',`min="${today}" value="${today}"`)}
+      <div class="fields">${input('Start (Lagos time)','start','time')}${input('End (Lagos time)','end','time')}</div>
+      <label>Instructions <span class="muted">(optional)</span><textarea name="instructions" maxlength="500"></textarea></label>`,'Assign cleaning')
+      : '<p class="muted">A staff member must activate their account before you can assign a cleaning.</p><a class="button outline" href="/owner/staff">Staff accounts</a>'}</section>
+    <section class="panel"><h2>Upcoming and active</h2>${cleaningList(upcoming,true,'No cleanings scheduled.')}
+      ${history.length?`<details class="cleaning-history"><summary>Past and cancelled assignments</summary>${cleaningList(history,true)}</details>`:''}
+    </section></div>`);
+  wireLogout();
+  wire('cleaning-assignment',async values=>{ await api('cleaning-assignment',values); await housekeeping('Cleaning assigned.'); });
+  wireCleaningActions(schedule.assignments,true,housekeeping);
+}
+
 async function owner(operationDate=today, feedback='') {
   const data = await api('dashboard');
   const storedQr = document.querySelector('#qr-card')?.dataset.room;
@@ -686,7 +751,7 @@ async function owner(operationDate=today, feedback='') {
   ];
   main.innerHTML = workspace('Property management',[
     ['owner-requests','Booking requests'],['owner-operations','Arrivals and departures'],['owner-reservations','Reservations'],
-    ['owner-repairs','Repair blocks'],['owner-qr','Room QR codes'],['owner-reports','Reports'],['/owner/staff','Staff accounts'],['/owner/caution-fees','Caution fees'],['/owner/finance','Finances and loyalty'],['/owner/partners','Partner properties']
+    ['owner-repairs','Repair blocks'],['owner-qr','Room QR codes'],['owner-reports','Reports'],['/owner/staff','Staff accounts'],['/owner/housekeeping','Cleaning schedule'],['/owner/caution-fees','Caution fees'],['/owner/finance','Finances and loyalty'],['/owner/partners','Partner properties']
   ],`<div class="owner-page">${workspaceHeading('Owner dashboard')}
     <p class="notice" id="owner-feedback" role="status">${esc(feedback)}</p>
     <div class="grid metrics">${metrics.map(([label,num])=>`<div class="panel"><div class="metric">${num}</div>${label}</div>`).join('')}</div>
@@ -829,7 +894,7 @@ async function partnerCatalog(feedback='') {
   }
 }
 const ownerModuleLinks = [
-  ['/owner','Operations'],['/owner/staff','Staff accounts'],
+  ['/owner','Operations'],['/owner/staff','Staff accounts'],['/owner/housekeeping','Cleaning schedule'],
   ['/owner/caution-fees','Caution fees'],['/owner/finance','Finances and loyalty'],['/owner/partners','Partner properties']
 ];
 
@@ -1047,6 +1112,7 @@ async function init() {
       if (role==='staff') return staff();
       if (path==='/owner/partners') return partnerCatalog();
       if (path==='/owner/staff') return staffDirectory();
+      if (path==='/owner/housekeeping') return housekeeping();
       if (path==='/owner/caution-fees') return cautionFees();
       if (path==='/owner/finance') return finance();
       return owner();

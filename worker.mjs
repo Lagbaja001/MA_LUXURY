@@ -290,7 +290,7 @@ function serveMedia(request, [type, encoded]) {
   headers.set('Content-Length',String(end-start+1));
   return new Response(bytes.subarray(start,end+1),{status:206,headers});
 }
-const categories = {'guest':['Cleanliness','Amenities','Noise','Other'], 'staff':['Damage','Maintenance','Supplies','Other']};
+const categories = {'guest':['Cleanliness','Amenities','Noise','Other'], 'staff':['Damage','Maintenance','Supplies','Environment','Other']};
 
 export default {
   async fetch(request, env) {
@@ -303,7 +303,7 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees|finance))?|staff(?:\/activate)?|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
+      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping))?|staff(?:\/activate)?|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
         return new Response(assets['/index.html'][1], {headers:{
           'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':url.pathname.startsWith('/staff/activate') ? 'no-referrer' : 'same-origin',
           ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
@@ -432,6 +432,59 @@ async function api(request, env, url) {
     return json({user},200,cookie(newToken,86400));
   }
   if (!user) fail('Sign in to continue.',401);
+  if (get && path==='/api/cleaning') {
+    if (!['owner','staff'].includes(user.role)) fail('Housekeeping access required.',403);
+    const isOwner = user.role==='owner';
+    const assignments = await all(`SELECT c.*,p.name AS roomName${isOwner?',a.email AS staffEmail':''}
+      FROM cleaning_assignments c LEFT JOIN partner_listings p ON p.id=c.room
+      ${isOwner?'JOIN accounts a ON a.id=c.staff':"WHERE c.staff=? AND c.status<>'cancelled'"}
+      ORDER BY c.work_date,c.start_time,c.id`,...(isOwner?[]:[user.id]));
+    return json({assignments,today:today(),partnerRooms:isOwner ? await operationalRooms() : []});
+  }
+  if (!get && path==='/api/cleaning-assignment') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    if (typeof data.staff !== 'string') fail('Choose an active staff member.');
+    const room = await operationalRoom(stmt,data.room);
+    if (room.retired) fail('This apartment is no longer offered.',410);
+    date(data.workDate);
+    if (data.workDate<today()) fail('Choose today or a future date.');
+    const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+    if (typeof data.start !== 'string' || typeof data.end !== 'string' ||
+      !timePattern.test(data.start) || !timePattern.test(data.end) || data.start>=data.end) fail('Choose a same-day end time after the start time.');
+    const instructions = typeof data.instructions==='string' ? data.instructions.trim() : '';
+    if (instructions.length>500) fail('Enter up to 500 characters for instructions.');
+    const id = crypto.randomUUID();
+    const result = await stmt(`INSERT INTO cleaning_assignments
+      (id,staff,room,work_date,start_time,end_time,instructions,created_by,created_at)
+      SELECT ?,a.id,?,?,?,?,?,?,? FROM accounts a WHERE a.id=? AND a.role='staff' AND a.password<>'' AND a.password NOT LIKE 'invite:%'
+      AND NOT EXISTS (SELECT 1 FROM cleaning_assignments c WHERE c.staff=a.id AND c.work_date=?
+        AND c.status IN ('scheduled','in_progress') AND c.start_time<? AND c.end_time>?)`,
+      id,room.id,data.workDate,data.start,data.end,instructions,user.id,new Date().toISOString(),
+      data.staff,data.workDate,data.end,data.start).run();
+    if (!result.meta.changes) fail('Choose an active staff member with no overlapping assignment.',409);
+    return json({id},201);
+  }
+  if (!get && path==='/api/cleaning-action') {
+    if (typeof data.id!=='string') fail('Choose a cleaning assignment.');
+    let result;
+    const now = new Date().toISOString();
+    if (data.action==='cancel') {
+      if (user.role!=='owner') fail('Owner access required.',403);
+      result = await stmt("UPDATE cleaning_assignments SET status='cancelled' WHERE id=? AND status='scheduled'",data.id).run();
+    } else if (data.action==='clock-in' || data.action==='clock-out') {
+      if (user.role!=='staff') fail('Staff access required.',403);
+      if (data.action==='clock-in') {
+        result = await stmt(`UPDATE cleaning_assignments SET status='in_progress',clock_in=? WHERE id=? AND staff=?
+          AND status='scheduled' AND work_date=? AND NOT EXISTS
+          (SELECT 1 FROM cleaning_assignments WHERE staff=? AND status='in_progress')`,now,data.id,user.id,today(),user.id).run();
+      } else {
+        result = await stmt("UPDATE cleaning_assignments SET status='completed',clock_out=? WHERE id=? AND staff=? AND status='in_progress'",
+          now,data.id,user.id).run();
+      }
+    } else fail('Choose a valid schedule action.');
+    if (!result.meta.changes) fail('That action is unavailable. Clock in on your scheduled date and finish any active assignment first.',409);
+    return json({});
+  }
   if (get && path==='/api/staff-directory') {
     if (user.role !== 'owner') fail('Owner access required.',403);
     const staff = await all("SELECT id,email,password FROM accounts WHERE role='staff' AND password<>'' ORDER BY email");
@@ -689,8 +742,10 @@ async function api(request, env, url) {
     return json({id:booking.id});
   }
   if (!get && path === '/api/reports') {
-    const room = await operationalRoom(stmt,data.room);
     if (!categories[user.role]?.includes(data.category)) fail('Select a valid category.');
+    const isSurroundings = data.room==='property-surroundings' && user.role==='staff' && data.category==='Environment';
+    if (data.room==='property-surroundings' && !isSurroundings) fail('Choose Environment to report an issue around the property.');
+    const room = isSurroundings ? {id:'property-surroundings'} : await operationalRoom(stmt,data.room);
     const details = typeof data.details === 'string' ? data.details.trim() : '';
     if (!details || details.length > 2000) fail('Enter up to 2,000 characters.');
     if (user.role === 'guest' && !await stmt(`SELECT id FROM bookings WHERE account=? AND room=? AND ${activeStay} AND arrival<=? AND departure>=?`, user.id,room.id,today(),today()).first()) fail('An active booking for this room is required.',403);
