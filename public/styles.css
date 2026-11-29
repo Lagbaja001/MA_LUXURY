@@ -415,3 +415,14 @@ button.text-button:disabled, .reservation-form button:disabled { cursor: default
 .partner-listing summary { cursor: pointer; font-weight: 700; }
 .partner-listing details .form { margin: 10px 0; justify-items: stretch; }
 .partner-listing .date-link { color: var(--accent); font-size: .9rem; }
+
+.invitation-result { margin-top: 16px; padding: 13px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); }
+.invitation-result p { margin-top: 0; }
+.invitation-result p:empty { display: none; }
+.invitation-result label { display: block; font-weight: 700; margin-bottom: 5px; }
+.invitation-result input { display: block; width: 100%; margin-bottom: 9px; padding: 9px; border: 1px solid var(--line); border-radius: 5px; }
+.fee-list .form { max-width: 380px; justify-items: start; }
+.fee-list .form input, .fee-list .form textarea, .fee-list .form label { width: 100%; }
+.fee-decisions details { margin-top: 8px; }
+.fee-decisions summary { cursor: pointer; width: fit-content; font-weight: 700; color: var(--accent); }
+.guest-fee { color: var(--accent); }

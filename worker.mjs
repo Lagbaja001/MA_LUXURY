@@ -59,6 +59,22 @@ function requiredText(value, label, maximum) {
   if (!field || field.length > maximum) fail(`Enter ${label} of up to ${maximum} characters.`);
   return field;
 }
+function emailAddress(value) {
+  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail('Enter a valid email address.');
+  return email;
+}
+function passwordValue(value) {
+  if (typeof value !== 'string' || value.length < 12 || value.length > 128) fail('Use a password of 12 to 128 characters.');
+  return value;
+}
+function feeAmount(value) {
+  if (typeof value !== 'string' || !/^\d{1,9}(?:\.\d{1,2})?$/.test(value)) fail('Enter a valid amount in naira.');
+  const [naira,kobo=''] = value.split('.');
+  const amount = Number(naira)*100+Number(kobo.padEnd(2,'0'));
+  if (amount <= 0) fail('Enter an amount greater than zero.');
+  return amount;
+}
 function coverLink(value) {
   if (value === '' || value == null) return '';
   const raw = requiredText(value,'a cover photo URL',1800);
@@ -134,9 +150,9 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/partners)?|staff|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
+      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees))?|staff(?:\/activate)?|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
         return new Response(assets['/index.html'][1], {headers:{
-          'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':'same-origin',
+          'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':url.pathname.startsWith('/staff/activate') ? 'no-referrer' : 'same-origin',
           ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
         }});
       }
@@ -211,10 +227,24 @@ async function api(request, env, url) {
     if (session) await stmt('DELETE FROM sessions WHERE id=?', await digest(session)).run();
     return json({},200,cookie('',0));
   }
+  if (!get && path==='/api/staff-activate') {
+    const email = emailAddress(data.email);
+    const password = passwordValue(data.password);
+    if (typeof data.token !== 'string' || !/^[a-f0-9]{64}$/.test(data.token)) fail('This invitation is invalid or expired.',400);
+    const expected = 'invite:'+await digest(data.token)+':';
+    const existing = await stmt("SELECT password FROM accounts WHERE role='staff' AND email=?",email).first();
+    if (!existing?.password.startsWith(expected) || Number(existing.password.slice(expected.length)) <= Date.now()) {
+      fail('This invitation is invalid or expired.',400);
+    }
+    const salt = token();
+    const result = await stmt("UPDATE accounts SET password=? WHERE email=? AND role='staff' AND password=?",
+      `${salt}:${await hash(password,salt)}`,email,existing.password).run();
+    if (!result.meta.changes) fail('This invitation is invalid or expired.',400);
+    return json({});
+  }
   if (!get && ['/api/signup','/api/login'].includes(path)) {
-    const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
-    const password = data.password;
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || typeof password !== 'string' || password.length < 12 || password.length > 128) fail('Enter a valid email and a password of 12 to 128 characters.');
+    const email = emailAddress(data.email);
+    const password = passwordValue(data.password);
     const existing = await stmt('SELECT * FROM accounts WHERE email=?',email).first();
     if (path === '/api/signup') {
       if (existing || [env.OWNER_EMAIL,env.STAFF_EMAIL].some(value => value?.toLowerCase() === email)) fail('This address is unavailable.',409);
@@ -230,8 +260,8 @@ async function api(request, env, url) {
         user = await stmt('SELECT id,email,role FROM accounts WHERE email=?',email).first();
       } else {
         const [salt, expected] = (existing?.password || ':').split(':');
-        if (!(await matches(await hash(password,salt),expected)) || existing?.role !== 'guest') fail('Email or password is incorrect.',401);
-        user = {id:existing.id,email,role:'guest'};
+        if (!(await matches(await hash(password,salt),expected)) || !['guest','staff'].includes(existing?.role) || salt==='invite') fail('Email or password is incorrect.',401);
+        user = {id:existing.id,email,role:existing.role};
       }
     }
     const newToken = token();
@@ -240,6 +270,64 @@ async function api(request, env, url) {
     return json({user},200,cookie(newToken,86400));
   }
   if (!user) fail('Sign in to continue.',401);
+  if (get && path==='/api/staff-directory') {
+    if (user.role !== 'owner') fail('Owner access required.',403);
+    const staff = await all("SELECT id,email,password FROM accounts WHERE role='staff' AND password<>'' ORDER BY email");
+    return json({staff:staff.map(({id,email,password})=>({
+      id,email,
+      status:password.startsWith('invite:') ? 'invited' : 'active',
+      expires:password.startsWith('invite:') ? Number(password.split(':')[2]) : null
+    }))});
+  }
+  if (!get && path==='/api/staff-invite') {
+    if (user.role !== 'owner') fail('Owner access required.',403);
+    const email = emailAddress(data.email);
+    if ([env.OWNER_EMAIL,env.STAFF_EMAIL].some(value=>value?.toLowerCase()===email)) fail('This address is reserved.',409);
+    const inviteToken = token();
+    const expires = Date.now()+48*60*60*1000;
+    const result = await stmt(`INSERT INTO accounts (id,email,password,role) VALUES (?,?,?,'staff')
+      ON CONFLICT(email) DO UPDATE SET password=excluded.password
+      WHERE accounts.role='staff' AND accounts.password LIKE 'invite:%'`,
+      crypto.randomUUID(),email,`invite:${await digest(inviteToken)}:${expires}`).run();
+    if (!result.meta.changes) fail('An account already uses this email address.',409);
+    const link = new URL('/staff/activate',url);
+    link.hash = new URLSearchParams({email,token:inviteToken}).toString();
+    return json({email,link:link.href,expires},201);
+  }
+  if (get && path==='/api/caution-fees') {
+    if (user.role !== 'owner') fail('Owner access required.',403);
+    const fees = await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,a.email,p.name AS roomName,
+        f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,f.refund_reference,f.collected_at,f.decided_at,f.refunded_at
+      FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN partner_listings p ON p.id=b.room
+      LEFT JOIN caution_fees f ON f.booking=b.id
+      WHERE f.booking IS NOT NULL OR b.status IN ('confirmed','checked_in','checked_out')
+      ORDER BY CASE WHEN f.status='refund_due' THEN 0 WHEN f.status='held' AND b.status IN ('checked_out','cancelled') THEN 1 ELSE 2 END,
+        b.departure DESC`);
+    return json({fees});
+  }
+  if (!get && path==='/api/caution-fee-action') {
+    if (user.role !== 'owner') fail('Owner access required.',403);
+    if (typeof data.id !== 'string') fail('Select a booking.');
+    const now = new Date().toISOString();
+    let result;
+    if (data.action==='record-collection') {
+      result = await stmt(`INSERT INTO caution_fees (booking,amount_kobo,status,collected_by,collected_at)
+        SELECT id,?,'held',?,? FROM bookings WHERE id=? AND status IN ('confirmed','checked_in','checked_out')
+        ON CONFLICT(booking) DO NOTHING`,feeAmount(data.amount),user.id,now,data.id).run();
+    } else if (data.action==='approve-refund' || data.action==='withhold') {
+      const withhold = data.action==='withhold';
+      const reason = withhold ? requiredText(data.reason,'a withholding reason',500) : '';
+      result = await stmt(`UPDATE caution_fees SET status=?,reason=?,decided_by=?,decided_at=? WHERE booking=?
+        AND status='held' AND EXISTS (SELECT 1 FROM bookings WHERE id=? AND status IN ('checked_out','cancelled'))`,
+        withhold?'withheld':'refund_due',reason,user.id,now,data.id,data.id).run();
+    } else if (data.action==='record-refund') {
+      const reference = requiredText(data.reference,'a refund transaction reference',120);
+      result = await stmt(`UPDATE caution_fees SET status='refunded', refund_reference=?,refunded_by=?,refunded_at=?
+        WHERE booking=? AND status='refund_due'`,reference,user.id,now,data.id).run();
+    } else fail('Choose a valid caution fee action.');
+    if (!result.meta.changes) fail('This caution fee action is no longer available.',409);
+    return json({});
+  }
   if (path.startsWith('/api/partner-')) {
     if (user.role !== 'owner') fail('Owner access required.',403);
     if (get && path==='/api/partner-catalog') return json({
@@ -296,7 +384,7 @@ async function api(request, env, url) {
       partnerRooms:await operationalRooms()
     });
     return json({
-      bookings:await all('SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room WHERE b.account=? ORDER BY b.arrival DESC',user.id),
+      bookings:await all('SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC',user.id),
       reports:await all('SELECT r.id,r.room,r.category,r.details,r.status,r.created,p.name AS roomName FROM reports r LEFT JOIN partner_listings p ON p.id=r.room WHERE r.account=? ORDER BY r.created DESC',user.id),
       partnerRooms:user.role==='staff' ? await operationalRooms() : []
     });

@@ -399,13 +399,14 @@ function apartment(room) {
   if (!room.retired) return wireAvailability(room);
 }
 function auth(signup=false, title='Your guest account') {
-  const portal = path === '/owner' || path === '/owner/partners' || path === '/staff';
+  const portal = path === '/owner' || path.startsWith('/owner/') || path === '/staff';
   const heading = portal ? title : signup ? 'Create an account' : 'Sign in';
   const featured = !portal ? roomFor('countryside-max') : null;
   main.innerHTML = `<section class="frame auth-layout${portal?' portal-auth':''}">
     <div class="auth-content">
       <h1>${heading}</h1>
       <div class="panel auth-panel">
+        ${path==='/staff' && params.has('activated') ? '<p class="notice" role="status">Account activated. Sign in with your new password.</p>' : ''}
         ${form('auth',input('Email address','email','email','autocomplete="email"')+input('Password','password','password',`minlength="12" maxlength="128" autocomplete="${signup?'new-password':'current-password'}"`),signup?'Create account':'Sign in')}
         ${portal?'':`<div class="auth-alternate"><span>${signup?'Already have an account?':'New to MA Luxury?'}</span><button type="button" id="switch-auth" class="text-button">${signup?'Sign in':'Create an account'}</button></div>`}
       </div>
@@ -428,6 +429,8 @@ const bookingLabels = {
   pending:'Awaiting approval',confirmed:'Confirmed',checked_in:'Checked in',
   checked_out:'Checked out',cancelled:'Cancelled',blocked:'Blocked for repair'
 };
+const feeLabels = {held:'Held',refund_due:'Refund approved',withheld:'Withheld',refunded:'Refunded'};
+const naira = amount => new Intl.NumberFormat('en-NG',{style:'currency',currency:'NGN'}).format(amount/100);
 const bookingReference = id => 'MA-'+id.replaceAll('-','').slice(0,12).toUpperCase();
 const isConfirmedStay = booking => ['confirmed','checked_in'].includes(booking.status);
 const ownerButtons = booking => {
@@ -446,11 +449,12 @@ function bookings(list,owner=false,empty='No reservations yet.') {
     <div class="reservation-row"><strong>${esc(b.roomName ?? roomName(b.room))}</strong><span class="booking-status" data-status="${esc(b.status)}">${esc(bookingLabels[b.status])}</span></div>
     <p>${dateLabel.format(new Date(b.arrival))} to ${dateLabel.format(new Date(b.departure))}</p>
     ${b.reason ? `<p>${esc(b.reason)}</p>` : `<small>Reference ${esc(bookingReference(b.id))}${owner?' · '+esc(b.email):''}</small>`}
+    ${b.feeStatus ? `<p class="guest-fee">Caution fee ${esc(naira(b.amount_kobo))} · ${esc(feeLabels[b.feeStatus])}</p>${b.feeReason ? `<p>${esc(b.feeReason)}</p>` : ''}` : ''}
     ${owner ? ownerButtons(b) : ''}
   </li>`).join('')}</ul>`;
 }
 function reports(list,owner=false) {
-  return list.length ? `<ul class="list">${list.map(r=>`<li><strong>${esc(r.roomName ?? roomName(r.room))} · ${esc(r.category)}</strong><p>${esc(r.details)}</p><small class="report-meta">${owner?`${esc(r.role)} · `: ''}<span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></small>${owner&&r.status==='Open'?form('resolve-'+r.id,'','Mark resolved'):''}</li>`).join('')}</ul>` : '<p class="muted">No reports yet.</p>';
+  return list.length ? `<ul class="list">${list.map(r=>`<li><strong>${esc(r.roomName ?? roomName(r.room))} · ${esc(r.category)}</strong><p>${esc(r.details)}</p><small class="report-meta">${owner?`${esc(r.role)} · ${esc(r.email)} · `: ''}<span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></small>${owner&&r.status==='Open'?form('resolve-'+r.id,'','Mark resolved'):''}</li>`).join('')}</ul>` : '<p class="muted">No reports yet.</p>';
 }
 const reportFields = role => `<label>Category<select name="category" required>${(role==='staff'?['Damage','Maintenance','Supplies','Other']:['Cleanliness','Amenities','Noise','Other']).map(c=>`<option>${c}</option>`).join('')}</select></label><label>What happened?<textarea name="details" required maxlength="2000"></textarea></label>`;
 function workspace(label, links, content) {
@@ -474,8 +478,20 @@ async function account() {
 }
 async function roomService(room) {
   const heading = `<div class="room-heading"><div><p class="eyebrow">Room services</p><h1>${esc(room.name)}</h1><p>${esc(typeLabel(room.type))}</p></div>${photo(room)}</div>`;
+  if (user?.role==='staff') {
+    main.innerHTML = `<section class="frame room-page">${heading}<div class="dashboard-grid">
+      <section class="panel"><h2>Report a room issue</h2><p class="muted">This report will be assigned to ${esc(room.name)}.</p>${form('qr-staff-report',reportFields('staff'),'Submit report')}</section>
+      <section class="panel"><h2>Housekeeping</h2><a class="button outline" href="/staff">My submitted reports</a></section>
+    </div></section>`;
+    wire('qr-staff-report',async (values,message)=>{
+      await api('reports',{...values,room:room.id});
+      document.getElementById('qr-staff-report').reset();
+      message.textContent='Report sent to management.';
+    });
+    return;
+  }
   if (!user || user.role !== 'guest') {
-    main.innerHTML = `<section class="frame room-page">${heading}<div class="panel"><h2>Manage your stay</h2><p>Sign in with the guest account associated with this reservation to extend your stay or report an issue.</p>${user?logout:signInLink()}</div></section>`;
+    main.innerHTML = `<section class="frame room-page">${heading}<div class="panel"><h2>Sign in for room services</h2><p>Guests can extend their stay or report an issue. Staff can report damage, maintenance, or supply problems.</p>${user?logout:signInLink('Sign in')}</div></section>`;
     return wireLogout();
   }
   const data = await api('dashboard');
@@ -519,7 +535,7 @@ async function owner(operationDate=today, feedback='') {
   ];
   main.innerHTML = workspace('Property management',[
     ['owner-requests','Booking requests'],['owner-operations','Arrivals and departures'],['owner-reservations','Reservations'],
-    ['owner-repairs','Repair blocks'],['owner-qr','Room QR codes'],['owner-reports','Reports'],['/owner/partners','Partner properties']
+    ['owner-repairs','Repair blocks'],['owner-qr','Room QR codes'],['owner-reports','Reports'],['/owner/staff','Staff accounts'],['/owner/caution-fees','Caution fees'],['/owner/partners','Partner properties']
   ],`<div class="owner-page">${workspaceHeading('Owner dashboard')}
     <p class="notice" id="owner-feedback" role="status">${esc(feedback)}</p>
     <div class="grid metrics">${metrics.map(([label,num])=>`<div class="panel"><div class="metric">${num}</div>${label}</div>`).join('')}</div>
@@ -575,7 +591,7 @@ async function owner(operationDate=today, feedback='') {
     const endpoint = '/api/qr?room='+room;
     const card = document.querySelector('#qr-card');
     card.dataset.room=room;
-    card.innerHTML=`<h3>${esc(data.partnerRooms.find(entry=>entry.id===room)?.name ?? roomName(room))}</h3><p>Scan to extend your stay or report an issue.</p><img src="${endpoint}" alt="QR code for apartment ${room}"><p><a href="${esc(link)}">${esc(link)}</a></p><a class="outline button" href="${endpoint}" download="ma-luxury-room-${room}.svg">Download QR</a> <button type="button" class="outline" id="print">Print card</button>`;
+    card.innerHTML=`<h3>${esc(data.partnerRooms.find(entry=>entry.id===room)?.name ?? roomName(room))}</h3><p>Scan and sign in. Guests can manage their stay. Staff can report room issues.</p><img src="${endpoint}" alt="QR code for apartment ${room}"><p><a href="${esc(link)}">${esc(link)}</a></p><a class="outline button" href="${endpoint}" download="ma-luxury-room-${room}.svg">Download QR</a> <button type="button" class="outline" id="print">Print card</button>`;
     document.querySelector('#print').onclick=()=>window.print();
   };
   wire('qr',({room})=>showQR(room));
@@ -639,6 +655,94 @@ async function partnerCatalog(feedback='') {
     });
   }
 }
+const ownerModuleLinks = [
+  ['/owner','Operations'],['/owner/staff','Staff accounts'],
+  ['/owner/caution-fees','Caution fees'],['/owner/partners','Partner properties']
+];
+
+async function staffDirectory(invitation) {
+  const {staff:accounts} = await api('staff-directory');
+  main.innerHTML = workspace('Property management',ownerModuleLinks,`${workspaceHeading('Staff accounts')}
+    <div class="dashboard-grid"><section class="panel"><h2>Invite a staff member</h2>
+      <p class="muted">Create an invitation link so the staff member can set their own password. A new link replaces any pending invitation for that email.</p>
+      ${form('staff-invite',input('Staff email','email','email','autocomplete="off" maxlength="254"'),'Create invitation')}
+      ${invitation ? `<div class="invitation-result"><p role="status">Invitation ready for <strong>${esc(invitation.email)}</strong>. It expires in 48 hours.</p>
+        <label for="staff-invite-link">Activation link</label><input id="staff-invite-link" readonly value="${esc(invitation.link)}">
+        <button id="copy-staff-invite" type="button" class="outline">Copy invitation link</button><p id="copy-invite-status" role="status"></p>
+      </div>` : ''}
+    </section><section class="panel"><h2>Staff directory</h2>
+      ${accounts.length ? `<ul class="list">${accounts.map(account=>`<li class="reservation-row"><strong>${esc(account.email)}</strong>
+        <span class="booking-status" data-status="${account.status==='active'?'confirmed':'pending'}">${account.status==='active'?'Active':account.expires<=Date.now()?'Invitation expired':'Invited'}</span></li>`).join('')}</ul>` : '<p class="muted">No individual staff accounts yet.</p>'}
+    </section></div>`);
+  wireLogout();
+  wire('staff-invite',async values=>staffDirectory(await api('staff-invite',values)));
+  document.getElementById('copy-staff-invite')?.addEventListener('click',async()=>{
+    const field = document.getElementById('staff-invite-link');
+    const feedback = document.getElementById('copy-invite-status');
+    try { await navigator.clipboard.writeText(field.value); feedback.textContent='Invitation link copied.'; }
+    catch { field.focus(); field.select(); feedback.textContent='Copy the selected link to share it.'; }
+  });
+}
+
+function activateStaff() {
+  const invitation = new URLSearchParams(location.hash.slice(1));
+  const token = invitation.get('token');
+  const email = invitation.get('email') ?? '';
+  main.innerHTML = `<section class="frame auth-layout portal-auth"><div class="auth-content"><h1>Set your staff password</h1><div class="panel auth-panel">
+    ${token ? form('activate-staff',
+      input('Staff email','email','email',`value="${esc(email)}" autocomplete="email"`)+
+      input('New password','password','password','minlength="12" maxlength="128" autocomplete="new-password"'),
+      'Activate account') : '<p>Open your staff invitation link to activate your account.</p><a class="button outline" href="/staff">Go to staff sign-in</a>'}
+  </div></div></section>`;
+  wire('activate-staff',async values=>{
+    await api('staff-activate',{...values,token});
+    location.replace('/staff?activated=1');
+  });
+}
+
+function feeActions(booking) {
+  const id = booking.id;
+  if (!booking.feeStatus) return form('fee-collect-'+id,
+    input('Amount collected (₦)','amount','text','inputmode="decimal" placeholder="50000.00"'),'Record collection');
+  if (booking.feeStatus==='held' && ['checked_out','cancelled'].includes(booking.status)) {
+    return `<div class="fee-decisions">${form('fee-approve-'+id,'','Approve refund')}
+      <details><summary>Withhold fee</summary>${form('fee-withhold-'+id,
+        '<label>Reason to show the guest<textarea name="reason" maxlength="500" required></textarea></label>','Confirm withholding')}</details></div>`;
+  }
+  if (booking.feeStatus==='refund_due') return form('fee-refund-'+id,
+    '<p class="muted">After sending the refund, record the transfer reference.</p>'+
+    input('Refund transaction reference','reference','text','maxlength="120"'),'Mark refund sent');
+  return '';
+}
+async function cautionFees(feedback='') {
+  const {fees} = await api('caution-fees');
+  main.innerHTML = workspace('Property management',ownerModuleLinks,`${workspaceHeading('Caution fees')}
+    <p class="notice" role="status">${esc(feedback)}</p>
+    <section class="panel"><h2>Booking deposits</h2><p class="muted">Record the amount collected. After checkout or cancellation, approve a refund or record a withholding reason.</p>
+    ${fees.length ? `<ul class="list fee-list">${fees.map(booking=>{
+      const ready = booking.feeStatus==='held' && ['checked_out','cancelled'].includes(booking.status);
+      return `<li><div class="reservation-row"><h3>${esc(booking.roomName ?? roomName(booking.room))}</h3>
+        <span class="booking-status" data-status="${ready||booking.feeStatus==='refund_due'?'pending':'confirmed'}">${ready?'Awaiting decision':esc(feeLabels[booking.feeStatus] ?? 'Collection not recorded')}</span></div>
+        <p>${dateLabel.format(new Date(booking.arrival))} to ${dateLabel.format(new Date(booking.departure))} · ${esc(bookingLabels[booking.status])}</p>
+        <small>Reference ${esc(bookingReference(booking.id))} · ${esc(booking.email)}</small>
+        ${booking.amount_kobo ? `<p><strong>${esc(naira(booking.amount_kobo))}</strong></p>` : ''}
+        ${booking.feeReason ? `<p>${esc(booking.feeReason)}</p>` : ''}
+        ${booking.refund_reference ? `<p>Refund reference ${esc(booking.refund_reference)}</p>` : ''}
+        ${feeActions(booking)}</li>`;
+    }).join('')}</ul>` : '<p class="muted">Confirmed stays will appear here.</p>'}</section>`);
+  wireLogout();
+  const actions = [
+    ['collect','record-collection','Collection recorded.'],['approve','approve-refund','Refund approved. Send the refund and record its reference.'],
+    ['withhold','withhold','Fee marked withheld.'],['refund','record-refund','Refund marked sent.']
+  ];
+  for (const booking of fees) {
+    for (const [formName,action,message] of actions) wire('fee-'+formName+'-'+booking.id,async values=>{
+      await api('caution-fee-action',{...values,id:booking.id,action});
+      await cautionFees(message);
+    });
+  }
+}
+
 async function init() {
   const [catalogData,session] = await Promise.all([api('rooms'),api('session')]);
   ({apartmentTypes,rooms,legacyRooms,today}=catalogData);
@@ -652,10 +756,17 @@ async function init() {
   if(user){accountLink.textContent=user.role==='guest'?'My stays':'Dashboard';accountLink.href=user.role==='guest'?'/account':'/'+user.role;}
   if (path==='/' || path==='/stays') return catalog();
   if (path==='/account') return account();
-  if (path==='/owner' || path==='/owner/partners' || path==='/staff') {
+  if (path==='/staff/activate') return activateStaff();
+  if (path==='/owner' || path.startsWith('/owner/') || path==='/staff') {
     const role=path==='/staff' ? 'staff' : 'owner';
     if(!user) return auth(false,role==='owner'?'Owner dashboard':'Staff portal');
-    if(user.role===role) return path==='/owner/partners' ? partnerCatalog() : role==='owner' ? owner() : staff();
+    if (user.role===role) {
+      if (role==='staff') return staff();
+      if (path==='/owner/partners') return partnerCatalog();
+      if (path==='/owner/staff') return staffDirectory();
+      if (path==='/owner/caution-fees') return cautionFees();
+      return owner();
+    }
     main.innerHTML=`<section class="narrow section"><h1>Access restricted</h1><p>Sign in with an account for this portal.</p>${logout}</section>`;
     return wireLogout();
   }
