@@ -136,9 +136,10 @@ function bookingInsert(stmt, id, account, room, arrival, departure, status, reas
   return stmt(`INSERT INTO bookings (id,account,room,arrival,departure,status,reason)
      SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS
      (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying}
-      AND arrival<? AND departure>?)${status==='pending' && room.partner
+      AND arrival ${status==='blocked'?'<':'<='} ?
+      AND (departure>? OR (departure=? AND status<>'blocked')))${status==='pending' && room.partner
         ? ' AND EXISTS (SELECT 1 FROM partner_listings WHERE id=? AND published=1)' : ''}`,
-    id,account,room.id,arrival,departure,status,reason,...conflicts,departure,arrival,
+    id,account,room.id,arrival,departure,status,reason,...conflicts,departure,arrival,arrival,
     ...(status==='pending' && room.partner ? [room.id] : []));
 }
 async function reserveDates(stmt, account, room, arrival, departure, status, reason='') {
@@ -150,6 +151,9 @@ async function reserveDates(stmt, account, room, arrival, departure, status, rea
 
 const identityTypes = ['nin','passport','drivers_license'];
 const maxIdentityBytes = 4*1024*1024;
+const maxIdentityTotal = 16*1024*1024;
+const maxGuests = 12;
+const guestIdentity = (id,person) => person===1 ? id : id+'/guest-'+person;
 const identityPath = id => 'booking-id/'+id;
 async function identityKey(env) {
   if (!env.IDENTITY_BUCKET || !/^[a-f0-9]{64}$/i.test(env.IDENTITY_KEY ?? '')) fail('Identity storage is temporarily unavailable.',503);
@@ -159,7 +163,7 @@ async function identityKey(env) {
 async function boundedForm(request) {
   const type = request.headers.get('Content-Type') ?? '';
   if (!type.startsWith('multipart/form-data;') || !request.body) fail('Select an ID document to request this booking.');
-  const limit = maxIdentityBytes+16000;
+  const limit = maxIdentityTotal+35000;
   const reader = request.body.getReader();
   const bytes = new Uint8Array(limit);
   let length = 0;
@@ -168,7 +172,7 @@ async function boundedForm(request) {
     if (done) break;
     if (length+value.length>limit) {
       await reader.cancel();
-      fail('Upload an ID document of 4 MB or less.',413);
+      fail('All ID documents together must be 16 MB or less.',413);
     }
     bytes.set(value,length);
     length+=value.length;
@@ -207,30 +211,55 @@ async function readIdentity(env,id) {
 }
 async function submitBooking(request, env, stmt, user) {
   const form = await boundedForm(request);
-  const guestName = requiredText(form.get('guestName'),'the staying guest’s legal name',120);
+  const guestCount = Number(form.get('guestCount'));
   const bookedFor = form.get('bookedFor');
-  const idType = form.get('idType');
+  if (!Number.isInteger(guestCount) || guestCount<1 || guestCount>maxGuests) fail('Choose between 1 and 12 staying guests.');
   if (!['self','someone_else'].includes(bookedFor)) fail('Choose who will stay at the apartment.');
-  if (!identityTypes.includes(idType)) fail('Choose a government-issued ID type.');
-  const number = idType==='nin' ? String(form.get('idNumber') ?? '').trim() : '';
-  if (idType==='nin' && !/^\d{11}$/.test(number)) fail('Enter the 11-digit NIN of the staying guest.');
-  const file = form.get('identityDocument');
-  if (!(file instanceof Blob) || !file.size || file.size>maxIdentityBytes) fail('Upload one ID document of 4 MB or less.');
-  const document = new Uint8Array(await file.arrayBuffer());
-  identityContentType(document);
+  const names = form.getAll('guestName');
+  const types = form.getAll('idType');
+  const numbers = form.getAll('idNumber');
+  const files = form.getAll('identityDocument');
+  if ([names,types,numbers,files].some(list=>list.length!==guestCount)) fail('Add the name and ID of every staying guest.');
+  let totalBytes = 0;
+  const guests = [];
+  for (let index=0; index<guestCount; index++) {
+    const person = index+1;
+    const name = requiredText(names[index],`guest ${person}’s legal name`,120);
+    const type = types[index];
+    if (!identityTypes.includes(type)) fail(`Choose the ID type for guest ${person}.`);
+    const number = type==='nin' ? String(numbers[index] ?? '').trim() : '';
+    if (type==='nin' && !/^\d{11}$/.test(number)) fail(`Enter the 11-digit NIN for guest ${person}.`);
+    const file = files[index];
+    if (!(file instanceof Blob) || !file.size || file.size>maxIdentityBytes) fail(`Upload one ID of 4 MB or less for guest ${person}.`);
+    identityContentType(new Uint8Array(await file.slice(0,8).arrayBuffer()));
+    totalBytes += file.size;
+    guests.push({person,name,type,number,file});
+  }
+  if (totalBytes>maxIdentityTotal) fail('All ID documents together must be 16 MB or less.',413);
   const room = await roomFor(stmt,form.get('room'),true);
   const id = crypto.randomUUID();
   const insert = bookingInsert(stmt,id,user.id,room,form.get('arrival'),form.get('departure'),'pending');
-  await storeIdentity(env,id,document,number);
+  const [primary,...additional] = guests;
+  const uploads = [];
   try {
+    for (const guest of guests) {
+      const key = guestIdentity(id,guest.person);
+      uploads.push(key);
+      await storeIdentity(env,key,new Uint8Array(await guest.file.arrayBuffer()),guest.number);
+    }
     const [result] = await env.DB.batch([insert,stmt(
-      'INSERT INTO booking_identity (booking,guest_name,booked_for,id_type) SELECT id,?,?,? FROM bookings WHERE id=?',
-      guestName,bookedFor,idType,id)]);
+      'INSERT INTO booking_identity (booking,guest_name,booked_for,id_type,guest_count) SELECT id,?,?,?,? FROM bookings WHERE id=?',
+      primary.name,bookedFor,primary.type,guestCount,id),
+      ...additional.map(guest=>stmt(
+        'INSERT INTO additional_booking_guests (booking,person,guest_name,id_type) SELECT booking,?,?,? FROM booking_identity WHERE booking=?',
+        guest.person,guest.name,guest.type,id))]);
     if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
   } catch (error) {
     try {
-      if (!await stmt('SELECT id FROM bookings WHERE id=?',id).first()) await env.IDENTITY_BUCKET.delete(identityPath(id));
-    } catch { /* Keep the encrypted object if the booking state could not be verified. */ }
+      if (!await stmt('SELECT id FROM bookings WHERE id=?',id).first()) {
+        await Promise.allSettled(uploads.map(key=>env.IDENTITY_BUCKET.delete(identityPath(key))));
+      }
+    } catch { /* Keep the encrypted objects if the booking state could not be verified. */ }
     throw error;
   }
   return json({id,status:'pending'},201);
@@ -317,18 +346,20 @@ async function api(request, env, url) {
     const conflicts = conflictingRooms(room);
     const start = today();
     const reservations = await all(
-      `SELECT arrival, departure FROM bookings
-       WHERE room IN (${placeholders(conflicts)}) AND ${occupying} AND departure>?
-       ORDER BY arrival, departure`, ...conflicts, start
+      `SELECT arrival, departure, status FROM bookings
+       WHERE room IN (${placeholders(conflicts)}) AND ${occupying}
+       AND (departure>? OR (departure=? AND status<>'blocked'))
+       ORDER BY arrival, departure`, ...conflicts, start, start
     );
     const blocked = [];
     for (const reservation of reservations) {
       const arrival = reservation.arrival < start ? start : reservation.arrival;
+      const departure = reservation.status==='blocked' ? reservation.departure : dateShift(reservation.departure,1);
       const last = blocked.at(-1);
       if (last && arrival <= last.departure) {
-        if (reservation.departure > last.departure) last.departure = reservation.departure;
+        if (departure > last.departure) last.departure = departure;
       } else {
-        blocked.push({arrival, departure:reservation.departure});
+        blocked.push({arrival, departure});
       }
     }
     return json({today:start, blocked});
@@ -579,10 +610,12 @@ async function api(request, env, url) {
     if (user.role!=='owner') fail('Owner access required.',403);
     const id = get ? url.searchParams.get('booking') : data.booking;
     if (typeof id !== 'string') fail('Booking not found.',404);
-    const record = await stmt(`SELECT i.id_type,i.removed_at,b.status FROM booking_identity i JOIN bookings b ON b.id=i.booking WHERE i.booking=?`,id).first();
+    const record = await stmt(`SELECT i.id_type,i.guest_count,i.removed_at,b.status FROM booking_identity i JOIN bookings b ON b.id=i.booking WHERE i.booking=?`,id).first();
     if (!record || record.removed_at) fail('This ID document is no longer available.',404);
     if (get) {
-      const {number,document} = await readIdentity(env,id);
+      const person = Number(url.searchParams.get('person') ?? 1);
+      if (!Number.isInteger(person) || person<1 || person>record.guest_count) fail('Guest ID not found.',404);
+      const {number,document} = await readIdentity(env,guestIdentity(id,person));
       if (url.searchParams.get('view')==='number') return json({number});
       const type = identityContentType(document);
       const extension = {'image/png':'png','image/jpeg':'jpg','application/pdf':'pdf'}[type];
@@ -593,20 +626,22 @@ async function api(request, env, url) {
     }
     if (!['checked_out','cancelled'].includes(record.status)) fail('The ID can be removed after checkout or cancellation.',409);
     if (!env.IDENTITY_BUCKET) fail('Identity storage is temporarily unavailable.',503);
-    await env.IDENTITY_BUCKET.delete(identityPath(id));
+    await Promise.all(Array.from({length:record.guest_count},(_,index)=>
+      env.IDENTITY_BUCKET.delete(identityPath(guestIdentity(id,index+1)))));
     await stmt('UPDATE booking_identity SET removed_at=? WHERE booking=? AND removed_at IS NULL',new Date().toISOString(),id).run();
     return json({});
   }
   if (get && path === '/api/dashboard') {
     if (user.role === 'owner') return json({
-      bookings:await all(`SELECT b.*,a.email,p.name AS roomName,i.guest_name,i.booked_for,i.id_type,i.removed_at
+      bookings:await all(`SELECT b.*,a.email,p.name AS roomName,i.guest_name,i.booked_for,i.id_type,i.guest_count,i.removed_at
         FROM bookings b JOIN accounts a ON b.account=a.id LEFT JOIN partner_listings p ON p.id=b.room
         LEFT JOIN booking_identity i ON i.booking=b.id ORDER BY b.arrival DESC`),
       reports:await all('SELECT r.*,a.email,a.role,p.name AS roomName FROM reports r JOIN accounts a ON r.account=a.id LEFT JOIN partner_listings p ON p.id=r.room ORDER BY r.created DESC'),
-      partnerRooms:await operationalRooms()
+      partnerRooms:await operationalRooms(),
+      additionalGuests:await all('SELECT booking,person,guest_name,id_type FROM additional_booking_guests ORDER BY booking,person')
     });
     return json({
-      bookings:await all('SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,i.guest_name,i.booked_for FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC',user.id),
+      bookings:await all('SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,i.guest_name,i.booked_for,i.guest_count FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC',user.id),
       reports:await all('SELECT r.id,r.room,r.category,r.details,r.status,r.created,p.name AS roomName FROM reports r LEFT JOIN partner_listings p ON p.id=r.room WHERE r.account=? ORDER BY r.created DESC',user.id),
       partnerRooms:user.role==='staff' ? await operationalRooms() : []
     });
@@ -648,8 +683,8 @@ async function api(request, env, url) {
     if (data.departure <= booking.departure) fail('Choose a date after your current checkout.');
     const conflicts = conflictingRooms(room);
     const result = await stmt(`UPDATE bookings SET departure=? WHERE id=? AND departure=? AND ${activeStay} AND NOT EXISTS
-      (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying} AND id<>? AND arrival<? AND departure>?)`,
-      data.departure,booking.id,booking.departure,...conflicts,booking.id,data.departure,booking.departure).run();
+      (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying} AND id<>? AND arrival<=? AND (departure>? OR (departure=? AND status<>'blocked')))`,
+      data.departure,booking.id,booking.departure,...conflicts,booking.id,data.departure,booking.departure,booking.departure).run();
     if (!result.meta.changes) fail('These dates are unavailable or your booking has changed.',409);
     return json({id:booking.id});
   }

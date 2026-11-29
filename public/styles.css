@@ -459,7 +459,7 @@ button.text-button:disabled, .reservation-form button:disabled { cursor: default
 .booking-steps li { padding: 7px 4px; border-bottom: 2px solid var(--line); color: var(--muted); font-size: .875rem; font-weight: 700; }
 .booking-steps li[aria-current="step"] { color: var(--accent); border-color: var(--accent); }
 .booking-step { display: grid; gap: 10px; }
-.booking-step[hidden], #booking-nin[hidden] { display: none; }
+.booking-step[hidden], .booking-nin[hidden] { display: none; }
 #booking-details { margin: 0; padding: 0; border: 0; min-width: 0; }
 #booking-details input[type=file] { padding: 7px; }
 .review-details { display: grid; gap: 8px; margin: 0; }
@@ -472,3 +472,11 @@ button.text-button:disabled, .reservation-form button:disabled { cursor: default
 .booking-navigation #booking-back { width: auto; }
 .identity-controls { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 7px; font-size: .875rem; }
 .identity-controls .button, .identity-controls button { min-height: 40px; font-size: .875rem; padding-inline: 9px; }
+
+
+.reservation-dates small { display: block; margin-top: 5px; font-size: .84rem; }
+.guest-id-list { display: grid; gap: 12px; }
+.guest-id-fields { display: grid; gap: 9px; min-width: 0; margin: 0; padding: 11px; border: 1px solid var(--line); border-radius: 6px; }
+.guest-id-fields legend { font-weight: 800; padding-inline: 4px; }
+#review-guests { margin: 0; padding-inline-start: 17px; }
+#review-guests li+li { margin-top: 4px; }

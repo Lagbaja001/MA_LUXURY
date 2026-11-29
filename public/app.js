@@ -226,33 +226,44 @@ function availabilitySection() {
     <div id="calendar-body" hidden>
       <div class="calendar-nav"><button type="button" class="outline" id="previous-month">Previous month</button><button type="button" class="outline" id="next-month">Next month</button></div>
       <div id="calendar-months" class="calendar-months"></div>
-      <div class="calendar-footer"><p><span class="calendar-swatch"></span> Unavailable for check-in</p><button type="button" class="text-button" id="clear-dates" disabled>Clear dates</button></div>
+      <div class="calendar-footer"><p><span class="calendar-swatch"></span> Unavailable</p><button type="button" class="text-button" id="clear-dates" disabled>Clear dates</button></div>
     </div>
     <button type="button" id="retry-availability" class="outline" hidden>Retry</button>
   </section>`;
 }
 
 const documentLabels = {nin:'NIN slip or card',passport:'Passport',drivers_license:'Driver’s licence'};
+const maximumGuests = 12;
+const nightLabel = count => `${count} ${count===1?'night':'nights'}`;
+const guestLabel = count => `${count} ${count===1?'guest':'guests'}`;
+function guestIdFields(person) {
+  return `<fieldset class="guest-id-fields" data-guest="${person}"><legend>Guest ${person}</legend>
+    <label><span class="guest-name-label">Full legal name</span><input name="guestName" required maxlength="120" autocomplete="off"></label>
+    <label>ID type<select name="idType" required><option value="">Choose an ID</option>${Object.entries(documentLabels).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label>
+    <label class="booking-nin" hidden>NIN<input name="idNumber" inputmode="numeric" pattern="[0-9]{11}" maxlength="11" disabled></label>
+    <label><span class="booking-upload-label">Upload ID</span><input name="identityDocument" type="file" accept="image/jpeg,image/png,application/pdf" required aria-describedby="booking-id-help"></label>
+  </fieldset>`;
+}
 
 function reservationSection(room) {
   if (room.retired) return '<p>This preview apartment has been retired.</p>';
   return `<form id="book" class="form reservation-form">
     <ol class="booking-steps" aria-label="Booking steps"><li aria-current="step">Dates</li><li>Guest and ID</li><li>Review</li></ol>
     <div id="booking-dates" class="booking-step">
-      <dl class="reservation-dates"><div><dt>Check-in</dt><dd id="summary-arrival">Select a date</dd></div><div><dt>Checkout</dt><dd id="summary-departure">Select a date</dd></div></dl>
+      <dl class="reservation-dates"><div><dt>Check-in</dt><dd id="summary-arrival">Select a date</dd><small>From 11 a.m.</small></div>
+        <div><dt>Checkout</dt><dd id="summary-departure">Select a date</dd><small>By 2 p.m.</small></div></dl>
       <a class="date-link" href="#dates">Choose dates</a>
       <p class="muted" id="stay-length" aria-live="polite"></p>
+      <label>Guests<select name="guestCount">${Array.from({length:maximumGuests},(_,index)=>`<option value="${index+1}">${guestLabel(index+1)}</option>`).join('')}</select></label>
     </div>
     <fieldset id="booking-details" class="booking-step" hidden disabled>
-      <label>Who is staying?<select name="bookedFor"><option value="self">I am staying</option><option value="someone_else">Someone else is staying</option></select></label>
-      <label><span id="guest-name-label">Your full legal name</span><input name="guestName" required maxlength="120" autocomplete="name"></label>
-      <label>ID type<select name="idType" required><option value="">Choose an ID</option>${Object.entries(documentLabels).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label>
-      <label id="booking-nin" hidden>NIN<input name="idNumber" inputmode="numeric" pattern="[0-9]{11}" maxlength="11" disabled></label>
-      <label><span id="booking-upload-label">Upload your ID</span><input name="identityDocument" type="file" accept="image/jpeg,image/png,application/pdf" required aria-describedby="booking-id-help"></label>
-      <p class="muted" id="booking-id-help">JPG, PNG or PDF, up to 4 MB. The owner uses the document to verify the staying guest.</p>
+      <label>Are you staying at the apartment?<select name="bookedFor"><option value="self">Yes, I’m staying</option><option value="someone_else">No, I’m booking for someone else</option></select></label>
+      <p class="muted" id="booking-id-help">Add an ID for every staying guest. Use JPG, PNG or PDF, up to 4 MB per file and 16 MB total.</p>
+      <div id="guest-id-list" class="guest-id-list"></div>
     </fieldset>
     <div id="booking-review" class="booking-step" hidden>
-      <dl class="review-details"><div><dt>Dates</dt><dd id="review-dates"></dd></div><div><dt>Staying guest</dt><dd id="review-guest"></dd></div><div><dt>ID attached</dt><dd id="review-id"></dd></div></dl>
+      <dl class="review-details"><div><dt>Check-in</dt><dd id="review-arrival"></dd></div><div><dt>Checkout</dt><dd id="review-departure"></dd></div>
+        <div><dt>Stay</dt><dd id="review-stay"></dd></div><div><dt>Guests and IDs</dt><dd><ul id="review-guests"></ul></dd></div></dl>
       <div class="booking-payment"><strong>Payment</strong><p>Payment follows owner approval. Online checkout is pending.</p></div>
     </div>
     <div class="booking-navigation"><button type="button" id="booking-back" class="outline" hidden>Back</button><button type="submit" disabled>${user ? 'Continue' : 'Sign in to continue'}</button></div>
@@ -276,7 +287,7 @@ async function wireAvailability(room) {
   const details = document.getElementById('booking-details');
   const review = document.getElementById('booking-review');
   const back = document.getElementById('booking-back');
-  const nin = document.getElementById('booking-nin');
+  const guestList = document.getElementById('guest-id-list');
   const steps = [...reservation.querySelectorAll('.booking-steps li')];
   let stage = 1;
   let blocked = [];
@@ -284,12 +295,14 @@ async function wireAvailability(room) {
   let month = monthStart(today);
   let arrival = params.get('arrival') ?? '';
   let departure = params.get('departure') ?? '';
+  const initialGuests = Number(params.get('guests'));
+  if (Number.isInteger(initialGuests) && initialGuests>=1 && initialGuests<=maximumGuests) fields.guestCount.value=String(initialGuests);
   let ready = false;
   const booked = value => blocked.some(range=>range.arrival <= value && value < range.departure);
   const freeArrival = value => validDate(value) && value >= start && !booked(value);
   const nights = value => (Date.parse(value)-Date.parse(arrival))/dayMs;
   const freeDeparture = value => validDate(value) && nights(value)>=1 && nights(value)<=90 &&
-    !blocked.some(range=>range.arrival<value && range.departure>arrival);
+    !blocked.some(range=>range.arrival<=value && range.departure>arrival);
 
   function showStage(value) {
     stage = value;
@@ -306,23 +319,39 @@ async function wireAvailability(room) {
     if (value===2) fields.bookedFor.focus();
     if (value===3) submit.focus();
   }
+  function labelPrimaryGuest() {
+    const first = guestList.firstElementChild;
+    const self = fields.bookedFor.value==='self';
+    first.querySelector('.guest-name-label').textContent = self ? 'Your full legal name' : 'Staying guest’s full legal name';
+    first.querySelector('.booking-upload-label').textContent = self ? 'Upload your ID' : 'Upload the staying guest’s ID';
+    first.querySelector('[name=guestName]').autocomplete = self ? 'name' : 'off';
+  }
+  function syncGuestFields() {
+    const count = Number(fields.guestCount.value);
+    while (guestList.children.length>count) guestList.lastElementChild.remove();
+    while (guestList.children.length<count) {
+      guestList.insertAdjacentHTML('beforeend',guestIdFields(guestList.children.length+1));
+    }
+    labelPrimaryGuest();
+  }
+  fields.guestCount.onchange = syncGuestFields;
   fields.bookedFor.onchange = () => {
-    const someoneElse = fields.bookedFor.value==='someone_else';
-    document.getElementById('guest-name-label').textContent = someoneElse ? 'Staying guest’s full legal name' : 'Your full legal name';
-    document.getElementById('booking-upload-label').textContent = someoneElse ? 'Upload the staying guest’s ID' : 'Upload your ID';
-    fields.guestName.autocomplete = someoneElse ? 'off' : 'name';
-    fields.guestName.value = '';
-    fields.identityDocument.value = '';
-    fields.idNumber.value = '';
+    const first = guestList.firstElementChild;
+    for (const name of ['guestName','identityDocument','idNumber']) first.querySelector(`[name=${name}]`).value='';
+    labelPrimaryGuest();
   };
-  fields.idType.onchange = () => {
-    const useNin = fields.idType.value==='nin';
-    nin.hidden = !useNin;
-    fields.idNumber.disabled = !useNin;
-    fields.idNumber.required = useNin;
-    fields.idNumber.value = '';
-    fields.identityDocument.value = '';
-  };
+  guestList.addEventListener('change',event=>{
+    if (event.target.name!=='idType') return;
+    const group = event.target.closest('[data-guest]');
+    const useNin = event.target.value==='nin';
+    const number = group.querySelector('[name=idNumber]');
+    group.querySelector('.booking-nin').hidden = !useNin;
+    number.disabled = !useNin;
+    number.required = useNin;
+    number.value = '';
+    group.querySelector('[name=identityDocument]').value = '';
+  });
+  syncGuestFields();
   back.onclick = () => { message.textContent=''; showStage(stage-1); };
 
   function calendarMonth(value) {
@@ -333,11 +362,10 @@ async function wireAvailability(room) {
       const iso = date.toISOString().slice(0,10);
       const selectingEnd = arrival && !departure && iso>arrival;
       const available = selectingEnd ? freeDeparture(iso) : freeArrival(iso);
-      const checkoutOnly = available && selectingEnd && booked(iso);
       const boundary = iso===arrival || iso===departure;
       const inRange = departure && iso>arrival && iso<departure;
-      const status = iso===arrival ? ', check-in' : iso===departure ? ', checkout' : checkoutOnly ? ', checkout only' : !available ? ', unavailable' : '';
-      return `<button type="button" class="calendar-day${boundary?' boundary':inRange?' in-range':''}${checkoutOnly?' checkout-only':''}" data-date="${iso}" aria-label="${fullDateLabel.format(date)}${status}" aria-pressed="${Boolean(boundary)}" ${available?'':'disabled'}>${index+1}</button>`;
+      const status = iso===arrival ? ', check-in' : iso===departure ? ', checkout' : !available ? ', unavailable' : '';
+      return `<button type="button" class="calendar-day${boundary?' boundary':inRange?' in-range':''}" data-date="${iso}" aria-label="${fullDateLabel.format(date)}${status}" aria-pressed="${Boolean(boundary)}" ${available?'':'disabled'}>${index+1}</button>`;
     }).join('');
     return `<section class="calendar-month" aria-label="${monthLabel.format(value)}">
       <h3>${monthLabel.format(value)}</h3>
@@ -354,7 +382,7 @@ async function wireAvailability(room) {
     document.getElementById('summary-arrival').textContent = arrival ? dateLabel.format(new Date(arrival)) : 'Select a date';
     document.getElementById('summary-departure').textContent = departure ? dateLabel.format(new Date(departure)) : 'Select a date';
     const length = nights(departure);
-    document.getElementById('stay-length').textContent = departure ? `${length} ${length===1?'night':'nights'}` : '';
+    document.getElementById('stay-length').textContent = departure ? nightLabel(length) : '';
     submit.disabled = !departure;
   }
   async function refresh() {
@@ -396,7 +424,7 @@ async function wireAvailability(room) {
     event.preventDefault();
     if (!ready || !departure) return;
     if (!user) {
-      const dates = new URLSearchParams({arrival,departure});
+      const dates = new URLSearchParams({arrival,departure,guests:fields.guestCount.value});
       location.href = '/account?next='+encodeURIComponent(path+'?'+dates+'#reserve');
       return;
     }
@@ -408,16 +436,26 @@ async function wireAvailability(room) {
     message.removeAttribute('data-error');
     message.textContent = '';
     if (stage===1) return showStage(2);
-    const file = fields.identityDocument.files[0];
+    const guests = [...guestList.children].map(group=>({
+      guestName:group.querySelector('[name=guestName]').value.trim(),
+      idType:group.querySelector('[name=idType]').value,
+      idNumber:group.querySelector('[name=idNumber]').value,
+      identityDocument:group.querySelector('[name=identityDocument]').files[0]
+    }));
     if (stage===2) {
-      if (!fields.guestName.value.trim() || !file || file.size>4*1024*1024) {
+      const invalid = guests.findIndex(guest=>!guest.guestName || !guest.identityDocument || guest.identityDocument.size>4*1024*1024);
+      const totalBytes = guests.reduce((sum,guest)=>sum+(guest.identityDocument?.size ?? 0),0);
+      if (invalid!==-1 || totalBytes>16*1024*1024) {
         message.setAttribute('data-error','');
-        message.textContent = 'Enter the staying guest’s name and attach one ID document of 4 MB or less.';
+        message.textContent = invalid!==-1 ? `Enter guest ${invalid+1}’s name and attach one ID of 4 MB or less.`
+          : 'The combined ID files must be 16 MB or less.';
         return;
       }
-      document.getElementById('review-dates').textContent = dateLabel.format(new Date(arrival))+' to '+dateLabel.format(new Date(departure));
-      document.getElementById('review-guest').textContent = fields.guestName.value.trim();
-      document.getElementById('review-id').textContent = documentLabels[fields.idType.value];
+      document.getElementById('review-arrival').textContent = dateLabel.format(new Date(arrival))+' from 11 a.m.';
+      document.getElementById('review-departure').textContent = dateLabel.format(new Date(departure))+' by 2 p.m.';
+      document.getElementById('review-stay').textContent = nightLabel(nights(departure))+' · '+guestLabel(guests.length);
+      document.getElementById('review-guests').innerHTML = guests.map(guest=>
+        `<li>${esc(guest.guestName)} · ${esc(documentLabels[guest.idType])}</li>`).join('');
       return showStage(3);
     }
     ready = false;
@@ -426,8 +464,8 @@ async function wireAvailability(room) {
     try {
       const payload = new FormData();
       for (const [key,value] of Object.entries({room:room.id,arrival,departure,
-        guestName:fields.guestName.value,bookedFor:fields.bookedFor.value,idType:fields.idType.value,
-        idNumber:fields.idNumber.value,identityDocument:file})) payload.set(key,value);
+        bookedFor:fields.bookedFor.value,guestCount:fields.guestCount.value})) payload.set(key,value);
+      for (const guest of guests) for (const [key,value] of Object.entries(guest)) payload.append(key,value);
       const response = await fetch('/api/bookings',{method:'POST',body:payload});
       const result = await response.json();
       if (!response.ok) {
@@ -534,20 +572,22 @@ const ownerButtons = booking => {
 };
 function identityControls(booking) {
   if (!booking.id_type) return '';
-  if (booking.removed_at) return '<p class="muted">ID document removed</p>';
+  if (booking.removed_at) return '<p class="muted">Guest IDs removed</p>';
   const id = encodeURIComponent(booking.id);
-  return `<div class="identity-controls">
-    <span>${esc(documentLabels[booking.id_type])}</span>
-    <a class="button outline" href="/api/booking-id?booking=${id}" download>Download ID</a>
-    ${booking.id_type==='nin' ? `<button class="outline" type="button" data-identity-action="number" data-identity-booking="${id}">Show NIN</button>` : ''}
-    ${['cancelled','checked_out'].includes(booking.status) ? `<button class="outline" type="button" data-identity-action="remove" data-identity-booking="${id}">Remove ID</button>` : ''}
-    <span class="identity-result" role="status"></span></div>`;
+  const guests = [{person:1,guest_name:booking.guest_name,id_type:booking.id_type},...(booking.additionalGuests ?? [])];
+  return guests.map(guest=>`<div class="identity-controls">
+    <span>${esc(guest.guest_name)} · ${esc(documentLabels[guest.id_type])}</span>
+    <a class="button outline" href="/api/booking-id?booking=${id}&amp;person=${guest.person}" download>Download ID</a>
+    ${guest.id_type==='nin' ? `<button class="outline" type="button" data-identity-action="number" data-identity-booking="${id}" data-identity-person="${guest.person}">Show NIN</button>` : ''}
+    <span class="identity-result" role="status"></span></div>`).join('')+
+    (['cancelled','checked_out'].includes(booking.status) ? `<div class="identity-controls">
+      <button class="outline" type="button" data-identity-action="remove" data-identity-booking="${id}">Remove guest IDs</button><span class="identity-result" role="status"></span></div>` : '');
 }
 function bookings(list,owner=false,empty='No reservations yet.') {
   if (!list.length) return `<p class="muted">${empty}</p>`;
   return `<ul class="list reservation-list">${list.map(b=>`<li>
     <div class="reservation-row"><strong>${esc(b.roomName ?? roomName(b.room))}</strong><span class="booking-status" data-status="${esc(b.status)}">${esc(bookingLabels[b.status])}</span></div>
-    <p>${dateLabel.format(new Date(b.arrival))} to ${dateLabel.format(new Date(b.departure))}</p>
+    <p>${dateLabel.format(new Date(b.arrival))} to ${dateLabel.format(new Date(b.departure))}${b.guest_count?' · '+guestLabel(b.guest_count):''}</p>
     ${b.reason ? `<p>${esc(b.reason)}</p>` : `<small>Reference ${esc(bookingReference(b.id))}${owner?' · '+esc(b.email):''}</small>`}
     ${Number.isFinite(b.net_kobo) ? `<p>Stay spend ${esc(naira(b.net_kobo))}</p>` : ''}
     ${b.feeStatus ? `<p class="guest-fee">Caution fee ${esc(naira(b.amount_kobo))} · ${esc(feeLabels[b.feeStatus])}</p>${b.feeReason ? `<p>${esc(b.feeReason)}</p>` : ''}` : ''}
@@ -628,7 +668,13 @@ async function staff() {
 async function owner(operationDate=today, feedback='') {
   const data = await api('dashboard');
   const storedQr = document.querySelector('#qr-card')?.dataset.room;
-  const stays = data.bookings.filter(booking=>!booking.reason);
+  const guestsByBooking = new Map();
+  for (const guest of data.additionalGuests) {
+    if (!guestsByBooking.has(guest.booking)) guestsByBooking.set(guest.booking,[]);
+    guestsByBooking.get(guest.booking).push(guest);
+  }
+  const stays = data.bookings.filter(booking=>!booking.reason)
+    .map(booking=>({...booking,additionalGuests:guestsByBooking.get(booking.id) ?? []}));
   const requests = stays.filter(booking=>booking.status==='pending');
   const reservations = stays.filter(booking=>booking.status!=='pending');
   const blocks = data.bookings.filter(booking=>booking.status==='blocked');
@@ -671,20 +717,20 @@ async function owner(operationDate=today, feedback='') {
     const identity = event.target.closest('[data-identity-action]');
     if (identity) {
       const result = identity.closest('.identity-controls').querySelector('.identity-result');
-      const {identityAction,identityBooking} = identity.dataset;
-      if (identityAction==='remove' && !confirm('Permanently remove the uploaded ID and any NIN from this booking?')) return;
+      const {identityAction,identityBooking,identityPerson} = identity.dataset;
+      if (identityAction==='remove' && !confirm('Permanently remove all uploaded IDs and NINs from this booking?')) return;
       identity.disabled=true;
       try {
         if (identityAction==='number') {
           if (identity.textContent==='Hide NIN') { result.textContent=''; identity.textContent='Show NIN'; }
           else {
-            const {number}=await api('booking-id?view=number&booking='+identityBooking);
+            const {number}=await api('booking-id?view=number&booking='+identityBooking+'&person='+identityPerson);
             result.textContent=number ? 'NIN '+number : 'No NIN recorded.';
             identity.textContent='Hide NIN';
           }
         } else {
           await api('booking-id',{booking:decodeURIComponent(identityBooking)});
-          await owner(day.value || today,'ID document removed.');
+          await owner(day.value || today,'Guest IDs removed.');
         }
       } catch (error) { result.textContent=error.message; }
       finally { identity.disabled=false; }

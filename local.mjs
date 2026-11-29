@@ -25,6 +25,9 @@ try {
   if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='booking_identity'").get()) {
     sqlite.exec(readFileSync(new URL('./drizzle/0005_booking_identity.sql',import.meta.url),'utf8'));
   }
+  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='additional_booking_guests'").get()) {
+    sqlite.exec(readFileSync(new URL('./drizzle/0006_booking_guests.sql',import.meta.url),'utf8'));
+  }
   sqlite.exec('CREATE TABLE IF NOT EXISTS local_identity_objects (id TEXT PRIMARY KEY, body BLOB NOT NULL)');
   sqlite.exec('COMMIT');
 } catch (error) {
@@ -66,7 +69,7 @@ const handler = async (req,res) => {
   const url = new URL(req.url,'http://'+req.headers.host);
   const init = {method:req.method,headers:req.headers};
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    const limit = url.pathname==='/api/bookings' ? 4*1024*1024+16000 : 12000;
+    const limit = url.pathname==='/api/bookings' ? 16*1024*1024+35000 : 12000;
     const chunks = [];
     let size = 0;
     for await(const chunk of req) {
