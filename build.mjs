@@ -1,7 +1,7 @@
 import {copyFile, mkdir, readdir, readFile, rename, writeFile} from 'node:fs/promises';
 
 const out = new URL('./dist/server/',import.meta.url);
-const assetFiles = {'index.html':'text/html; charset=utf-8','styles.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8'};
+const assetFiles = {'index.html':'text/html; charset=utf-8','styles.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8','pricing.js':'text/javascript; charset=utf-8'};
 const assets = Object.fromEntries(await Promise.all(Object.entries(assetFiles).map(async ([file,type])=>['/'+file,[type,await readFile(new URL('./public/'+file,import.meta.url),'utf8')]])));
 const previews = new URL('./public/previews/',import.meta.url);
 const mediaTypes = {mp4:'video/mp4',jpg:'image/jpeg'};
@@ -38,3 +38,4 @@ await writeFile(stagedAssets,code);
 await rename(stagedAssets,new URL('assets.mjs',out));
 await copyFile(new URL('./worker.mjs',import.meta.url),new URL('index.js',out));
 await copyFile(new URL('./rooms.mjs',import.meta.url),new URL('rooms.mjs',out));
+await copyFile(new URL('./public/pricing.js',import.meta.url),new URL('pricing.js',out));

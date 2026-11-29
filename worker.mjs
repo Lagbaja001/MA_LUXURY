@@ -1,3 +1,4 @@
+import {quoteStay} from './pricing.js';
 import { apartmentTypes, legacyRooms, rooms } from './rooms.mjs';
 import { assets, media, qrMatrix } from './assets.mjs';
 
@@ -226,13 +227,19 @@ async function submitBooking(request, env, stmt, user) {
   const document = new Uint8Array(await file.arrayBuffer());
   identityContentType(document);
   const room = await roomFor(stmt,form.get('room'),true);
+  if (room.capacity && guestCount>room.capacity) fail(`This apartment accommodates up to ${room.capacity} guests.`);
+  const arrival = form.get('arrival');
+  const departure = form.get('departure');
   const id = crypto.randomUUID();
-  const insert = bookingInsert(stmt,id,user.id,room,form.get('arrival'),form.get('departure'),'pending');
+  const insert = bookingInsert(stmt,id,user.id,room,arrival,departure,'pending');
+  const quote = quoteStay(room,arrival,departure);
   try {
     await storeIdentity(env,id,document,number);
     const [result] = await env.DB.batch([insert,stmt(
       'INSERT INTO booking_identity (booking,guest_name,booked_for,id_type,guest_count) SELECT id,?,?,?,? FROM bookings WHERE id=?',
-      name,bookedFor,type,guestCount,id)]);
+      name,bookedFor,type,guestCount,id),
+      ...(quote ? [stmt('INSERT INTO booking_prices (booking,total_kobo,priced_through) SELECT id,?,? FROM bookings WHERE id=?',
+        quote.totalKobo,departure,id)] : [])]);
     if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
   } catch (error) {
     try {
@@ -240,7 +247,7 @@ async function submitBooking(request, env, stmt, user) {
     } catch { /* Keep the encrypted object if the booking state could not be verified. */ }
     throw error;
   }
-  return json({id,status:'pending'},201);
+  return json({id,status:'pending',totalKobo:quote?.totalKobo ?? null},201);
 }
 
 function serveMedia(request, [type, encoded]) {
@@ -544,8 +551,9 @@ async function api(request, env, url) {
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE t.paid_on BETWEEN ? AND ?${ledgerScope}
       GROUP BY t.paid_on ORDER BY t.paid_on DESC`,start,end,...scopeArgs);
     const bookings = customer ? await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,
-      COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS net_kobo
-      FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room
+      COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS net_kobo,
+      q.total_kobo AS quoted_kobo,q.priced_through
+      FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN booking_prices q ON q.booking=b.id
       WHERE b.account=? AND b.reason='' ORDER BY b.arrival DESC`,customer.id) : [];
     const transactions = customer ? await all(`SELECT t.booking,t.kind,t.amount_kobo,t.paid_on,t.reference
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking
@@ -567,10 +575,12 @@ async function api(request, env, url) {
       SELECT ?,b.id,?,?,?,?,?,? FROM bookings b JOIN accounts a ON a.id=b.account
       WHERE b.id=? AND a.role='guest' AND b.reason=''
         AND (?='payment' OR ?<=COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0))
-        ${settlesBooking?"AND b.status='pending' AND b.departure>?":''}
+        ${settlesBooking?`AND b.status='pending' AND b.departure>?
+          AND COALESCE((SELECT total_kobo FROM booking_prices WHERE booking=b.id),0)
+          <= ?+COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0)`:''}
       ON CONFLICT(kind,reference) DO NOTHING`,
       transaction,data.kind,amount,data.paidOn,reference,user.id,new Date().toISOString(),
-      data.booking,data.kind,amount,...(settlesBooking?[today()]:[]));
+      data.booking,data.kind,amount,...(settlesBooking?[today(),amount]:[]));
     let confirmed = false;
     let result;
     if (settlesBooking) {
@@ -580,7 +590,7 @@ async function api(request, env, url) {
       result = recorded;
       confirmed = Boolean(booking.meta.changes);
     } else result = await insert.run();
-    if (!result.meta.changes) fail('Check the booking, refund amount, or duplicate transaction reference.',409);
+    if (!result.meta.changes) fail(settlesBooking ? 'Check the full amount due and use a new payment reference.' : 'Check the booking, refund amount, or duplicate transaction reference.',409);
     return json({confirmed},201);
   }
   if (!get && path==='/api/loyalty-rules') {
@@ -714,15 +724,15 @@ async function api(request, env, url) {
   }
   if (get && path === '/api/dashboard') {
     if (user.role === 'owner') return json({
-      bookings:await all(`SELECT b.*,a.email,p.name AS roomName,i.guest_name,i.booked_for,i.id_type,i.guest_count,i.removed_at
+      bookings:await all(`SELECT b.*,a.email,p.name AS roomName,i.guest_name,i.booked_for,i.id_type,i.guest_count,i.removed_at,q.total_kobo AS quoted_kobo,q.priced_through
         FROM bookings b JOIN accounts a ON b.account=a.id LEFT JOIN partner_listings p ON p.id=b.room
-        LEFT JOIN booking_identity i ON i.booking=b.id ORDER BY b.arrival DESC`),
+        LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id ORDER BY b.arrival DESC`),
       reports:await all('SELECT r.*,a.email,a.role,p.name AS roomName FROM reports r JOIN accounts a ON r.account=a.id LEFT JOIN partner_listings p ON p.id=r.room ORDER BY r.created DESC'),
       partnerRooms:await operationalRooms(),
       additionalGuests:await all('SELECT booking,person,guest_name,id_type FROM additional_booking_guests ORDER BY booking,person')
     });
     return json({
-      bookings:await all('SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,i.guest_name,i.booked_for,i.guest_count FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC',user.id),
+      bookings:await all('SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,i.guest_name,i.booked_for,i.guest_count,q.total_kobo AS quoted_kobo,q.priced_through FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC',user.id),
       reports:await all('SELECT r.id,r.room,r.category,r.details,r.status,r.created,p.name AS roomName FROM reports r LEFT JOIN partner_listings p ON p.id=r.room WHERE r.account=? ORDER BY r.created DESC',user.id),
       partnerRooms:user.role==='staff' ? await operationalRooms() : []
     });
@@ -769,9 +779,14 @@ async function api(request, env, url) {
     dates(booking.arrival,data.departure);
     if (data.departure <= booking.departure) fail('Choose a date after your current checkout.');
     const conflicts = conflictingRooms(room);
-    const result = await stmt(`UPDATE bookings SET departure=? WHERE id=? AND departure=? AND ${activeStay} AND NOT EXISTS
+    const update = stmt(`UPDATE bookings SET departure=? WHERE id=? AND departure=? AND ${activeStay} AND NOT EXISTS
       (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying} AND id<>? AND arrival<=? AND (departure>? OR (departure=? AND status<>'blocked')))`,
-      data.departure,booking.id,booking.departure,...conflicts,booking.id,data.departure,booking.departure,booking.departure).run();
+      data.departure,booking.id,booking.departure,...conflicts,booking.id,data.departure,booking.departure,booking.departure);
+    const extra = quoteStay(room,booking.departure,data.departure);
+    const result = extra ? (await env.DB.batch([update,stmt(
+      `UPDATE booking_prices SET total_kobo=total_kobo+?,priced_through=? WHERE booking=? AND priced_through=?
+       AND EXISTS (SELECT 1 FROM bookings WHERE id=? AND departure=?)`,
+      extra.totalKobo,data.departure,booking.id,booking.departure,booking.id,data.departure)]))[0] : await update.run();
     if (!result.meta.changes) fail('These dates are unavailable or your booking has changed.',409);
     return json({id:booking.id});
   }

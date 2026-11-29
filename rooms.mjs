@@ -5,9 +5,9 @@ export const apartmentTypes = [
 ];
 
 const layouts = {
-  'three-bedroom': {bedrooms:3},
-  'two-bedroom': {bedrooms:2},
-  studio: {bedrooms:0}
+  'three-bedroom': {bedrooms:3,capacity:6},
+  'two-bedroom': {bedrooms:2,capacity:4},
+  studio: {bedrooms:0,capacity:2}
 };
 
 function convertible(id, name) {
@@ -23,15 +23,32 @@ function convertible(id, name) {
   ].map(room => ({...room, group:id}));
 }
 
+const prices = {
+  'countryside-max': [180000,250000],
+  'westmont-max': [150000,230000],
+  'streamwood-max': [130000,210000],
+  'derry-max': [130000,210000],
+  westmont: [120000,180000],
+  streamwood: [100000,150000],
+  derry: [100000,150000],
+  'westmont-studio': [70000,100000],
+  'streamwood-studio': [60000,80000],
+  'derry-studio': [50000,70000],
+  'plydon-hills': [50000,70000]
+};
+
 export const rooms = [
   {id:'countryside-max', name:'Countryside Max', type:'three-bedroom', resources:['countryside'],
     description:'A three-bedroom apartment.'},
   ...convertible('westmont','Westmont'),
-  ...convertible('derry','Derry'),
+  ...convertible('derry','Darien'),
   ...convertible('streamwood','Streamwood'),
-  {id:'plydon-hills', name:'Plydon Hills', type:'studio', resources:['plydon-hills'],
+  {id:'plydon-hills', name:'Clarendon Hills Studio', type:'studio', resources:['plydon-hills'],
     description:'A standalone studio apartment.'}
-].map(room => ({...layouts[room.type],...room}));
+].map(room => {
+  const [normal,december] = prices[room.id];
+  return {...layouts[room.type],...room,rates:{normal,december}};
+});
 
 // Keep historic preview reservations and printed QR links readable.
 export const legacyRooms = [

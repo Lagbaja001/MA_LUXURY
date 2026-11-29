@@ -478,3 +478,12 @@ button.text-button:disabled, .reservation-form button:disabled { cursor: default
 .cleaning-damage[hidden], #confirm-paid-field[hidden] { display: none; }
 .form .payment-checkbox { display: flex; align-items: flex-start; gap: 8px; }
 .form .payment-checkbox input { flex: 0 0 auto; width: 18px; min-height: 18px; margin: 2px 0 0; accent-color: var(--accent); }
+
+.listing-rate { margin-top: 9px; font-size: .9rem; }
+.listing-rate strong { color: var(--ink); font-weight: 800; }
+.listing-rate span, .listing-rate small { color: var(--muted); }
+.listing-rate small { display: block; margin-top: 3px; font-size: .84rem; }
+.stay-quote { margin-top: 4px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); }
+.stay-quote p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 8px; }
+.stay-quote .stay-total { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+#date-quote:empty { display: none; }

@@ -1,3 +1,5 @@
+import {nightlyRate, quoteStay} from '/pricing.js';
+
 const main = document.querySelector('main');
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
 const path = location.pathname.replace(/\/$/,'') || '/';
@@ -98,12 +100,32 @@ function wirePhotoRotation(stage, photos, label, step=1) {
   reducedMotion.addEventListener('change',event=>setPlaying(!event.matches));
   setPlaying(!reducedMotion.matches);
 }
+function listingRate(room) {
+  const current = nightlyRate(room,today);
+  const december = today<'2026-12-01' && nightlyRate(room,'2026-12-01');
+  return `<div class="listing-rate">${current ? `<strong>${esc(naira(current.rateKobo))}</strong> <span>/ night</span>` : '<span>Rates on request</span>'}
+    ${december ? `<small>Dec 1–31: ${esc(naira(december.rateKobo))} / night</small>` : ''}</div>`;
+}
+function stayQuote(room,arrival,departure) {
+  const quote = quoteStay(room,arrival,departure);
+  if (!quote) return '<p class="muted">Request a quote for these dates.</p>';
+  return `<div class="stay-quote">${quote.lines.map(line=>
+    `<p><span>${esc(line.label)} · ${nightLabel(line.nights)}</span><span>${esc(naira(line.rateKobo))} / night</span></p>`).join('')}
+    <p class="stay-total"><strong>Stay total</strong><strong>${esc(naira(quote.totalKobo))}</strong></p></div>`;
+}
+function bookedQuote(booking) {
+  if (!booking.quoted_kobo) return '';
+  const fullStay = booking.priced_through===booking.departure;
+  return `<p>${fullStay?'Stay total':'Priced nights through '+dateLabel.format(new Date(booking.priced_through))} <strong>${esc(naira(booking.quoted_kobo))}</strong></p>
+    ${fullStay?'':'<p class="muted">Additional nights need a quote.</p>'}`;
+}
 const listing = (room, eager, heading) => `<article class="apartment-card">
   <a class="listing-link" href="/apartment/${room.id}">
     <div class="card-image">${photo(room,eager?'':'loading="lazy"') || '<span class="photo-pending">Photo coming soon</span>'}</div>
     <div class="listing-caption">
       <${heading}>${esc(room.name)}</${heading}>
-      <p>${room.partner ? esc(room.location) : room.group ? 'Convertible layout' : 'Standalone apartment'}</p>
+      <p>${room.partner ? esc(room.location) : room.capacity ? 'Up to '+guestLabel(room.capacity) : ''}</p>
+      ${listingRate(room)}
       <span class="listing-action">View apartment</span>
     </div>
   </a>
@@ -243,7 +265,8 @@ function reservationSection(room) {
         <div><dt>Checkout</dt><dd id="summary-departure">Select a date</dd><small>By 2 p.m.</small></div></dl>
       <a class="date-link" href="#dates">Choose dates</a>
       <p class="muted" id="stay-length" aria-live="polite"></p>
-      <label>Guests<select name="guestCount">${Array.from({length:maximumGuests},(_,index)=>`<option value="${index+1}">${guestLabel(index+1)}</option>`).join('')}</select></label>
+      <label>Guests<select name="guestCount">${Array.from({length:room.capacity ?? maximumGuests},(_,index)=>`<option value="${index+1}">${guestLabel(index+1)}</option>`).join('')}</select></label>
+      <div id="date-quote" aria-live="polite"></div>
     </div>
     <fieldset id="booking-details" class="booking-step" hidden disabled>
       <label>Are you staying at the apartment?<select name="bookedFor"><option value="self">Yes, I’m staying</option><option value="someone_else">No, I’m booking for someone else</option></select></label>
@@ -256,6 +279,7 @@ function reservationSection(room) {
     <div id="booking-review" class="booking-step" hidden>
       <dl class="review-details"><div><dt>Check-in</dt><dd id="review-arrival"></dd></div><div><dt>Checkout</dt><dd id="review-departure"></dd></div>
         <div><dt>Stay</dt><dd id="review-stay"></dd></div><div><dt>Staying guest and ID</dt><dd id="review-guest"></dd></div></dl>
+      <div id="review-quote"></div>
       <div class="booking-payment"><strong>Payment</strong><p>Full payment confirms your booking. Online checkout is pending, so MA Luxury records payments manually.</p></div>
     </div>
     <div class="booking-navigation"><button type="button" id="booking-back" class="outline" hidden>Back</button><button type="submit" disabled>${user ? 'Continue' : 'Sign in to continue'}</button></div>
@@ -288,7 +312,7 @@ async function wireAvailability(room) {
   let arrival = params.get('arrival') ?? '';
   let departure = params.get('departure') ?? '';
   const initialGuests = Number(params.get('guests'));
-  if (Number.isInteger(initialGuests) && initialGuests>=1 && initialGuests<=maximumGuests) fields.guestCount.value=String(initialGuests);
+  if (Number.isInteger(initialGuests) && initialGuests>=1 && initialGuests<=(room.capacity ?? maximumGuests)) fields.guestCount.value=String(initialGuests);
   let ready = false;
   const booked = value => blocked.some(range=>range.arrival <= value && value < range.departure);
   const freeArrival = value => validDate(value) && value >= start && !booked(value);
@@ -359,6 +383,7 @@ async function wireAvailability(room) {
     document.getElementById('summary-departure').textContent = departure ? dateLabel.format(new Date(departure)) : 'Select a date';
     const length = nights(departure);
     document.getElementById('stay-length').textContent = departure ? nightLabel(length) : '';
+    document.getElementById('date-quote').innerHTML = departure ? stayQuote(room,arrival,departure) : '';
     submit.disabled = !departure;
   }
   async function refresh() {
@@ -423,6 +448,7 @@ async function wireAvailability(room) {
       document.getElementById('review-departure').textContent = dateLabel.format(new Date(departure))+' by 2 p.m.';
       document.getElementById('review-stay').textContent = nightLabel(nights(departure))+' · '+guestLabel(Number(fields.guestCount.value));
       document.getElementById('review-guest').textContent = fields.guestName.value.trim()+' · '+documentLabels[fields.idType.value];
+      document.getElementById('review-quote').innerHTML = stayQuote(room,arrival,departure);
       return showStage(3);
     }
     ready = false;
@@ -460,7 +486,7 @@ function apartment(room) {
   const related = room.group ? rooms.filter(other => other.group === room.group && other.id !== room.id) : [];
   main.innerHTML = `<section class="frame apartment-page">
     <a class="back" href="/stays">All apartments</a>
-    <div class="apartment-heading"><div><h1>${esc(room.name)}</h1><p>${esc(typeLabel(room.type))}${room.group ? ' · Convertible layout' : ''}${room.location ? ' · '+esc(room.location) : ''}</p>${room.operator ? `<p class="listing-operator">Hosted by ${esc(room.operator)}</p>` : ''}</div>${room.retired ? '' : '<a class="button outline booking-jump" href="#dates">Check availability</a>'}</div>
+    <div class="apartment-heading"><div><h1>${esc(room.name)}</h1><p>${esc(typeLabel(room.type))}${room.capacity ? ' · Up to '+guestLabel(room.capacity) : ''}${room.location ? ' · '+esc(room.location) : ''}</p>${room.operator ? `<p class="listing-operator">Hosted by ${esc(room.operator)}</p>` : ''}</div>${room.retired ? '' : '<a class="button outline booking-jump" href="#dates">Check availability</a>'}</div>
     <div class="apartment-layout">
         ${room.gallery?.length ? propertyMedia(room) : room.photo || room.video ? `<figure class="apartment-media">
           <div class="media-stage">
@@ -557,6 +583,7 @@ function bookings(list,owner=false,empty='No reservations yet.') {
     <div class="reservation-row"><strong>${esc(b.roomName ?? roomName(b.room))}</strong><span class="booking-status" data-status="${esc(b.status)}">${esc(bookingLabels[b.status])}</span></div>
     <p>${dateLabel.format(new Date(b.arrival))} to ${dateLabel.format(new Date(b.departure))}${b.guest_count?' · '+guestLabel(b.guest_count):''}</p>
     ${b.reason ? `<p>${esc(b.reason)}</p>` : `<small>Reference ${esc(bookingReference(b.id))}${owner?' · '+esc(b.email):''}</small>`}
+    ${bookedQuote(b)}
     ${Number.isFinite(b.net_kobo) ? `<p>Stay spend ${esc(naira(b.net_kobo))}</p>` : ''}
     ${b.feeStatus ? `<p class="guest-fee">Caution fee ${esc(naira(b.amount_kobo))} · ${esc(feeLabels[b.feeStatus])}</p>${b.feeReason ? `<p>${esc(b.feeReason)}</p>` : ''}` : ''}
     ${b.guest_name ? `<p>Staying guest ${esc(b.guest_name)}${b.booked_for==='someone_else'?' · Booked by someone else':''}</p>` : ''}
@@ -1034,6 +1061,7 @@ function stayHistory(bookings) {
     const complete = booking.status==='checked_out';
     return `<li><div class="reservation-row"><strong>${esc(booking.roomName ?? roomName(booking.room))}</strong><span class="booking-status">${esc(bookingLabels[booking.status])}</span></div>
       <p>${dateLabel.format(new Date(booking.arrival))} to ${dateLabel.format(new Date(booking.departure))} · ${nights} ${nights===1?'night':'nights'}</p>
+      ${bookedQuote(booking)}
       <p>${esc(naira(booking.net_kobo))} net spend · ${esc(bookingReference(booking.id))}</p>
       ${complete ? `<details class="stay-nights"><summary>View nights stayed</summary><ul>${Array.from({length:nights},(_,i)=>
         `<li>${fullDateLabel.format(new Date(Date.parse(booking.arrival)+i*86400000))}</li>`).join('')}</ul></details>` : ''}
@@ -1042,11 +1070,12 @@ function stayHistory(bookings) {
 }
 function transactionForm(bookings) {
   if (!bookings.length) return '<p class="muted">A booking is required to record a payment or refund.</p>';
-  return form('stay-transaction',`<label>Booking<select name="booking" required>${bookings.map(booking=>`<option value="${esc(booking.id)}" data-status="${esc(booking.status)}" ${params.get('booking')===booking.id?'selected':''}>${esc(booking.roomName ?? roomName(booking.room))} · ${esc(bookingReference(booking.id))}</option>`).join('')}</select></label>
+  return form('stay-transaction',`<label>Booking<select name="booking" required>${bookings.map(booking=>`<option value="${esc(booking.id)}" data-status="${esc(booking.status)}" data-balance="${booking.priced_through===booking.departure ? Math.max(0,booking.quoted_kobo-booking.net_kobo) : ''}" ${params.get('booking')===booking.id?'selected':''}>${esc(booking.roomName ?? roomName(booking.room))} · ${esc(bookingReference(booking.id))}</option>`).join('')}</select></label>
     <div class="fields"><label>Transaction type<select name="kind"><option value="payment">Payment received</option><option value="refund">Refund sent</option></select></label>
     ${input('Amount (₦)','amount','text','inputmode="decimal" placeholder="50000.00"')}</div>
     <div class="fields">${input('Transaction date','paidOn','date',`max="${today}" value="${today}"`)}
     ${input('Transaction reference','reference','text','maxlength="120"')}</div>
+    <p class="muted" id="booking-balance" hidden></p>
     <label id="confirm-paid-field" class="payment-checkbox" hidden><input type="checkbox" name="completePayment" value="yes" disabled> This payment settles the booking in full and confirms the stay.</label>`,'Record transaction');
 }
 function customerLedger(transactions,bookings) {
@@ -1090,8 +1119,11 @@ async function finance(feedback='') {
   if (paymentForm) {
     const {booking,kind,completePayment} = paymentForm.elements;
     const syncPayment = ()=>{
-      const pending = booking.selectedOptions[0]?.dataset.status==='pending';
-      const available = kind.value==='payment' && pending;
+      const choice = booking.selectedOptions[0]?.dataset;
+      const balance = document.getElementById('booking-balance');
+      balance.hidden = !choice?.balance;
+      balance.textContent = balance.hidden ? '' : 'Remaining stay total '+naira(Number(choice.balance));
+      const available = kind.value==='payment' && choice?.status==='pending';
       completePayment.closest('label').hidden = !available;
       completePayment.disabled = !available;
       if (!available) completePayment.checked = false;
