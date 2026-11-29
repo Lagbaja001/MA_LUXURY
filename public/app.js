@@ -256,7 +256,7 @@ function reservationSection(room) {
     <div id="booking-review" class="booking-step" hidden>
       <dl class="review-details"><div><dt>Check-in</dt><dd id="review-arrival"></dd></div><div><dt>Checkout</dt><dd id="review-departure"></dd></div>
         <div><dt>Stay</dt><dd id="review-stay"></dd></div><div><dt>Staying guest and ID</dt><dd id="review-guest"></dd></div></dl>
-      <div class="booking-payment"><strong>Payment</strong><p>Payment follows owner approval. Online checkout is pending.</p></div>
+      <div class="booking-payment"><strong>Payment</strong><p>Full payment confirms your booking. Online checkout is pending, so MA Luxury records payments manually.</p></div>
     </div>
     <div class="booking-navigation"><button type="button" id="booking-back" class="outline" hidden>Back</button><button type="submit" disabled>${user ? 'Continue' : 'Sign in to continue'}</button></div>
     ${note}
@@ -520,7 +520,7 @@ function auth(signup=false, title='Your guest account') {
 const logout = form('logout','','Sign out');
 function wireLogout(){wire('logout', async()=>{await api('logout',{});location.href='/';});}
 const bookingLabels = {
-  pending:'Awaiting approval',confirmed:'Confirmed',checked_in:'Checked in',
+  pending:'Awaiting payment',confirmed:'Confirmed',checked_in:'Checked in',
   checked_out:'Checked out',cancelled:'Cancelled',blocked:'Blocked for repair'
 };
 const feeLabels = {held:'Held',refund_due:'Refund approved',withheld:'Withheld',refunded:'Refunded'};
@@ -529,12 +529,13 @@ const bookingReference = id => 'MA-'+id.replaceAll('-','').slice(0,12).toUpperCa
 const isConfirmedStay = booking => ['confirmed','checked_in'].includes(booking.status);
 const ownerButtons = booking => {
   const actions = [];
-  if (booking.status==='pending' && booking.departure>today) actions.push(['approve','Approve request']);
+  const payment = booking.status==='pending' && booking.departure>today
+    ? `<a class="button" href="${esc(financeLink({customer:booking.account,booking:booking.id}))}">Record payment</a>` : '';
   if (booking.status==='confirmed' && booking.arrival<=today && booking.departure>today) actions.push(['check-in','Check in']);
   if (booking.status==='checked_in' && booking.departure<=today) actions.push(['check-out','Check out']);
   if (['pending','confirmed'].includes(booking.status)) actions.push(['cancel','Cancel booking']);
   if (booking.status==='blocked') actions.push(['remove-block','Remove block']);
-  return actions.length ? `<div class="booking-actions">${actions.map(([action,label])=>
+  return payment || actions.length ? `<div class="booking-actions">${payment}${actions.map(([action,label])=>
     `<button type="button" class="${['cancel','remove-block'].includes(action)?'outline':''}" data-booking-id="${esc(booking.id)}" data-booking-action="${action}">${label}</button>`).join('')}</div>` : '';
 };
 function identityControls(booking) {
@@ -620,6 +621,14 @@ async function roomService(room) {
     note.textContent='Your report was sent to management.';
   });
 }
+function turnoverStatus(task) {
+  if (task.outcome==='ready') return 'Ready';
+  if (task.outcome==='damage') return 'Damage found';
+  if (task.cleaning_status==='in_progress') return 'Cleaning';
+  if (task.cleaning_status==='scheduled') return 'Assigned';
+  return 'Awaiting assignment';
+}
+
 const cleaningLabels = {scheduled:'Scheduled',in_progress:'In progress',completed:'Completed',cancelled:'Cancelled'};
 const clockLabel = new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Africa/Lagos'});
 const scheduledLabel = new Intl.DateTimeFormat('en-GB',{hour:'numeric',minute:'2-digit',hour12:true,timeZone:'UTC'});
@@ -633,23 +642,41 @@ function cleaningList(assignments,owner=false,empty='No cleaning assignments.') 
     const action = owner && shift.status==='scheduled' ? ['cancel','Cancel assignment']
       : !owner && shift.status==='scheduled' && shift.work_date===today ? ['clock-in','Clock in']
       : !owner && shift.status==='in_progress' ? ['clock-out','Clock out'] : null;
-    return `<li><div class="reservation-row"><strong>${esc(room)}</strong><span class="booking-status" data-status="${shift.status==='scheduled'?'pending':'confirmed'}">${missed?'Missed':esc(cleaningLabels[shift.status])}</span></div>
+    const linkedFinish = action?.[0]==='clock-out' && shift.turnover;
+    return `<li><div class="reservation-row"><strong>${esc(room)}${shift.turnover?' · Checkout clean':''}</strong><span class="booking-status" data-status="${shift.outcome==='damage'||shift.status==='scheduled'?'pending':'confirmed'}">${missed?'Missed':shift.outcome?turnoverStatus(shift):esc(cleaningLabels[shift.status])}</span></div>
       <p>${fullDateLabel.format(new Date(shift.work_date))} · ${scheduledTime(shift.start_time)} to ${scheduledTime(shift.end_time)}</p>
       ${owner ? `<small>${esc(shift.staffEmail)}</small>` : ''}
       ${shift.instructions ? `<p>${esc(shift.instructions)}</p>` : ''}
       ${shift.clock_in ? `<p><strong>Clocked in</strong> ${clockLabel.format(new Date(shift.clock_in))}</p>` : ''}
       ${shift.clock_out ? `<p><strong>Clocked out</strong> ${clockLabel.format(new Date(shift.clock_out))}</p>` : ''}
-      ${action ? form('clean-'+shift.id,'',action[1]) : ''}
+      ${linkedFinish ? form('clean-'+shift.id,
+        '<label>Room condition<select name="outcome" required><option value="">Choose the outcome</option><option value="ready">Ready</option><option value="damage">Damage found</option></select></label>'+
+        '<label class="cleaning-damage" hidden>Describe the damage<textarea name="details" maxlength="2000" disabled></textarea></label>',
+        'Clock out and finish') : action ? form('clean-'+shift.id,'',action[1]) : ''}
     </li>`;
   }).join('')}</ul>`;
 }
 function wireCleaningActions(assignments,owner,refresh) {
-  for (const shift of assignments) wire('clean-'+shift.id,async()=>{
-    const action = owner ? 'cancel' : shift.status==='in_progress' ? 'clock-out' : 'clock-in';
-    if (owner && !confirm('Cancel this cleaning assignment?')) return;
-    await api('cleaning-action',{id:shift.id,action});
-    await refresh(owner?'Cleaning assignment cancelled.':action==='clock-in'?'Clock-in recorded.':'Clock-out recorded.');
-  });
+  for (const shift of assignments) {
+    const formId = 'clean-'+shift.id;
+    const formElement = document.getElementById(formId);
+    const outcome = formElement?.elements.outcome;
+    if (outcome) outcome.onchange = ()=>{
+      const details = formElement.elements.details;
+      details.closest('label').hidden = outcome.value!=='damage';
+      details.disabled = outcome.value!=='damage';
+      details.required = outcome.value==='damage';
+    };
+    wire(formId,async values=>{
+      const action = owner ? 'cancel' : shift.status==='in_progress' ? 'clock-out' : 'clock-in';
+      if (owner && !confirm('Cancel this cleaning assignment?')) return;
+      await api('cleaning-action',{...values,id:shift.id,action});
+      const feedback = values.outcome==='ready' ? 'Clock-out recorded. Room marked ready.'
+        : values.outcome==='damage' ? 'Clock-out recorded. Damage report sent to management.'
+        : action==='clock-in' ? 'Clock-in recorded.' : owner ? 'Cleaning assignment cancelled.' : 'Clock-out recorded.';
+      await refresh(feedback);
+    });
+  }
 }
 
 async function staff(feedback='') {
@@ -678,15 +705,26 @@ async function staff(feedback='') {
 async function housekeeping(feedback='') {
   const [schedule,directory] = await Promise.all([api('cleaning'),api('staff-directory')]);
   today = schedule.today;
+  const selected = schedule.turnovers.find(task=>task.booking===params.get('turnover') && !task.assignment);
+  const queue = schedule.turnovers.length ? `<ul class="list">${schedule.turnovers.map(task=>`<li>
+    <div class="reservation-row"><strong>${esc(task.roomName ?? roomName(task.room))}</strong><span class="booking-status" data-status="pending">${turnoverStatus(task)}</span></div>
+    <p>Checkout ${dateLabel.format(new Date(task.departure))} · ${esc(bookingReference(task.booking))}</p>
+    ${!task.assignment ? `<a class="button outline" href="/owner/housekeeping?turnover=${encodeURIComponent(task.booking)}#assign-cleaning">Assign cleaning</a>` : ''}
+    ${task.outcome==='damage' ? (task.report_status==='Resolved'
+      ? form('turnover-ready-'+task.assignment,'','Mark room ready')
+      : '<a class="date-link" href="/owner#owner-reports">Review damage report</a>') : ''}
+  </li>`).join('')}</ul>` : '<p class="muted">New checkouts appear here automatically.</p>';
   const activeStaff = directory.staff.filter(member=>member.status==='active');
   const assignments = schedule.assignments.filter(shift=>shift.status!=='cancelled');
   const upcoming = assignments.filter(shift=>shift.work_date>=schedule.today || shift.status==='in_progress');
   const history = schedule.assignments.filter(shift=>!upcoming.includes(shift)).reverse();
   main.innerHTML = workspace('Property management',ownerModuleLinks,`${workspaceHeading('Cleaning schedule')}
     <p class="notice" role="status">${esc(feedback)}</p>
-    <div class="dashboard-grid"><section class="panel"><h2>Assign a cleaning</h2>${activeStaff.length ? form('cleaning-assignment',
+    <section class="panel"><h2>Checkout cleaning queue</h2>${queue}</section>
+    <div class="dashboard-grid owner-columns"><section class="panel" id="assign-cleaning"><h2>${selected?'Assign checkout cleaning':'Assign a cleaning'}</h2>${activeStaff.length ? form('cleaning-assignment',
       `<label>Staff member<select name="staff" required><option value="">Choose staff</option>${activeStaff.map(member=>`<option value="${esc(member.id)}">${esc(member.email)}</option>`).join('')}</select></label>
-      <label>Apartment<select name="room" required><option value="">Choose an apartment</option>${options(schedule.partnerRooms)}</select></label>
+      ${selected ? `<p><strong>${esc(selected.roomName ?? roomName(selected.room))}</strong></p><input type="hidden" name="turnover" value="${esc(selected.booking)}">`
+        : `<label>Apartment<select name="room" required><option value="">Choose an apartment</option>${options(schedule.partnerRooms)}</select></label>`}
       ${input('Cleaning date','workDate','date',`min="${today}" value="${today}"`)}
       <div class="fields">${input('Start (Lagos time)','start','time')}${input('End (Lagos time)','end','time')}</div>
       <label>Instructions <span class="muted">(optional)</span><textarea name="instructions" maxlength="500"></textarea></label>`,'Assign cleaning')
@@ -697,6 +735,10 @@ async function housekeeping(feedback='') {
   wireLogout();
   wire('cleaning-assignment',async values=>{ await api('cleaning-assignment',values); await housekeeping('Cleaning assigned.'); });
   wireCleaningActions(schedule.assignments,true,housekeeping);
+  for (const task of schedule.turnovers) wire('turnover-ready-'+task.assignment,async()=>{
+    await api('cleaning-action',{id:task.assignment,action:'mark-ready'});
+    await housekeeping('Room marked ready.');
+  });
 }
 
 async function owner(operationDate=today, feedback='') {
@@ -714,7 +756,7 @@ async function owner(operationDate=today, feedback='') {
   const blocks = data.bookings.filter(booking=>booking.status==='blocked');
   const operations = reservations.filter(booking=>isConfirmedStay(booking) || booking.status==='checked_out');
   const metrics = [
-    ['Awaiting approval',requests.length],
+    ['Awaiting payment',requests.length],
     ['Arrivals today',operations.filter(b=>b.arrival===today).length],
     ['Departures today',operations.filter(b=>b.departure===today).length]
   ];
@@ -724,7 +766,7 @@ async function owner(operationDate=today, feedback='') {
   ],`<div class="owner-page">${workspaceHeading('Owner dashboard')}
     <p class="notice" id="owner-feedback" role="status">${esc(feedback)}</p>
     <div class="grid metrics">${metrics.map(([label,num])=>`<div class="panel"><div class="metric">${num}</div>${label}</div>`).join('')}</div>
-    <section class="panel" id="owner-requests"><h2>Booking requests</h2>${bookings(requests,true,'No bookings awaiting approval.')}</section>
+    <section class="panel" id="owner-requests"><h2>Booking requests</h2>${bookings(requests,true,'No bookings awaiting payment.')}</section>
     <section class="panel" id="owner-operations"><div class="operations-heading"><h2>Arrivals and departures</h2><label>View date <input id="operations-date" type="date" value="${esc(operationDate)}"></label></div>
       <div class="dashboard-grid" id="operations-lists"></div>
     </section>
@@ -935,6 +977,8 @@ async function cautionFees(feedback='') {
         ${booking.amount_kobo ? `<p><strong>${esc(naira(booking.amount_kobo))}</strong></p>` : ''}
         ${booking.feeReason ? `<p>${esc(booking.feeReason)}</p>` : ''}
         ${booking.refund_reference ? `<p>Refund reference ${esc(booking.refund_reference)}</p>` : ''}
+        ${booking.turnover ? `<div class="fee-cleaning"><p><strong>Checkout cleaning</strong> · ${turnoverStatus(booking)}</p>
+          ${booking.damageDetails ? `<p>${esc(booking.damageDetails)} <span class="muted">· ${esc(booking.damageStatus)}</span></p>` : ''}</div>` : ''}
         ${feeActions(booking)}</li>`;
     }).join('')}</ul>` : '<p class="muted">Confirmed stays will appear here.</p>'}</section>`);
   wireLogout();
@@ -998,11 +1042,12 @@ function stayHistory(bookings) {
 }
 function transactionForm(bookings) {
   if (!bookings.length) return '<p class="muted">A booking is required to record a payment or refund.</p>';
-  return form('stay-transaction',`<label>Booking<select name="booking" required>${bookings.map(booking=>`<option value="${esc(booking.id)}">${esc(booking.roomName ?? roomName(booking.room))} · ${esc(bookingReference(booking.id))}</option>`).join('')}</select></label>
+  return form('stay-transaction',`<label>Booking<select name="booking" required>${bookings.map(booking=>`<option value="${esc(booking.id)}" data-status="${esc(booking.status)}" ${params.get('booking')===booking.id?'selected':''}>${esc(booking.roomName ?? roomName(booking.room))} · ${esc(bookingReference(booking.id))}</option>`).join('')}</select></label>
     <div class="fields"><label>Transaction type<select name="kind"><option value="payment">Payment received</option><option value="refund">Refund sent</option></select></label>
     ${input('Amount (₦)','amount','text','inputmode="decimal" placeholder="50000.00"')}</div>
     <div class="fields">${input('Transaction date','paidOn','date',`max="${today}" value="${today}"`)}
-    ${input('Transaction reference','reference','text','maxlength="120"')}</div>`,'Record transaction');
+    ${input('Transaction reference','reference','text','maxlength="120"')}</div>
+    <label id="confirm-paid-field" class="payment-checkbox" hidden><input type="checkbox" name="completePayment" value="yes" disabled> This payment settles the booking in full and confirms the stay.</label>`,'Record transaction');
 }
 function customerLedger(transactions,bookings) {
   if (!transactions.length) return '<p class="muted">No transactions in this period.</p>';
@@ -1041,9 +1086,22 @@ async function finance(feedback='') {
     if (values.from>values.to || Date.parse(values.to)-Date.parse(values.from)>365*86400000) throw Error('Choose up to 366 days.');
     location.href=financeLink(customer ? {...values,customer:customer.id} : values);
   });
+  const paymentForm = document.getElementById('stay-transaction');
+  if (paymentForm) {
+    const {booking,kind,completePayment} = paymentForm.elements;
+    const syncPayment = ()=>{
+      const pending = booking.selectedOptions[0]?.dataset.status==='pending';
+      const available = kind.value==='payment' && pending;
+      completePayment.closest('label').hidden = !available;
+      completePayment.disabled = !available;
+      if (!available) completePayment.checked = false;
+    };
+    booking.onchange = kind.onchange = syncPayment;
+    syncPayment();
+  }
   wire('stay-transaction',async values=>{
-    await api('stay-transaction',values);
-    await finance('Transaction recorded.');
+    const result = await api('stay-transaction',values);
+    await finance(result.confirmed ? 'Payment recorded. Booking confirmed.' : 'Transaction recorded.');
   });
   wire('loyalty-rules',async values=>{
     await api('loyalty-rules',values);

@@ -121,7 +121,6 @@ const placeholders = values => values.map(() => '?').join(',');
 const occupying = "status IN ('pending','confirmed','checked_in','blocked')";
 const activeStay = "status IN ('confirmed','checked_in')";
 const ownerActions = {
-  approve: {status:'confirmed', condition:"status='pending' AND departure>?"},
   'check-in': {status:'checked_in', condition:"status='confirmed' AND arrival<=? AND departure>?"},
   'check-out': {status:'checked_out', condition:"status='checked_in' AND departure<=?"},
   cancel: {status:'cancelled', condition:"status IN ('pending','confirmed')"},
@@ -418,13 +417,23 @@ async function api(request, env, url) {
       FROM cleaning_assignments c LEFT JOIN partner_listings p ON p.id=c.room
       ${isOwner?'JOIN accounts a ON a.id=c.staff':"WHERE c.staff=? AND c.status<>'cancelled'"}
       ORDER BY c.work_date,c.start_time,c.id`,...(isOwner?[]:[user.id]));
-    return json({assignments,today:today(),partnerRooms:isOwner ? await operationalRooms() : []});
+    const turnovers = isOwner ? await all(`SELECT t.booking,t.queued_at,b.room,b.departure,
+      p.name AS roomName,c.id AS assignment,c.status AS cleaning_status,c.outcome,r.status AS report_status
+      FROM checkout_cleaning t JOIN bookings b ON b.id=t.booking LEFT JOIN partner_listings p ON p.id=b.room
+      LEFT JOIN cleaning_assignments c ON c.turnover=t.booking AND c.status<>'cancelled'
+      LEFT JOIN reports r ON r.id=c.damage_report
+      WHERE c.id IS NULL OR c.status IN ('scheduled','in_progress') OR c.outcome='damage'
+      ORDER BY t.queued_at DESC`) : [];
+    return json({assignments,turnovers,today:today(),partnerRooms:isOwner ? await operationalRooms() : []});
   }
   if (!get && path==='/api/cleaning-assignment') {
     if (user.role!=='owner') fail('Owner access required.',403);
     if (typeof data.staff !== 'string') fail('Choose an active staff member.');
-    const room = await operationalRoom(stmt,data.room);
-    if (room.retired) fail('This apartment is no longer offered.',410);
+    const turnover = typeof data.turnover==='string' && data.turnover ? data.turnover : null;
+    const checkout = turnover ? await stmt('SELECT b.room FROM checkout_cleaning t JOIN bookings b ON b.id=t.booking WHERE t.booking=?',turnover).first() : null;
+    if (turnover && !checkout) fail('Checkout cleaning task not found.',404);
+    const room = await operationalRoom(stmt,checkout?.room ?? data.room);
+    if (room.retired && !turnover) fail('This apartment is no longer offered.',410);
     date(data.workDate);
     if (data.workDate<today()) fail('Choose today or a future date.');
     const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -434,13 +443,14 @@ async function api(request, env, url) {
     if (instructions.length>500) fail('Enter up to 500 characters for instructions.');
     const id = crypto.randomUUID();
     const result = await stmt(`INSERT INTO cleaning_assignments
-      (id,staff,room,work_date,start_time,end_time,instructions,created_by,created_at)
-      SELECT ?,a.id,?,?,?,?,?,?,? FROM accounts a WHERE a.id=? AND a.role='staff' AND a.password<>'' AND a.password NOT LIKE 'invite:%'
+      (id,staff,room,work_date,start_time,end_time,instructions,created_by,created_at,turnover)
+      SELECT ?,a.id,?,?,?,?,?,?,?,? FROM accounts a WHERE a.id=? AND a.role='staff' AND a.password<>'' AND a.password NOT LIKE 'invite:%'
       AND NOT EXISTS (SELECT 1 FROM cleaning_assignments c WHERE c.staff=a.id AND c.work_date=?
-        AND c.status IN ('scheduled','in_progress') AND c.start_time<? AND c.end_time>?)`,
-      id,room.id,data.workDate,data.start,data.end,instructions,user.id,new Date().toISOString(),
-      data.staff,data.workDate,data.end,data.start).run();
-    if (!result.meta.changes) fail('Choose an active staff member with no overlapping assignment.',409);
+        AND c.status IN ('scheduled','in_progress') AND c.start_time<? AND c.end_time>?)
+      AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM cleaning_assignments WHERE turnover=? AND status<>'cancelled'))`,
+      id,room.id,data.workDate,data.start,data.end,instructions,user.id,new Date().toISOString(),turnover,
+      data.staff,data.workDate,data.end,data.start,turnover,turnover).run();
+    if (!result.meta.changes) fail('Check the staff schedule and whether this checkout task is already assigned.',409);
     return json({id},201);
   }
   if (!get && path==='/api/cleaning-action') {
@@ -450,6 +460,10 @@ async function api(request, env, url) {
     if (data.action==='cancel') {
       if (user.role!=='owner') fail('Owner access required.',403);
       result = await stmt("UPDATE cleaning_assignments SET status='cancelled' WHERE id=? AND status='scheduled'",data.id).run();
+    } else if (data.action==='mark-ready') {
+      if (user.role!=='owner') fail('Owner access required.',403);
+      result = await stmt(`UPDATE cleaning_assignments SET outcome='ready' WHERE id=? AND status='completed' AND outcome='damage'
+        AND EXISTS (SELECT 1 FROM reports WHERE id=cleaning_assignments.damage_report AND status='Resolved')`,data.id).run();
     } else if (data.action==='clock-in' || data.action==='clock-out') {
       if (user.role!=='staff') fail('Staff access required.',403);
       if (data.action==='clock-in') {
@@ -457,11 +471,25 @@ async function api(request, env, url) {
           AND status='scheduled' AND work_date=? AND NOT EXISTS
           (SELECT 1 FROM cleaning_assignments WHERE staff=? AND status='in_progress')`,now,data.id,user.id,today(),user.id).run();
       } else {
-        result = await stmt("UPDATE cleaning_assignments SET status='completed',clock_out=? WHERE id=? AND staff=? AND status='in_progress'",
-          now,data.id,user.id).run();
+        const assignment = await stmt("SELECT turnover FROM cleaning_assignments WHERE id=? AND staff=? AND status='in_progress'",
+          data.id,user.id).first();
+        if (!assignment) fail('Clock in before clocking out.',409);
+        const outcome = assignment.turnover ? data.outcome : null;
+        if (assignment.turnover && !['ready','damage'].includes(outcome)) fail('Choose Ready or Damage found.');
+        const report = outcome==='damage' ? crypto.randomUUID() : null;
+        const update = stmt(`UPDATE cleaning_assignments SET status='completed',clock_out=?,outcome=?,damage_report=?
+          WHERE id=? AND staff=? AND status='in_progress'`,now,outcome,report,data.id,user.id);
+        if (report) {
+          const details = requiredText(data.details,'a damage description',2000);
+          const [,changed] = await env.DB.batch([stmt(`INSERT INTO reports (id,account,room,category,details,created)
+            SELECT ?,staff,room,'Damage',?,? FROM cleaning_assignments WHERE id=? AND staff=? AND status='in_progress'`,
+            report,details,now,data.id,user.id),update]);
+          result = changed;
+        } else result = await update.run();
       }
     } else fail('Choose a valid schedule action.');
-    if (!result.meta.changes) fail('That action is unavailable. Clock in on your scheduled date and finish any active assignment first.',409);
+    if (!result.meta.changes) fail(data.action==='mark-ready' ? 'Resolve the damage report before marking the room ready.'
+      : 'That action is unavailable. Staff can clock in on their scheduled date after finishing any active assignment.',409);
     return json({});
   }
   if (get && path==='/api/staff-directory') {
@@ -531,16 +559,29 @@ async function api(request, env, url) {
     const reference = requiredText(data.reference,'a transaction reference',120);
     date(data.paidOn);
     if (data.paidOn>today()) fail('The transaction date cannot be in the future.');
-    const result = await stmt(`INSERT INTO stay_transactions
+    const settlesBooking = data.completePayment==='yes';
+    if (settlesBooking && data.kind!=='payment') fail('Only a payment can confirm a booking.');
+    const transaction = crypto.randomUUID();
+    const insert = stmt(`INSERT INTO stay_transactions
       (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created)
       SELECT ?,b.id,?,?,?,?,?,? FROM bookings b JOIN accounts a ON a.id=b.account
       WHERE b.id=? AND a.role='guest' AND b.reason=''
         AND (?='payment' OR ?<=COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0))
+        ${settlesBooking?"AND b.status='pending' AND b.departure>?":''}
       ON CONFLICT(kind,reference) DO NOTHING`,
-      crypto.randomUUID(),data.kind,amount,data.paidOn,reference,user.id,new Date().toISOString(),
-      data.booking,data.kind,amount).run();
+      transaction,data.kind,amount,data.paidOn,reference,user.id,new Date().toISOString(),
+      data.booking,data.kind,amount,...(settlesBooking?[today()]:[]));
+    let confirmed = false;
+    let result;
+    if (settlesBooking) {
+      const [recorded,booking] = await env.DB.batch([insert,stmt(
+        "UPDATE bookings SET status='confirmed' WHERE id=? AND status='pending' AND EXISTS (SELECT 1 FROM stay_transactions WHERE id=?)",
+        data.booking,transaction)]);
+      result = recorded;
+      confirmed = Boolean(booking.meta.changes);
+    } else result = await insert.run();
     if (!result.meta.changes) fail('Check the booking, refund amount, or duplicate transaction reference.',409);
-    return json({},201);
+    return json({confirmed},201);
   }
   if (!get && path==='/api/loyalty-rules') {
     if (user.role!=='owner') fail('Owner access required.',403);
@@ -558,9 +599,13 @@ async function api(request, env, url) {
   if (get && path==='/api/caution-fees') {
     if (user.role !== 'owner') fail('Owner access required.',403);
     const fees = await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,a.email,p.name AS roomName,
-        f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,f.refund_reference,f.collected_at,f.decided_at,f.refunded_at
+        f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,f.refund_reference,f.collected_at,f.decided_at,f.refunded_at,
+        t.booking AS turnover, c.status AS cleaning_status,c.outcome,r.details AS damageDetails,r.status AS damageStatus
       FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN partner_listings p ON p.id=b.room
       LEFT JOIN caution_fees f ON f.booking=b.id
+      LEFT JOIN checkout_cleaning t ON t.booking=b.id
+      LEFT JOIN cleaning_assignments c ON c.turnover=t.booking AND c.status<>'cancelled'
+      LEFT JOIN reports r ON r.id=c.damage_report
       WHERE f.booking IS NOT NULL OR b.status IN ('confirmed','checked_in','checked_out')
       ORDER BY CASE WHEN f.status='refund_due' THEN 0 WHEN f.status='held' AND b.status IN ('checked_out','cancelled') THEN 1 ELSE 2 END,
         b.departure DESC`);
@@ -703,9 +748,15 @@ async function api(request, env, url) {
     if (typeof data.action !== 'string' || !Object.hasOwn(ownerActions,data.action) || typeof data.id !== 'string') fail('Invalid booking action.');
     const action = ownerActions[data.action];
     const current = today();
-    const args = data.action === 'check-in' ? [current,current]
-      : ['approve','check-out'].includes(data.action) ? [current] : [];
-    const result = await stmt(`UPDATE bookings SET status=? WHERE id=? AND ${action.condition}`,action.status,data.id,...args).run();
+    const args = data.action==='check-in' ? [current,current] : data.action==='check-out' ? [current] : [];
+    const update = stmt(`UPDATE bookings SET status=? WHERE id=? AND ${action.condition}`,action.status,data.id,...args);
+    let result;
+    if (data.action==='check-out') {
+      const [,updated] = await env.DB.batch([stmt(`INSERT INTO checkout_cleaning (booking,queued_at)
+        SELECT id,? FROM bookings WHERE id=? AND status='checked_in' AND departure<=?
+        ON CONFLICT(booking) DO NOTHING`,new Date().toISOString(),data.id,current),update]);
+      result = updated;
+    } else result = await update.run();
     if (!result.meta.changes) fail('This action is no longer available for the booking.',409);
     return json({status:action.status});
   }

@@ -473,3 +473,8 @@ button.text-button:disabled, .reservation-form button:disabled { cursor: default
 .cleaning-history .list { margin-top: 12px; }
 .cleaning-list .form button { background: var(--accent); color: var(--white); border-color: var(--accent); }
 .cleaning-list .form button:hover { background: var(--accent-hover); }
+
+.fee-cleaning { margin-top: 9px; padding: 8px 10px; background: var(--canvas); border-radius: 5px; }
+.cleaning-damage[hidden], #confirm-paid-field[hidden] { display: none; }
+.form .payment-checkbox { display: flex; align-items: flex-start; gap: 8px; }
+.form .payment-checkbox input { flex: 0 0 auto; width: 18px; min-height: 18px; margin: 2px 0 0; accent-color: var(--accent); }

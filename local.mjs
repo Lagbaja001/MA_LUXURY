@@ -31,6 +31,9 @@ try {
   if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='cleaning_assignments'").get()) {
     sqlite.exec(readFileSync(new URL('./drizzle/0007_cleaning_schedule.sql',import.meta.url),'utf8'));
   }
+  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='checkout_cleaning'").get()) {
+    sqlite.exec(readFileSync(new URL('./drizzle/0008_checkout_cleaning.sql',import.meta.url),'utf8'));
+  }
   sqlite.exec('CREATE TABLE IF NOT EXISTS local_identity_objects (id TEXT PRIMARY KEY, body BLOB NOT NULL)');
   sqlite.exec('COMMIT');
 } catch (error) {
