@@ -232,15 +232,30 @@ function availabilitySection() {
   </section>`;
 }
 
+const documentLabels = {nin:'NIN slip or card',passport:'Passport',drivers_license:'Driver’s licence'};
+
 function reservationSection(room) {
   if (room.retired) return '<p>This preview apartment has been retired.</p>';
-  const action = user?.role === 'guest' ? 'Request to book' : 'Sign in to book';
   return `<form id="book" class="form reservation-form">
-    <dl class="reservation-dates"><div><dt>Check-in</dt><dd id="summary-arrival">Select a date</dd></div><div><dt>Checkout</dt><dd id="summary-departure">Select a date</dd></div></dl>
-    <a class="date-link" href="#dates">Choose dates</a>
-    <p class="muted" id="stay-length" aria-live="polite"></p>
-    <button type="submit" disabled>${action}</button>
-    <p class="muted">Owner approval required · Rates pending</p>
+    <ol class="booking-steps" aria-label="Booking steps"><li aria-current="step">Dates</li><li>Guest and ID</li><li>Review</li></ol>
+    <div id="booking-dates" class="booking-step">
+      <dl class="reservation-dates"><div><dt>Check-in</dt><dd id="summary-arrival">Select a date</dd></div><div><dt>Checkout</dt><dd id="summary-departure">Select a date</dd></div></dl>
+      <a class="date-link" href="#dates">Choose dates</a>
+      <p class="muted" id="stay-length" aria-live="polite"></p>
+    </div>
+    <fieldset id="booking-details" class="booking-step" hidden disabled>
+      <label>Who is staying?<select name="bookedFor"><option value="self">I am staying</option><option value="someone_else">Someone else is staying</option></select></label>
+      <label><span id="guest-name-label">Your full legal name</span><input name="guestName" required maxlength="120" autocomplete="name"></label>
+      <label>ID type<select name="idType" required><option value="">Choose an ID</option>${Object.entries(documentLabels).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label>
+      <label id="booking-nin" hidden>NIN<input name="idNumber" inputmode="numeric" pattern="[0-9]{11}" maxlength="11" disabled></label>
+      <label><span id="booking-upload-label">Upload your ID</span><input name="identityDocument" type="file" accept="image/jpeg,image/png,application/pdf" required aria-describedby="booking-id-help"></label>
+      <p class="muted" id="booking-id-help">JPG, PNG or PDF, up to 4 MB. The owner uses the document to verify the staying guest.</p>
+    </fieldset>
+    <div id="booking-review" class="booking-step" hidden>
+      <dl class="review-details"><div><dt>Dates</dt><dd id="review-dates"></dd></div><div><dt>Staying guest</dt><dd id="review-guest"></dd></div><div><dt>ID attached</dt><dd id="review-id"></dd></div></dl>
+      <div class="booking-payment"><strong>Payment</strong><p>Payment follows owner approval. Online checkout is pending.</p></div>
+    </div>
+    <div class="booking-navigation"><button type="button" id="booking-back" class="outline" hidden>Back</button><button type="submit" disabled>${user ? 'Continue' : 'Sign in to continue'}</button></div>
     ${note}
   </form>`;
 }
@@ -256,6 +271,14 @@ async function wireAvailability(room) {
   const reservation = document.getElementById('book');
   const submit = reservation.querySelector('button[type=submit]');
   const message = reservation.querySelector('.notice');
+  const fields = reservation.elements;
+  const dateStep = document.getElementById('booking-dates');
+  const details = document.getElementById('booking-details');
+  const review = document.getElementById('booking-review');
+  const back = document.getElementById('booking-back');
+  const nin = document.getElementById('booking-nin');
+  const steps = [...reservation.querySelectorAll('.booking-steps li')];
+  let stage = 1;
   let blocked = [];
   let start = today;
   let month = monthStart(today);
@@ -267,6 +290,40 @@ async function wireAvailability(room) {
   const nights = value => (Date.parse(value)-Date.parse(arrival))/dayMs;
   const freeDeparture = value => validDate(value) && nights(value)>=1 && nights(value)<=90 &&
     !blocked.some(range=>range.arrival<value && range.departure>arrival);
+
+  function showStage(value) {
+    stage = value;
+    dateStep.hidden = value!==1;
+    details.hidden = details.disabled = value!==2;
+    review.hidden = value!==3;
+    back.hidden = value===1;
+    submit.textContent = value===3 ? 'Request booking' : !user ? 'Sign in to continue' : 'Continue';
+    submit.disabled = !ready || !departure;
+    for (const [index,step] of steps.entries()) {
+      if (index===value-1) step.setAttribute('aria-current','step');
+      else step.removeAttribute('aria-current');
+    }
+    if (value===2) fields.bookedFor.focus();
+    if (value===3) submit.focus();
+  }
+  fields.bookedFor.onchange = () => {
+    const someoneElse = fields.bookedFor.value==='someone_else';
+    document.getElementById('guest-name-label').textContent = someoneElse ? 'Staying guest’s full legal name' : 'Your full legal name';
+    document.getElementById('booking-upload-label').textContent = someoneElse ? 'Upload the staying guest’s ID' : 'Upload your ID';
+    fields.guestName.autocomplete = someoneElse ? 'off' : 'name';
+    fields.guestName.value = '';
+    fields.identityDocument.value = '';
+    fields.idNumber.value = '';
+  };
+  fields.idType.onchange = () => {
+    const useNin = fields.idType.value==='nin';
+    nin.hidden = !useNin;
+    fields.idNumber.disabled = !useNin;
+    fields.idNumber.required = useNin;
+    fields.idNumber.value = '';
+    fields.identityDocument.value = '';
+  };
+  back.onclick = () => { message.textContent=''; showStage(stage-1); };
 
   function calendarMonth(value) {
     const first = (value.getUTCDay()+6)%7;
@@ -323,7 +380,7 @@ async function wireAvailability(room) {
   }
   prev.onclick = ()=>{ month = shiftMonth(month,-1); render(); };
   next.onclick = ()=>{ month = shiftMonth(month,1); render(); };
-  clear.onclick = ()=>{ arrival = ''; departure = ''; render(); };
+  clear.onclick = ()=>{ arrival = ''; departure = ''; showStage(1); render(); };
   retry.onclick = refresh;
   months.addEventListener('click',event=>{
     const button = event.target.closest('[data-date]');
@@ -332,6 +389,7 @@ async function wireAvailability(room) {
     if (arrival && !departure && date>arrival && freeDeparture(date)) departure = date;
     else if (freeArrival(date)) { arrival = date; departure = ''; }
     message.textContent = '';
+    if (stage!==1) showStage(1);
     render(date);
   });
   reservation.addEventListener('submit',async event=>{
@@ -347,16 +405,47 @@ async function wireAvailability(room) {
       message.textContent = 'Sign in with a guest account to reserve this apartment.';
       return;
     }
+    message.removeAttribute('data-error');
+    message.textContent = '';
+    if (stage===1) return showStage(2);
+    const file = fields.identityDocument.files[0];
+    if (stage===2) {
+      if (!fields.guestName.value.trim() || !file || file.size>4*1024*1024) {
+        message.setAttribute('data-error','');
+        message.textContent = 'Enter the staying guest’s name and attach one ID document of 4 MB or less.';
+        return;
+      }
+      document.getElementById('review-dates').textContent = dateLabel.format(new Date(arrival))+' to '+dateLabel.format(new Date(departure));
+      document.getElementById('review-guest').textContent = fields.guestName.value.trim();
+      document.getElementById('review-id').textContent = documentLabels[fields.idType.value];
+      return showStage(3);
+    }
     ready = false;
     submit.disabled = true;
-    message.textContent = '';
+    back.disabled = true;
     try {
-      const result = await api('bookings',{room:room.id,arrival,departure});
+      const payload = new FormData();
+      for (const [key,value] of Object.entries({room:room.id,arrival,departure,
+        guestName:fields.guestName.value,bookedFor:fields.bookedFor.value,idType:fields.idType.value,
+        idNumber:fields.idNumber.value,identityDocument:file})) payload.set(key,value);
+      const response = await fetch('/api/bookings',{method:'POST',body:payload});
+      const result = await response.json();
+      if (!response.ok) {
+        const error = new Error(result.error);
+        error.status=response.status;
+        throw error;
+      }
       location.href='/account?request='+encodeURIComponent(result.id);
     } catch (error) {
       message.setAttribute('data-error','');
       message.textContent = error.message;
-      await refresh();
+      ready = true;
+      if (error.status===409) {
+        showStage(1);
+        await refresh();
+      } else showStage(error.status===400 || error.status===413 ? 2 : 3);
+    } finally {
+      back.disabled = false;
     }
   });
   await refresh();
@@ -443,6 +532,17 @@ const ownerButtons = booking => {
   return actions.length ? `<div class="booking-actions">${actions.map(([action,label])=>
     `<button type="button" class="${['cancel','remove-block'].includes(action)?'outline':''}" data-booking-id="${esc(booking.id)}" data-booking-action="${action}">${label}</button>`).join('')}</div>` : '';
 };
+function identityControls(booking) {
+  if (!booking.id_type) return '';
+  if (booking.removed_at) return '<p class="muted">ID document removed</p>';
+  const id = encodeURIComponent(booking.id);
+  return `<div class="identity-controls">
+    <span>${esc(documentLabels[booking.id_type])}</span>
+    <a class="button outline" href="/api/booking-id?booking=${id}" download>Download ID</a>
+    ${booking.id_type==='nin' ? `<button class="outline" type="button" data-identity-action="number" data-identity-booking="${id}">Show NIN</button>` : ''}
+    ${['cancelled','checked_out'].includes(booking.status) ? `<button class="outline" type="button" data-identity-action="remove" data-identity-booking="${id}">Remove ID</button>` : ''}
+    <span class="identity-result" role="status"></span></div>`;
+}
 function bookings(list,owner=false,empty='No reservations yet.') {
   if (!list.length) return `<p class="muted">${empty}</p>`;
   return `<ul class="list reservation-list">${list.map(b=>`<li>
@@ -451,7 +551,8 @@ function bookings(list,owner=false,empty='No reservations yet.') {
     ${b.reason ? `<p>${esc(b.reason)}</p>` : `<small>Reference ${esc(bookingReference(b.id))}${owner?' · '+esc(b.email):''}</small>`}
     ${Number.isFinite(b.net_kobo) ? `<p>Stay spend ${esc(naira(b.net_kobo))}</p>` : ''}
     ${b.feeStatus ? `<p class="guest-fee">Caution fee ${esc(naira(b.amount_kobo))} · ${esc(feeLabels[b.feeStatus])}</p>${b.feeReason ? `<p>${esc(b.feeReason)}</p>` : ''}` : ''}
-    ${owner ? ownerButtons(b) : ''}
+    ${b.guest_name ? `<p>Staying guest ${esc(b.guest_name)}${b.booked_for==='someone_else'?' · Booked by someone else':''}</p>` : ''}
+    ${owner ? identityControls(b)+ownerButtons(b) : ''}
   </li>`).join('')}</ul>`;
 }
 function reports(list,owner=false) {
@@ -567,6 +668,28 @@ async function owner(operationDate=today, feedback='') {
   renderOperations();
   let changingBooking = false;
   document.querySelector('.owner-page').addEventListener('click',async event=>{
+    const identity = event.target.closest('[data-identity-action]');
+    if (identity) {
+      const result = identity.closest('.identity-controls').querySelector('.identity-result');
+      const {identityAction,identityBooking} = identity.dataset;
+      if (identityAction==='remove' && !confirm('Permanently remove the uploaded ID and any NIN from this booking?')) return;
+      identity.disabled=true;
+      try {
+        if (identityAction==='number') {
+          if (identity.textContent==='Hide NIN') { result.textContent=''; identity.textContent='Show NIN'; }
+          else {
+            const {number}=await api('booking-id?view=number&booking='+identityBooking);
+            result.textContent=number ? 'NIN '+number : 'No NIN recorded.';
+            identity.textContent='Hide NIN';
+          }
+        } else {
+          await api('booking-id',{booking:decodeURIComponent(identityBooking)});
+          await owner(day.value || today,'ID document removed.');
+        }
+      } catch (error) { result.textContent=error.message; }
+      finally { identity.disabled=false; }
+      return;
+    }
     const button = event.target.closest('[data-booking-action]');
     if (!button || changingBooking) return;
     const {bookingAction, bookingId} = button.dataset;

@@ -128,21 +128,112 @@ const ownerActions = {
   'remove-block': {status:'cancelled', condition:"status='blocked'"}
 };
 
-async function reserveDates(stmt, account, room, arrival, departure, status, reason='') {
+function bookingInsert(stmt, id, account, room, arrival, departure, status, reason='') {
   if (room.retired) fail('This apartment is no longer offered.',410);
   dates(arrival,departure);
   if (arrival < today()) fail('The start date must be today or later.');
   const conflicts = conflictingRooms(room);
-  const id = crypto.randomUUID();
-  const result = await stmt(`INSERT INTO bookings (id,account,room,arrival,departure,status,reason)
+  return stmt(`INSERT INTO bookings (id,account,room,arrival,departure,status,reason)
      SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS
      (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying}
       AND arrival<? AND departure>?)${status==='pending' && room.partner
         ? ' AND EXISTS (SELECT 1 FROM partner_listings WHERE id=? AND published=1)' : ''}`,
     id,account,room.id,arrival,departure,status,reason,...conflicts,departure,arrival,
-    ...(status==='pending' && room.partner ? [room.id] : [])).run();
+    ...(status==='pending' && room.partner ? [room.id] : []));
+}
+async function reserveDates(stmt, account, room, arrival, departure, status, reason='') {
+  const id = crypto.randomUUID();
+  const result = await bookingInsert(stmt,id,account,room,arrival,departure,status,reason).run();
   if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
   return id;
+}
+
+const identityTypes = ['nin','passport','drivers_license'];
+const maxIdentityBytes = 4*1024*1024;
+const identityPath = id => 'booking-id/'+id;
+async function identityKey(env) {
+  if (!env.IDENTITY_BUCKET || !/^[a-f0-9]{64}$/i.test(env.IDENTITY_KEY ?? '')) fail('Identity storage is temporarily unavailable.',503);
+  const key = Uint8Array.from(env.IDENTITY_KEY.match(/../g),pair=>Number.parseInt(pair,16));
+  return crypto.subtle.importKey('raw',key,'AES-GCM',false,['encrypt','decrypt']);
+}
+async function boundedForm(request) {
+  const type = request.headers.get('Content-Type') ?? '';
+  if (!type.startsWith('multipart/form-data;') || !request.body) fail('Select an ID document to request this booking.');
+  const limit = maxIdentityBytes+16000;
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(limit);
+  let length = 0;
+  while (true) {
+    const {done,value} = await reader.read();
+    if (done) break;
+    if (length+value.length>limit) {
+      await reader.cancel();
+      fail('Upload an ID document of 4 MB or less.',413);
+    }
+    bytes.set(value,length);
+    length+=value.length;
+  }
+  try {
+    return await new Response(bytes.subarray(0,length),{headers:{'Content-Type':type}}).formData();
+  } catch { fail('The booking form could not be read. Attach the ID again.'); }
+}
+function identityContentType(bytes) {
+  if ([137,80,78,71,13,10,26,10].every((v,i)=>bytes[i]===v)) return 'image/png';
+  if ([255,216,255].every((v,i)=>bytes[i]===v)) return 'image/jpeg';
+  if ([37,80,68,70,45].every((v,i)=>bytes[i]===v)) return 'application/pdf';
+  fail('Upload a JPG, PNG or PDF copy of the ID.');
+}
+async function storeIdentity(env,id,document,number) {
+  const key = await identityKey(env);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const prefix = encode(number.padEnd(11,' '));
+  const payload = new Uint8Array(prefix.length+document.length);
+  payload.set(prefix);
+  payload.set(document,prefix.length);
+  const encrypted = await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode(id)},key,payload);
+  const object = new Uint8Array(iv.length+encrypted.byteLength);
+  object.set(iv);
+  object.set(new Uint8Array(encrypted),iv.length);
+  await env.IDENTITY_BUCKET.put(identityPath(id),object);
+}
+async function readIdentity(env,id) {
+  const key = await identityKey(env);
+  const file = await env.IDENTITY_BUCKET.get(identityPath(id));
+  if (!file) fail('This ID document is no longer available.',404);
+  const object = new Uint8Array(await file.arrayBuffer());
+  const plaintext = new Uint8Array(await crypto.subtle.decrypt(
+    {name:'AES-GCM',iv:object.subarray(0,12),additionalData:encode(id)},key,object.subarray(12)));
+  return {number:new TextDecoder().decode(plaintext.subarray(0,11)).trim(),document:plaintext.subarray(11)};
+}
+async function submitBooking(request, env, stmt, user) {
+  const form = await boundedForm(request);
+  const guestName = requiredText(form.get('guestName'),'the staying guest’s legal name',120);
+  const bookedFor = form.get('bookedFor');
+  const idType = form.get('idType');
+  if (!['self','someone_else'].includes(bookedFor)) fail('Choose who will stay at the apartment.');
+  if (!identityTypes.includes(idType)) fail('Choose a government-issued ID type.');
+  const number = idType==='nin' ? String(form.get('idNumber') ?? '').trim() : '';
+  if (idType==='nin' && !/^\d{11}$/.test(number)) fail('Enter the 11-digit NIN of the staying guest.');
+  const file = form.get('identityDocument');
+  if (!(file instanceof Blob) || !file.size || file.size>maxIdentityBytes) fail('Upload one ID document of 4 MB or less.');
+  const document = new Uint8Array(await file.arrayBuffer());
+  identityContentType(document);
+  const room = await roomFor(stmt,form.get('room'),true);
+  const id = crypto.randomUUID();
+  const insert = bookingInsert(stmt,id,user.id,room,form.get('arrival'),form.get('departure'),'pending');
+  await storeIdentity(env,id,document,number);
+  try {
+    const [result] = await env.DB.batch([insert,stmt(
+      'INSERT INTO booking_identity (booking,guest_name,booked_for,id_type) SELECT id,?,?,? FROM bookings WHERE id=?',
+      guestName,bookedFor,idType,id)]);
+    if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
+  } catch (error) {
+    try {
+      if (!await stmt('SELECT id FROM bookings WHERE id=?',id).first()) await env.IDENTITY_BUCKET.delete(identityPath(id));
+    } catch { /* Keep the encrypted object if the booking state could not be verified. */ }
+    throw error;
+  }
+  return json({id,status:'pending'},201);
 }
 
 function serveMedia(request, [type, encoded]) {
@@ -247,6 +338,13 @@ async function api(request, env, url) {
   const cookie = (value, age) => ({'Set-Cookie':`me_session=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`});
   let user = session ? await stmt('SELECT a.id, a.email, a.role FROM accounts a JOIN sessions s ON s.account=a.id WHERE s.id=? AND s.expires>?', await digest(session), Date.now()).first() : null;
   if (get && path === '/api/session') return json({user});
+  if (!get && path==='/api/bookings') {
+    if (request.method !== 'POST' || request.headers.get('Origin') !== url.origin) fail('Invalid request.',403);
+    if (!user) fail('Sign in to request this booking.',401);
+    if (user.role!=='guest') fail('Guest account required.',403);
+    return submitBooking(request,env,stmt,user);
+  }
+
   let data = {};
   if (!get) {
     if (request.method !== 'POST' || request.headers.get('Origin') !== url.origin) fail('Invalid request.',403);
@@ -477,14 +575,38 @@ async function api(request, env, url) {
       room.id,user.id).first()) fail('Room not found.',404);
     return json({room});
   }
+  if (path==='/api/booking-id') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    const id = get ? url.searchParams.get('booking') : data.booking;
+    if (typeof id !== 'string') fail('Booking not found.',404);
+    const record = await stmt(`SELECT i.id_type,i.removed_at,b.status FROM booking_identity i JOIN bookings b ON b.id=i.booking WHERE i.booking=?`,id).first();
+    if (!record || record.removed_at) fail('This ID document is no longer available.',404);
+    if (get) {
+      const {number,document} = await readIdentity(env,id);
+      if (url.searchParams.get('view')==='number') return json({number});
+      const type = identityContentType(document);
+      const extension = {'image/png':'png','image/jpeg':'jpg','application/pdf':'pdf'}[type];
+      return new Response(document,{headers:{
+        'Content-Type':type,'Content-Disposition':`attachment; filename="booking-id.${extension}"`,
+        'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':'sandbox'
+      }});
+    }
+    if (!['checked_out','cancelled'].includes(record.status)) fail('The ID can be removed after checkout or cancellation.',409);
+    if (!env.IDENTITY_BUCKET) fail('Identity storage is temporarily unavailable.',503);
+    await env.IDENTITY_BUCKET.delete(identityPath(id));
+    await stmt('UPDATE booking_identity SET removed_at=? WHERE booking=? AND removed_at IS NULL',new Date().toISOString(),id).run();
+    return json({});
+  }
   if (get && path === '/api/dashboard') {
     if (user.role === 'owner') return json({
-      bookings:await all('SELECT b.*,a.email,p.name AS roomName FROM bookings b JOIN accounts a ON b.account=a.id LEFT JOIN partner_listings p ON p.id=b.room ORDER BY b.arrival DESC'),
+      bookings:await all(`SELECT b.*,a.email,p.name AS roomName,i.guest_name,i.booked_for,i.id_type,i.removed_at
+        FROM bookings b JOIN accounts a ON b.account=a.id LEFT JOIN partner_listings p ON p.id=b.room
+        LEFT JOIN booking_identity i ON i.booking=b.id ORDER BY b.arrival DESC`),
       reports:await all('SELECT r.*,a.email,a.role,p.name AS roomName FROM reports r JOIN accounts a ON r.account=a.id LEFT JOIN partner_listings p ON p.id=r.room ORDER BY r.created DESC'),
       partnerRooms:await operationalRooms()
     });
     return json({
-      bookings:await all('SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC',user.id),
+      bookings:await all('SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,i.guest_name,i.booked_for FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC',user.id),
       reports:await all('SELECT r.id,r.room,r.category,r.details,r.status,r.created,p.name AS roomName FROM reports r LEFT JOIN partner_listings p ON p.id=r.room WHERE r.account=? ORDER BY r.created DESC',user.id),
       partnerRooms:user.role==='staff' ? await operationalRooms() : []
     });
@@ -497,11 +619,6 @@ async function api(request, env, url) {
     const size = matrix.length+8;
     const pixels = matrix.flatMap((row,y) => row.map((black,x) => black ? `M${x+4} ${y+4}h1v1h-1z` : '')).join('');
     return new Response(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="360" height="360" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path d="${pixels}"/></svg>`,{headers:{'Content-Type':'image/svg+xml','Cache-Control':'no-store'}});
-  }
-  if (!get && path === '/api/bookings') {
-    if (user.role !== 'guest') fail('Guest account required.',403);
-    const id = await reserveDates(stmt,user.id,await roomFor(stmt,data.room,true),data.arrival,data.departure,'pending');
-    return json({id,status:'pending'},201);
   }
   if (!get && path === '/api/repair-blocks') {
     if (user.role !== 'owner') fail('Owner access required.',403);
