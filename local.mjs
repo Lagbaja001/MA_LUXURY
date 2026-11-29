@@ -5,15 +5,18 @@ import worker from './dist/server/index.js';
 
 const sqlite = new DatabaseSync(process.env.ME_DATABASE || 'me-luxury.sqlite');
 sqlite.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
-if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='accounts'").get()) {
-  sqlite.exec('BEGIN');
-  try {
+sqlite.exec('BEGIN IMMEDIATE');
+try {
+  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='accounts'").get()) {
     sqlite.exec(readFileSync(new URL('./drizzle/0000_initial.sql',import.meta.url),'utf8'));
-    sqlite.exec('COMMIT');
-  } catch (error) {
-    sqlite.exec('ROLLBACK');
-    throw error;
   }
+  if (!sqlite.prepare("SELECT name FROM pragma_table_info('bookings') WHERE name='status'").get()) {
+    sqlite.exec(readFileSync(new URL('./drizzle/0001_booking_approval.sql',import.meta.url),'utf8'));
+  }
+  sqlite.exec('COMMIT');
+} catch (error) {
+  sqlite.exec('ROLLBACK');
+  throw error;
 }
 const DB = {prepare(sql) {
   const stmt = sqlite.prepare(sql);

@@ -233,13 +233,13 @@ function availabilitySection() {
 
 function reservationSection(room) {
   if (room.retired) return '<p>This preview apartment has been retired.</p>';
-  const action = user?.role === 'guest' ? 'Reserve apartment' : 'Sign in to book';
+  const action = user?.role === 'guest' ? 'Request to book' : 'Sign in to book';
   return `<form id="book" class="form reservation-form">
     <dl class="reservation-dates"><div><dt>Check-in</dt><dd id="summary-arrival">Select a date</dd></div><div><dt>Checkout</dt><dd id="summary-departure">Select a date</dd></div></dl>
     <a class="date-link" href="#dates">Choose dates</a>
     <p class="muted" id="stay-length" aria-live="polite"></p>
     <button type="submit" disabled>${action}</button>
-    <p class="muted">Preview reservation · Rates pending</p>
+    <p class="muted">Owner approval required · Rates pending</p>
     ${note}
   </form>`;
 }
@@ -350,8 +350,8 @@ async function wireAvailability(room) {
     submit.disabled = true;
     message.textContent = '';
     try {
-      await api('bookings',{room:room.id,arrival,departure});
-      location.href='/account?booked=1';
+      const result = await api('bookings',{room:room.id,arrival,departure});
+      location.href='/account?request='+encodeURIComponent(result.id);
     } catch (error) {
       message.setAttribute('data-error','');
       message.textContent = error.message;
@@ -412,8 +412,30 @@ function auth(signup=false, title='Your guest account') {
 }
 const logout = form('logout','','Sign out');
 function wireLogout(){wire('logout', async()=>{await api('logout',{});location.href='/';});}
-function bookings(list,owner=false) {
-  return list.length ? `<ul class="list">${list.map(b=>`<li><strong>${esc(roomName(b.room))}</strong><p>${esc(b.arrival)} to ${esc(b.departure)}</p>${owner?`<small>${esc(b.email)}</small>`:''}</li>`).join('')}</ul>` : '<p class="muted">No reservations yet.</p>';
+const bookingLabels = {
+  pending:'Awaiting approval',confirmed:'Confirmed',checked_in:'Checked in',
+  checked_out:'Checked out',cancelled:'Cancelled',blocked:'Blocked for repair'
+};
+const bookingReference = id => 'MA-'+id.replaceAll('-','').slice(0,12).toUpperCase();
+const isConfirmedStay = booking => ['confirmed','checked_in'].includes(booking.status);
+const ownerButtons = booking => {
+  const actions = [];
+  if (booking.status==='pending' && booking.departure>today) actions.push(['approve','Approve request']);
+  if (booking.status==='confirmed' && booking.arrival<=today && booking.departure>today) actions.push(['check-in','Check in']);
+  if (booking.status==='checked_in' && booking.departure<=today) actions.push(['check-out','Check out']);
+  if (['pending','confirmed'].includes(booking.status)) actions.push(['cancel','Cancel booking']);
+  if (booking.status==='blocked') actions.push(['remove-block','Remove block']);
+  return actions.length ? `<div class="booking-actions">${actions.map(([action,label])=>
+    `<button type="button" class="${['cancel','remove-block'].includes(action)?'outline':''}" data-booking-id="${esc(booking.id)}" data-booking-action="${action}">${label}</button>`).join('')}</div>` : '';
+};
+function bookings(list,owner=false,empty='No reservations yet.') {
+  if (!list.length) return `<p class="muted">${empty}</p>`;
+  return `<ul class="list reservation-list">${list.map(b=>`<li>
+    <div class="reservation-row"><strong>${esc(roomName(b.room))}</strong><span class="booking-status" data-status="${esc(b.status)}">${esc(bookingLabels[b.status])}</span></div>
+    <p>${dateLabel.format(new Date(b.arrival))} to ${dateLabel.format(new Date(b.departure))}</p>
+    ${b.reason ? `<p>${esc(b.reason)}</p>` : `<small>Reference ${esc(bookingReference(b.id))}${owner?' · '+esc(b.email):''}</small>`}
+    ${owner ? ownerButtons(b) : ''}
+  </li>`).join('')}</ul>`;
 }
 function reports(list,owner=false) {
   return list.length ? `<ul class="list">${list.map(r=>`<li><strong>${esc(roomName(r.room))} · ${esc(r.category)}</strong><p>${esc(r.details)}</p><small class="report-meta">${owner?`${esc(r.role)} · `: ''}<span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></small>${owner&&r.status==='Open'?form('resolve-'+r.id,'','Mark resolved'):''}</li>`).join('')}</ul>` : '<p class="muted">No reports yet.</p>';
@@ -423,7 +445,9 @@ async function account() {
   if (!user) return auth();
   if (user.role !== 'guest') {location.replace('/'+user.role);return;}
   const data = await api('dashboard');
-  main.innerHTML = `<section class="frame section"><div class="spread"><div><h1>My stays</h1><p>${esc(user.email)}</p></div>${logout}</div>${params.has('booked')?'<p class="notice" role="status">Sample reservation confirmed.</p>':''}<div class="dashboard-grid"><section class="panel"><h2>Reservations</h2>${bookings(data.bookings)}</section><section class="panel"><h2>My reports</h2>${reports(data.reports)}</section></div></section>`;
+  const request = data.bookings.find(booking=>booking.id===params.get('request'));
+  const confirmation = request ? `<p class="notice" role="status">Booking reference <strong>${esc(bookingReference(request.id))}</strong> · ${esc(bookingLabels[request.status])}</p>` : '';
+  main.innerHTML = `<section class="frame section"><div class="spread"><div><h1>My stays</h1><p>${esc(user.email)}</p></div>${logout}</div>${confirmation}<div class="dashboard-grid"><section class="panel"><h2>Reservations</h2>${bookings(data.bookings)}</section><section class="panel"><h2>My reports</h2>${reports(data.reports)}</section></div></section>`;
   wireLogout();
 }
 async function roomService(room) {
@@ -433,7 +457,7 @@ async function roomService(room) {
     return wireLogout();
   }
   const data = await api('dashboard');
-  const active = data.bookings.find(b=>b.room===room.id && b.arrival<=today && b.departure>=today);
+  const active = data.bookings.find(b=>isConfirmedStay(b) && b.room===room.id && b.arrival<=today && b.departure>=today);
   main.innerHTML = `<section class="narrow section">${heading}${active?`<section class="panel"><h2>Extend your stay</h2><p>Your current checkout is ${esc(active.departure)}.</p>${form('extend',input('New checkout','departure','date',`min="${esc(active.departure)}"`),'Extend booking')}</section><section class="panel"><h2>Report an issue</h2>${form('report',reportFields('guest'),'Send report')}</section>`:'<section class="panel"><h2>Manage your stay</h2><p>An active reservation for this apartment is required.</p><a class="button" href="/account">View my stays</a></section>'}</section>`;
   wire('extend', async data => {
     await api('extend',{...data,id:active.id,room:room.id});
@@ -456,17 +480,69 @@ async function staff() {
     document.querySelector('#staff-report .notice').textContent='Report submitted to management.';
   });
 }
-async function owner() {
+async function owner(operationDate=today, feedback='') {
   const data = await api('dashboard');
   const storedQr = document.querySelector('#qr-card')?.dataset.room;
-  const open = data.reports.filter(r=>r.status==='Open').length;
+  const stays = data.bookings.filter(booking=>!booking.reason);
+  const requests = stays.filter(booking=>booking.status==='pending');
+  const reservations = stays.filter(booking=>booking.status!=='pending');
+  const blocks = data.bookings.filter(booking=>booking.status==='blocked');
+  const operations = reservations.filter(booking=>isConfirmedStay(booking) || booking.status==='checked_out');
   const metrics = [
-    ['Arrivals today',data.bookings.filter(b=>b.arrival===today).length],
-    ['Departures today',data.bookings.filter(b=>b.departure===today).length],
-    ['Open reports',open]
+    ['Awaiting approval',requests.length],
+    ['Arrivals today',operations.filter(b=>b.arrival===today).length],
+    ['Departures today',operations.filter(b=>b.departure===today).length]
   ];
-  main.innerHTML = `<section class="frame section"><div class="spread"><div><p class="eyebrow">Property management</p><h1>Owner dashboard</h1></div>${logout}</div><div class="grid metrics">${metrics.map(([label,num])=>`<div class="panel"><div class="metric">${num}</div>${label}</div>`).join('')}</div><div class="dashboard-grid"><div><section class="panel"><h2>Reservations</h2>${bookings(data.bookings,true)}</section><section class="panel"><h2>Room QR codes</h2>${form('qr',`<label>Apartment<select name="room" required>${options()}</select></label>`,'Generate QR code')}<div id="qr-card" class="qr-card"></div></section></div><section class="panel"><h2>Guest and staff reports</h2>${reports(data.reports,true)}</section></div></section>`;
+  main.innerHTML = `<section class="frame section owner-page"><div class="spread"><h1>Owner dashboard</h1>${logout}</div>
+    <p class="notice" id="owner-feedback" role="status">${esc(feedback)}</p>
+    <div class="grid metrics">${metrics.map(([label,num])=>`<div class="panel"><div class="metric">${num}</div>${label}</div>`).join('')}</div>
+    <section class="panel"><h2>Booking requests</h2>${bookings(requests,true,'No bookings awaiting approval.')}</section>
+    <section class="panel"><div class="operations-heading"><h2>Arrivals and departures</h2><label>View date <input id="operations-date" type="date" value="${esc(operationDate)}"></label></div>
+      <div class="dashboard-grid" id="operations-lists"></div>
+    </section>
+    <div class="dashboard-grid owner-columns">
+      <div><section class="panel"><h2>Reservations</h2>${bookings(reservations,true)}</section>
+      <section class="panel"><h2>Repair blocks</h2>${form('repair-block',
+        `<label>Apartment<select name="room" required>${options()}</select></label><div class="fields">${input('Block from','arrival','date',`min="${today}"`)}${input('Reopens on','departure','date',`min="${today}"`)}</div><label>Repair reason<textarea name="reason" maxlength="300" required></textarea></label>`,'Block dates')}
+        ${bookings(blocks,true,'No repair blocks.')}</section>
+      <section class="panel"><h2>Room QR codes</h2>${form('qr',`<label>Apartment<select name="room" required>${options()}</select></label>`,'Generate QR code')}<div id="qr-card" class="qr-card"></div></section></div>
+      <section class="panel"><h2>Guest and staff reports</h2>${reports(data.reports,true)}</section>
+    </div></section>`;
   wireLogout();
+  const day = document.getElementById('operations-date');
+  const operationsLists = document.getElementById('operations-lists');
+  const ownerFeedback = document.getElementById('owner-feedback');
+  const renderOperations = () => {
+    operationsLists.innerHTML = `<section><h3>Arrivals</h3>${bookings(operations.filter(b=>b.arrival===day.value),true,'No arrivals.')}</section>
+      <section><h3>Departures</h3>${bookings(operations.filter(b=>b.departure===day.value),true,'No departures.')}</section>`;
+  };
+  day.onchange = renderOperations;
+  renderOperations();
+  let changingBooking = false;
+  document.querySelector('.owner-page').addEventListener('click',async event=>{
+    const button = event.target.closest('[data-booking-action]');
+    if (!button || changingBooking) return;
+    const {bookingAction, bookingId} = button.dataset;
+    if (bookingAction==='cancel' && !confirm('Cancel this booking and release its dates?')) return;
+    if (bookingAction==='remove-block' && !confirm('Remove this repair block and release its dates?')) return;
+    changingBooking = true;
+    button.disabled = true;
+    try {
+      const result = await api('booking-action',{id:bookingId,action:bookingAction});
+      await owner(day.value || today,bookingAction==='remove-block' ? 'Repair block removed.' : 'Booking updated · '+bookingLabels[result.status]);
+    } catch (error) {
+      ownerFeedback.setAttribute('data-error','');
+      ownerFeedback.textContent = error.message;
+      ownerFeedback.scrollIntoView({block:'center'});
+    } finally {
+      changingBooking = false;
+      button.disabled = false;
+    }
+  });
+  wire('repair-block',async values=>{
+    await api('repair-blocks',values);
+    await owner(day.value || today,'Repair dates blocked.');
+  });
   const showQR = room => {
     const link = location.origin+'/room/'+room;
     const endpoint = '/api/qr?room='+room;
@@ -477,7 +553,7 @@ async function owner() {
   };
   wire('qr',({room})=>showQR(room));
   if (storedQr) showQR(storedQr);
-  for(const report of data.reports) wire('resolve-'+report.id,async()=>{await api('resolve',{id:report.id});await owner();});
+  for(const report of data.reports) wire('resolve-'+report.id,async()=>{await api('resolve',{id:report.id});await owner(day.value || today);});
 }
 async function init() {
   const [catalogData,session] = await Promise.all([api('rooms'),api('session')]);

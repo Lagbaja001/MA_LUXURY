@@ -34,6 +34,31 @@ const conflictingRooms = room => allRooms.filter(other =>
   other.resources.some(resource => room.resources.includes(resource))
 ).map(other => other.id);
 const placeholders = values => values.map(() => '?').join(',');
+const occupying = "status IN ('pending','confirmed','checked_in','blocked')";
+const activeStay = "status IN ('confirmed','checked_in')";
+const ownerActions = {
+  approve: {status:'confirmed', condition:"status='pending' AND departure>?"},
+  'check-in': {status:'checked_in', condition:"status='confirmed' AND arrival<=? AND departure>?"},
+  'check-out': {status:'checked_out', condition:"status='checked_in' AND departure<=?"},
+  cancel: {status:'cancelled', condition:"status IN ('pending','confirmed')"},
+  'remove-block': {status:'cancelled', condition:"status='blocked'"}
+};
+
+async function reserveDates(stmt, account, room, arrival, departure, status, reason='') {
+  if (room.retired) fail('This apartment is no longer offered.',410);
+  dates(arrival,departure);
+  if (arrival < today()) fail('The start date must be today or later.');
+  const conflicts = conflictingRooms(room);
+  const id = crypto.randomUUID();
+  const result = await stmt(`INSERT INTO bookings (id,account,room,arrival,departure,status,reason)
+     SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS
+     (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying}
+      AND arrival<? AND departure>?)`,
+    id,account,room.id,arrival,departure,status,reason,...conflicts,departure,arrival).run();
+  if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
+  return id;
+}
+
 function serveMedia(request, [type, encoded]) {
   const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
   const headers = new Headers({
@@ -111,7 +136,7 @@ async function api(request, env, url) {
     const start = today();
     const reservations = await all(
       `SELECT arrival, departure FROM bookings
-       WHERE room IN (${placeholders(conflicts)}) AND departure>?
+       WHERE room IN (${placeholders(conflicts)}) AND ${occupying} AND departure>?
        ORDER BY arrival, departure`, ...conflicts, start
     );
     const blocked = [];
@@ -179,7 +204,7 @@ async function api(request, env, url) {
       reports:await all('SELECT r.*,a.email,a.role FROM reports r JOIN accounts a ON r.account=a.id ORDER BY r.created DESC')
     });
     return json({
-      bookings:await all('SELECT id,room,arrival,departure FROM bookings WHERE account=? ORDER BY arrival DESC',user.id),
+      bookings:await all('SELECT id,room,arrival,departure,status FROM bookings WHERE account=? ORDER BY arrival DESC',user.id),
       reports:await all('SELECT id,room,category,details,status,created FROM reports WHERE account=? ORDER BY created DESC',user.id)
     });
   }
@@ -194,29 +219,38 @@ async function api(request, env, url) {
   }
   if (!get && path === '/api/bookings') {
     if (user.role !== 'guest') fail('Guest account required.',403);
-    const room = roomFor(data.room);
-    if (room.retired) fail('This preview apartment is no longer offered.',410);
-    const conflicts = conflictingRooms(room);
-    dates(data.arrival,data.departure);
-    if (data.arrival < today()) fail('Check-in must be today or later.');
-    const id = crypto.randomUUID();
-    const result = await stmt(`INSERT INTO bookings SELECT ?,?,?,?,? WHERE NOT EXISTS
-      (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND arrival<? AND departure>?)`,
-      id,user.id,room.id,data.arrival,data.departure,...conflicts,data.departure,data.arrival).run();
-    if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
+    const id = await reserveDates(stmt,user.id,roomFor(data.room),data.arrival,data.departure,'pending');
+    return json({id,status:'pending'},201);
+  }
+  if (!get && path === '/api/repair-blocks') {
+    if (user.role !== 'owner') fail('Owner access required.',403);
+    const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
+    if (!reason || reason.length > 300) fail('Enter a repair reason of up to 300 characters.');
+    const id = await reserveDates(stmt,user.id,roomFor(data.room),data.arrival,data.departure,'blocked',reason);
     return json({id},201);
+  }
+  if (!get && path === '/api/booking-action') {
+    if (user.role !== 'owner') fail('Owner access required.',403);
+    if (typeof data.action !== 'string' || !Object.hasOwn(ownerActions,data.action) || typeof data.id !== 'string') fail('Invalid booking action.');
+    const action = ownerActions[data.action];
+    const current = today();
+    const args = data.action === 'check-in' ? [current,current]
+      : ['approve','check-out'].includes(data.action) ? [current] : [];
+    const result = await stmt(`UPDATE bookings SET status=? WHERE id=? AND ${action.condition}`,action.status,data.id,...args).run();
+    if (!result.meta.changes) fail('This action is no longer available for the booking.',409);
+    return json({status:action.status});
   }
   if (!get && path === '/api/extend') {
     if (user.role !== 'guest' || typeof data.id !== 'string') fail('Guest booking required.',403);
-    const booking = await stmt('SELECT * FROM bookings WHERE id=? AND account=?',data.id,user.id).first();
+    const booking = await stmt(`SELECT * FROM bookings WHERE id=? AND account=? AND ${activeStay}`,data.id,user.id).first();
     if (!booking) fail('Booking not found.',404);
     const room = roomFor(data.room);
     if (booking.room !== room.id || booking.arrival > today() || booking.departure < today()) fail('An active booking for this room is required.');
     dates(booking.arrival,data.departure);
     if (data.departure <= booking.departure) fail('Choose a date after your current checkout.');
     const conflicts = conflictingRooms(room);
-    const result = await stmt(`UPDATE bookings SET departure=? WHERE id=? AND departure=? AND NOT EXISTS
-      (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND id<>? AND arrival<? AND departure>?)`,
+    const result = await stmt(`UPDATE bookings SET departure=? WHERE id=? AND departure=? AND ${activeStay} AND NOT EXISTS
+      (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying} AND id<>? AND arrival<? AND departure>?)`,
       data.departure,booking.id,booking.departure,...conflicts,booking.id,data.departure,booking.departure).run();
     if (!result.meta.changes) fail('These dates are unavailable or your booking has changed.',409);
     return json({id:booking.id});
@@ -226,7 +260,7 @@ async function api(request, env, url) {
     if (!categories[user.role]?.includes(data.category)) fail('Select a valid category.');
     const details = typeof data.details === 'string' ? data.details.trim() : '';
     if (!details || details.length > 2000) fail('Enter up to 2,000 characters.');
-    if (user.role === 'guest' && !await stmt('SELECT id FROM bookings WHERE account=? AND room=? AND arrival<=? AND departure>=?', user.id,room.id,today(),today()).first()) fail('An active booking for this room is required.',403);
+    if (user.role === 'guest' && !await stmt(`SELECT id FROM bookings WHERE account=? AND room=? AND ${activeStay} AND arrival<=? AND departure>=?`, user.id,room.id,today(),today()).first()) fail('An active booking for this room is required.',403);
     const id = crypto.randomUUID();
     await stmt('INSERT INTO reports (id,account,room,category,details,created) VALUES (?,?,?,?,?,?)',id,user.id,room.id,data.category,details,new Date().toISOString()).run();
     return json({id},201);
