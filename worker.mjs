@@ -29,10 +29,45 @@ function dates(arrival, departure) {
   if (days < 1 || days > 90) fail('Choose a stay between 1 and 90 nights.');
 }
 const allRooms = [...rooms, ...legacyRooms];
-const roomFor = id => allRooms.find(room => room.id === id) ?? fail('Room not found.',404);
-const conflictingRooms = room => allRooms.filter(other =>
+const partnerRoom = row => ({
+  id:row.id, name:row.name, type:row.type, location:row.location,
+  operator:row.operator, description:row.description, photo:row.photo || null,
+  partner:true, published:Boolean(row.published)
+});
+const partnerSelect = `SELECT p.id,p.name,p.type,p.location,p.description,p.photo,p.published,
+  p.business,b.name AS operator FROM partner_listings p JOIN partner_businesses b ON b.id=p.business`;
+async function roomFor(stmt, id, publicOnly=false) {
+  const builtin = allRooms.find(room=>room.id===id);
+  if (builtin) return builtin;
+  if (typeof id !== 'string' || !/^partner-[a-f0-9-]{36}$/.test(id)) fail('Room not found.',404);
+  const row = await stmt(partnerSelect+' WHERE p.id=?'+(publicOnly?' AND p.published=1':''),id).first();
+  if (!row) fail('Room not found.',404);
+  return partnerRoom(row);
+}
+async function operationalRoom(stmt,id) {
+  const room = await roomFor(stmt,id);
+  if (room.partner && !room.published && !await stmt('SELECT id FROM bookings WHERE room=?',room.id).first()) {
+    fail('Room not found.',404);
+  }
+  return room;
+}
+const conflictingRooms = room => room.partner ? [room.id] : allRooms.filter(other =>
   other.resources.some(resource => room.resources.includes(resource))
 ).map(other => other.id);
+function requiredText(value, label, maximum) {
+  const field = typeof value === 'string' ? value.trim() : '';
+  if (!field || field.length > maximum) fail(`Enter ${label} of up to ${maximum} characters.`);
+  return field;
+}
+function coverLink(value) {
+  if (value === '' || value == null) return '';
+  const raw = requiredText(value,'a cover photo URL',1800);
+  let url;
+  try { url = new URL(raw); } catch { fail('Enter a valid HTTPS photo URL.'); }
+  if (url.protocol !== 'https:' || url.username || url.password) fail('Enter a valid HTTPS photo URL.');
+  return url.href;
+}
+
 const placeholders = values => values.map(() => '?').join(',');
 const occupying = "status IN ('pending','confirmed','checked_in','blocked')";
 const activeStay = "status IN ('confirmed','checked_in')";
@@ -53,8 +88,10 @@ async function reserveDates(stmt, account, room, arrival, departure, status, rea
   const result = await stmt(`INSERT INTO bookings (id,account,room,arrival,departure,status,reason)
      SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS
      (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying}
-      AND arrival<? AND departure>?)`,
-    id,account,room.id,arrival,departure,status,reason,...conflicts,departure,arrival).run();
+      AND arrival<? AND departure>?)${status==='pending' && room.partner
+        ? ' AND EXISTS (SELECT 1 FROM partner_listings WHERE id=? AND published=1)' : ''}`,
+    id,account,room.id,arrival,departure,status,reason,...conflicts,departure,arrival,
+    ...(status==='pending' && room.partner ? [room.id] : [])).run();
   if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
   return id;
 }
@@ -97,8 +134,11 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner|staff|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
-        return new Response(assets['/index.html'][1], {headers:{'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':'same-origin'}});
+      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/partners)?|staff|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
+        return new Response(assets['/index.html'][1], {headers:{
+          'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':'same-origin',
+          ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
+        }});
       }
       if (!url.pathname.startsWith('/api/')) return json({error:'Page not found.'},404);
       return await api(request, env, url);
@@ -112,9 +152,13 @@ export default {
 async function api(request, env, url) {
   const path = url.pathname;
   const get = request.method === 'GET';
+  const stmt = (sql, ...args) => env.DB.prepare(sql).bind(...args);
+  const all = async (sql, ...args) => (await stmt(sql, ...args).all()).results;
+  const operationalRooms = async () => (await all(partnerSelect+` WHERE p.published=1 OR EXISTS
+    (SELECT 1 FROM bookings WHERE room=p.id) ORDER BY p.name`)).map(partnerRoom);
   if (get && path === '/api/rooms') return json({
     apartmentTypes,
-    rooms:rooms.map(room => {
+    rooms:[...rooms.map(room => {
       const video = '/previews/'+room.id+'.mp4';
       const photo = '/previews/'+room.id+'.jpg';
       const gallery = Object.keys(media).filter(path => path.startsWith('/previews/'+room.id+'-photo-')).sort();
@@ -124,13 +168,11 @@ async function api(request, env, url) {
         photo:Object.hasOwn(media,photo) ? photo : null,
         gallery
       };
-    }),
+    }), ...(await all(partnerSelect+' WHERE p.published=1 ORDER BY p.name')).map(partnerRoom)],
     legacyRooms,today:today(),demo:true
   });
-  const stmt = (sql, ...args) => env.DB.prepare(sql).bind(...args);
-  const all = async (sql, ...args) => (await stmt(sql, ...args).all()).results;
   if (get && path === '/api/availability') {
-    const room = roomFor(url.searchParams.get('room'));
+    const room = await roomFor(stmt,url.searchParams.get('room'),true);
     if (room.retired) fail('This apartment is no longer offered.',410);
     const conflicts = conflictingRooms(room);
     const start = today();
@@ -198,19 +240,70 @@ async function api(request, env, url) {
     return json({user},200,cookie(newToken,86400));
   }
   if (!user) fail('Sign in to continue.',401);
+  if (path.startsWith('/api/partner-')) {
+    if (user.role !== 'owner') fail('Owner access required.',403);
+    if (get && path==='/api/partner-catalog') return json({
+      businesses:await all('SELECT id,name FROM partner_businesses ORDER BY name'),
+      listings:await all(partnerSelect+' ORDER BY b.name,p.name')
+    });
+    if (!get && path==='/api/partner-business') {
+      const name = requiredText(data.name,'a business name',100);
+      const id = crypto.randomUUID();
+      const result = await stmt('INSERT INTO partner_businesses VALUES (?,?,?) ON CONFLICT(name) DO NOTHING',
+        id,name,new Date().toISOString()).run();
+      if (!result.meta.changes) fail('A business with this name already exists.',409);
+      return json({id},201);
+    }
+    if (!get && path==='/api/partner-listing') {
+      const name = requiredText(data.name,'an apartment name',110);
+      const location = requiredText(data.location,'a location',120);
+      const description = requiredText(data.description,'a description',1200);
+      const photo = coverLink(data.photo);
+      if (data.id) {
+        if (typeof data.id !== 'string') fail('Listing not found.',404);
+        const result = await stmt('UPDATE partner_listings SET name=?,location=?,description=?,photo=? WHERE id=?',
+          name,location,description,photo,data.id).run();
+        if (!result.meta.changes) fail('Listing not found.',404);
+        return json({id:data.id});
+      }
+      if (!apartmentTypes.some(type=>type.id===data.type)) fail('Choose an apartment layout.');
+      if (typeof data.business !== 'string') fail('Choose a partner business.');
+      const id = 'partner-'+crypto.randomUUID();
+      const result = await stmt(`INSERT INTO partner_listings (id,business,name,type,location,description,photo,created)
+        SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM partner_businesses WHERE id=?)`,
+        id,data.business,name,data.type,location,description,photo,new Date().toISOString(),data.business).run();
+      if (!result.meta.changes) fail('Choose a partner business.');
+      return json({id},201);
+    }
+    if (!get && path==='/api/partner-visibility') {
+      if (typeof data.id !== 'string' || typeof data.published !== 'boolean') fail('Invalid listing update.');
+      const result = await stmt('UPDATE partner_listings SET published=? WHERE id=?',Number(data.published),data.id).run();
+      if (!result.meta.changes) fail('Listing not found.',404);
+      return json({published:data.published});
+    }
+  }
+  if (get && path === '/api/room-service') {
+    const room = await operationalRoom(stmt,url.searchParams.get('room'));
+    if (room.partner && !room.published && user.role === 'guest' && !await stmt(
+      "SELECT id FROM bookings WHERE room=? AND account=? AND status IN ('pending','confirmed','checked_in')",
+      room.id,user.id).first()) fail('Room not found.',404);
+    return json({room});
+  }
   if (get && path === '/api/dashboard') {
     if (user.role === 'owner') return json({
-      bookings:await all('SELECT b.*,a.email FROM bookings b JOIN accounts a ON b.account=a.id ORDER BY b.arrival DESC'),
-      reports:await all('SELECT r.*,a.email,a.role FROM reports r JOIN accounts a ON r.account=a.id ORDER BY r.created DESC')
+      bookings:await all('SELECT b.*,a.email,p.name AS roomName FROM bookings b JOIN accounts a ON b.account=a.id LEFT JOIN partner_listings p ON p.id=b.room ORDER BY b.arrival DESC'),
+      reports:await all('SELECT r.*,a.email,a.role,p.name AS roomName FROM reports r JOIN accounts a ON r.account=a.id LEFT JOIN partner_listings p ON p.id=r.room ORDER BY r.created DESC'),
+      partnerRooms:await operationalRooms()
     });
     return json({
-      bookings:await all('SELECT id,room,arrival,departure,status FROM bookings WHERE account=? ORDER BY arrival DESC',user.id),
-      reports:await all('SELECT id,room,category,details,status,created FROM reports WHERE account=? ORDER BY created DESC',user.id)
+      bookings:await all('SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room WHERE b.account=? ORDER BY b.arrival DESC',user.id),
+      reports:await all('SELECT r.id,r.room,r.category,r.details,r.status,r.created,p.name AS roomName FROM reports r LEFT JOIN partner_listings p ON p.id=r.room WHERE r.account=? ORDER BY r.created DESC',user.id),
+      partnerRooms:user.role==='staff' ? await operationalRooms() : []
     });
   }
   if (get && path === '/api/qr') {
     if (user.role !== 'owner') fail('Owner access required.',403);
-    const room = roomFor(url.searchParams.get('room'));
+    const room = await operationalRoom(stmt,url.searchParams.get('room'));
     const link = new URL('/room/'+room.id, url).href;
     const matrix = qrMatrix(link);
     const size = matrix.length+8;
@@ -219,14 +312,14 @@ async function api(request, env, url) {
   }
   if (!get && path === '/api/bookings') {
     if (user.role !== 'guest') fail('Guest account required.',403);
-    const id = await reserveDates(stmt,user.id,roomFor(data.room),data.arrival,data.departure,'pending');
+    const id = await reserveDates(stmt,user.id,await roomFor(stmt,data.room,true),data.arrival,data.departure,'pending');
     return json({id,status:'pending'},201);
   }
   if (!get && path === '/api/repair-blocks') {
     if (user.role !== 'owner') fail('Owner access required.',403);
     const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
     if (!reason || reason.length > 300) fail('Enter a repair reason of up to 300 characters.');
-    const id = await reserveDates(stmt,user.id,roomFor(data.room),data.arrival,data.departure,'blocked',reason);
+    const id = await reserveDates(stmt,user.id,await operationalRoom(stmt,data.room),data.arrival,data.departure,'blocked',reason);
     return json({id},201);
   }
   if (!get && path === '/api/booking-action') {
@@ -244,7 +337,7 @@ async function api(request, env, url) {
     if (user.role !== 'guest' || typeof data.id !== 'string') fail('Guest booking required.',403);
     const booking = await stmt(`SELECT * FROM bookings WHERE id=? AND account=? AND ${activeStay}`,data.id,user.id).first();
     if (!booking) fail('Booking not found.',404);
-    const room = roomFor(data.room);
+    const room = await roomFor(stmt,data.room);
     if (booking.room !== room.id || booking.arrival > today() || booking.departure < today()) fail('An active booking for this room is required.');
     dates(booking.arrival,data.departure);
     if (data.departure <= booking.departure) fail('Choose a date after your current checkout.');
@@ -256,7 +349,7 @@ async function api(request, env, url) {
     return json({id:booking.id});
   }
   if (!get && path === '/api/reports') {
-    const room = roomFor(data.room);
+    const room = await operationalRoom(stmt,data.room);
     if (!categories[user.role]?.includes(data.category)) fail('Select a valid category.');
     const details = typeof data.details === 'string' ? data.details.trim() : '';
     if (!details || details.length > 2000) fail('Enter up to 2,000 characters.');

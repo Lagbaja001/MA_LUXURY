@@ -35,9 +35,9 @@ function wire(id, handler) {
 const note = '<p class="notice" role="status" aria-live="polite"></p>';
 const input = (label,name,type='text',extra='') => `<label>${label}<input name="${name}" type="${type}" required ${extra}></label>`;
 const form = (id,content,action) => `<form id="${id}" class="form">${content}<button>${action}</button>${note}</form>`;
-const options = () => rooms.map(r => `<option value="${r.id}">${esc(r.name)} · ${esc(typeLabel(r.type))}</option>`).join('');
+const options = (partnerRooms=[]) => [...rooms.filter(room=>!room.partner),...partnerRooms].map(r => `<option value="${r.id}">${esc(r.name)} · ${esc(typeLabel(r.type))}</option>`).join('');
 const photo = (room, attributes = '') => room?.photo
-  ? `<img src="${esc(room.photo)}" alt="${room.gallery?.length ? esc(room.name)+' interior' : 'Interior from a temporarily assigned property video'}" ${attributes}>`
+  ? `<img src="${esc(room.photo)}" referrerpolicy="no-referrer" alt="${room.partner || room.gallery?.length ? esc(room.name)+' interior' : 'Interior from a temporarily assigned property video'}" ${attributes}>`
   : '';
 const roomPhotos = room => [room.photo,...(room.gallery ?? [])].filter(Boolean);
 const photoRotationButton = '<button type="button" class="outline rotation-button" data-rotation-button>Pause photos</button>';
@@ -102,10 +102,10 @@ function wirePhotoRotation(stage, photos, label, step=1) {
 }
 const listing = (room, eager, heading) => `<article class="apartment-card">
   <a class="listing-link" href="/apartment/${room.id}">
-    <div class="card-image">${photo(room,eager?'':'loading="lazy"')}</div>
+    <div class="card-image">${photo(room,eager?'':'loading="lazy"') || '<span class="photo-pending">Photo coming soon</span>'}</div>
     <div class="listing-caption">
       <${heading}>${esc(room.name)}</${heading}>
-      <p>${room.group ? 'Convertible layout' : 'Standalone apartment'}</p>
+      <p>${room.partner ? esc(room.location) : room.group ? 'Convertible layout' : 'Standalone apartment'}</p>
       <span class="listing-action">View apartment</span>
     </div>
   </a>
@@ -366,14 +366,14 @@ function apartment(room) {
   const related = room.group ? rooms.filter(other => other.group === room.group && other.id !== room.id) : [];
   main.innerHTML = `<section class="frame apartment-page">
     <a class="back" href="/stays">All apartments</a>
-    <div class="apartment-heading"><div><h1>${esc(room.name)}</h1><p>${esc(typeLabel(room.type))}${room.group ? ' · Convertible layout' : ''}</p></div>${room.retired ? '' : '<a class="button outline booking-jump" href="#dates">Check availability</a>'}</div>
+    <div class="apartment-heading"><div><h1>${esc(room.name)}</h1><p>${esc(typeLabel(room.type))}${room.group ? ' · Convertible layout' : ''}${room.location ? ' · '+esc(room.location) : ''}</p>${room.operator ? `<p class="listing-operator">Hosted by ${esc(room.operator)}</p>` : ''}</div>${room.retired ? '' : '<a class="button outline booking-jump" href="#dates">Check availability</a>'}</div>
     <div class="apartment-layout">
         ${room.gallery?.length ? propertyMedia(room) : room.photo || room.video ? `<figure class="apartment-media">
           <div class="media-stage">
             ${room.photo ? `<div class="still" id="apartment-still">${photo(room,'fetchpriority="high"')}</div>` : ''}
             ${room.video ? `<video id="apartment-video" ${room.photo ? 'hidden' : ''} controls playsinline preload="none" ${room.photo ? `poster="${esc(room.photo)}"` : ''} aria-label="Sample apartment video" src="${esc(room.video)}"></video>` : ''}
           </div>
-          <figcaption><span>Preview media is temporarily assigned.</span>${room.photo && room.video ? '<button type="button" id="media-toggle" class="outline" aria-controls="apartment-video" aria-expanded="false">Watch sample video</button>' : ''}</figcaption>
+          <figcaption><span>${room.partner ? esc(room.name) : 'Preview media is temporarily assigned.'}</span>${room.photo && room.video ? '<button type="button" id="media-toggle" class="outline" aria-controls="apartment-video" aria-expanded="false">Watch sample video</button>' : ''}</figcaption>
         </figure>` : ''}
         ${room.retired ? '' : availabilitySection()}
         <div class="apartment-description">
@@ -399,7 +399,7 @@ function apartment(room) {
   if (!room.retired) return wireAvailability(room);
 }
 function auth(signup=false, title='Your guest account') {
-  const portal = path === '/owner' || path === '/staff';
+  const portal = path === '/owner' || path === '/owner/partners' || path === '/staff';
   const heading = portal ? title : signup ? 'Create an account' : 'Sign in';
   const featured = !portal ? roomFor('countryside-max') : null;
   main.innerHTML = `<section class="frame auth-layout${portal?' portal-auth':''}">
@@ -443,19 +443,19 @@ const ownerButtons = booking => {
 function bookings(list,owner=false,empty='No reservations yet.') {
   if (!list.length) return `<p class="muted">${empty}</p>`;
   return `<ul class="list reservation-list">${list.map(b=>`<li>
-    <div class="reservation-row"><strong>${esc(roomName(b.room))}</strong><span class="booking-status" data-status="${esc(b.status)}">${esc(bookingLabels[b.status])}</span></div>
+    <div class="reservation-row"><strong>${esc(b.roomName ?? roomName(b.room))}</strong><span class="booking-status" data-status="${esc(b.status)}">${esc(bookingLabels[b.status])}</span></div>
     <p>${dateLabel.format(new Date(b.arrival))} to ${dateLabel.format(new Date(b.departure))}</p>
     ${b.reason ? `<p>${esc(b.reason)}</p>` : `<small>Reference ${esc(bookingReference(b.id))}${owner?' · '+esc(b.email):''}</small>`}
     ${owner ? ownerButtons(b) : ''}
   </li>`).join('')}</ul>`;
 }
 function reports(list,owner=false) {
-  return list.length ? `<ul class="list">${list.map(r=>`<li><strong>${esc(roomName(r.room))} · ${esc(r.category)}</strong><p>${esc(r.details)}</p><small class="report-meta">${owner?`${esc(r.role)} · `: ''}<span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></small>${owner&&r.status==='Open'?form('resolve-'+r.id,'','Mark resolved'):''}</li>`).join('')}</ul>` : '<p class="muted">No reports yet.</p>';
+  return list.length ? `<ul class="list">${list.map(r=>`<li><strong>${esc(r.roomName ?? roomName(r.room))} · ${esc(r.category)}</strong><p>${esc(r.details)}</p><small class="report-meta">${owner?`${esc(r.role)} · `: ''}<span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></small>${owner&&r.status==='Open'?form('resolve-'+r.id,'','Mark resolved'):''}</li>`).join('')}</ul>` : '<p class="muted">No reports yet.</p>';
 }
 const reportFields = role => `<label>Category<select name="category" required>${(role==='staff'?['Damage','Maintenance','Supplies','Other']:['Cleanliness','Amenities','Noise','Other']).map(c=>`<option>${c}</option>`).join('')}</select></label><label>What happened?<textarea name="details" required maxlength="2000"></textarea></label>`;
 function workspace(label, links, content) {
   return `<div class="frame workspace">
-    <aside class="workspace-sidebar"><p>${label}</p><nav aria-label="${label} navigation">${links.map(([id,text])=>`<a href="#${id}">${text}</a>`).join('')}</nav></aside>
+    <aside class="workspace-sidebar"><p>${label}</p><nav aria-label="${label} navigation">${links.map(([id,text])=>`<a href="${id.startsWith('/')?id:'#'+id}" ${id===path?'aria-current="page"':''}>${text}</a>`).join('')}</nav></aside>
     <div class="workspace-content">${content}</div>
   </div>`;
 }
@@ -496,7 +496,7 @@ async function staff() {
   const data = await api('dashboard');
   main.innerHTML = workspace('Housekeeping',[['file-report','Report an issue'],['staff-history','Submitted reports']],
     `${workspaceHeading('Staff portal')}
-      <div class="dashboard-grid"><section id="file-report" class="panel"><h2>Report a room issue</h2>${form('staff-report',`<label>Apartment<select name="room" required>${options()}</select></label>`+reportFields('staff'),'Submit report')}</section><section id="staff-history" class="panel"><h2>Submitted reports</h2>${reports(data.reports)}</section></div>`);
+      <div class="dashboard-grid"><section id="file-report" class="panel"><h2>Report a room issue</h2>${form('staff-report',`<label>Apartment<select name="room" required>${options(data.partnerRooms)}</select></label>`+reportFields('staff'),'Submit report')}</section><section id="staff-history" class="panel"><h2>Submitted reports</h2>${reports(data.reports)}</section></div>`);
   wireLogout();
   wire('staff-report',async data=>{
     await api('reports',data);
@@ -519,7 +519,7 @@ async function owner(operationDate=today, feedback='') {
   ];
   main.innerHTML = workspace('Property management',[
     ['owner-requests','Booking requests'],['owner-operations','Arrivals and departures'],['owner-reservations','Reservations'],
-    ['owner-repairs','Repair blocks'],['owner-qr','Room QR codes'],['owner-reports','Reports']
+    ['owner-repairs','Repair blocks'],['owner-qr','Room QR codes'],['owner-reports','Reports'],['/owner/partners','Partner properties']
   ],`<div class="owner-page">${workspaceHeading('Owner dashboard')}
     <p class="notice" id="owner-feedback" role="status">${esc(feedback)}</p>
     <div class="grid metrics">${metrics.map(([label,num])=>`<div class="panel"><div class="metric">${num}</div>${label}</div>`).join('')}</div>
@@ -530,9 +530,9 @@ async function owner(operationDate=today, feedback='') {
     <div class="dashboard-grid owner-columns">
       <div><section class="panel" id="owner-reservations"><h2>Reservations</h2>${bookings(reservations,true)}</section>
       <section class="panel" id="owner-repairs"><h2>Repair blocks</h2>${form('repair-block',
-        `<label>Apartment<select name="room" required>${options()}</select></label><div class="fields">${input('Block from','arrival','date',`min="${today}"`)}${input('Reopens on','departure','date',`min="${today}"`)}</div><label>Repair reason<textarea name="reason" maxlength="300" required></textarea></label>`,'Block dates')}
+        `<label>Apartment<select name="room" required>${options(data.partnerRooms)}</select></label><div class="fields">${input('Block from','arrival','date',`min="${today}"`)}${input('Reopens on','departure','date',`min="${today}"`)}</div><label>Repair reason<textarea name="reason" maxlength="300" required></textarea></label>`,'Block dates')}
         ${bookings(blocks,true,'No repair blocks.')}</section>
-      <section class="panel" id="owner-qr"><h2>Room QR codes</h2>${form('qr',`<label>Apartment<select name="room" required>${options()}</select></label>`,'Generate QR code')}<div id="qr-card" class="qr-card"></div></section></div>
+      <section class="panel" id="owner-qr"><h2>Room QR codes</h2>${form('qr',`<label>Apartment<select name="room" required>${options(data.partnerRooms)}</select></label>`,'Generate QR code')}<div id="qr-card" class="qr-card"></div></section></div>
       <section class="panel" id="owner-reports"><h2>Guest and staff reports</h2>${reports(data.reports,true)}</section>
     </div></div>`);
   wireLogout();
@@ -575,12 +575,69 @@ async function owner(operationDate=today, feedback='') {
     const endpoint = '/api/qr?room='+room;
     const card = document.querySelector('#qr-card');
     card.dataset.room=room;
-    card.innerHTML=`<h3>${esc(roomName(room))} · ${room}</h3><p>Scan to extend your stay or report an issue.</p><img src="${endpoint}" alt="QR code for apartment ${room}"><p><a href="${esc(link)}">${esc(link)}</a></p><a class="outline button" href="${endpoint}" download="ma-luxury-room-${room}.svg">Download QR</a> <button type="button" class="outline" id="print">Print card</button>`;
+    card.innerHTML=`<h3>${esc(data.partnerRooms.find(entry=>entry.id===room)?.name ?? roomName(room))}</h3><p>Scan to extend your stay or report an issue.</p><img src="${endpoint}" alt="QR code for apartment ${room}"><p><a href="${esc(link)}">${esc(link)}</a></p><a class="outline button" href="${endpoint}" download="ma-luxury-room-${room}.svg">Download QR</a> <button type="button" class="outline" id="print">Print card</button>`;
     document.querySelector('#print').onclick=()=>window.print();
   };
   wire('qr',({room})=>showQR(room));
   if (storedQr) showQR(storedQr);
   for(const report of data.reports) wire('resolve-'+report.id,async()=>{await api('resolve',{id:report.id});await owner(day.value || today);});
+}
+function partnerListingFields(listing) {
+  const fields = [
+    ['Apartment name','name',110],
+    ['Location','location',120]
+  ].map(([label,key,max])=>input(label,key,'text',`maxlength="${max}" value="${esc(listing?.[key] ?? '')}"`)).join('');
+  return fields+`<label>Description<textarea name="description" maxlength="1200" required>${esc(listing?.description ?? '')}</textarea></label>
+    <label>Cover photo URL <span class="muted">(optional)</span><input name="photo" type="url" maxlength="1800" placeholder="https://" value="${esc(listing?.photo ?? '')}"></label>`;
+}
+
+async function partnerCatalog(feedback='') {
+  const {businesses,listings} = await api('partner-catalog');
+  const businessOptions = businesses.map(b=>`<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('');
+  const typeOptions = apartmentTypes.map(type=>`<option value="${type.id}">${esc(type.label)}</option>`).join('');
+  main.innerHTML = workspace('Property management',[
+    ['/owner','Operations'],['/owner/partners','Partner properties'],['partner-businesses','Businesses'],['partner-listings','Listings']
+  ],`${workspaceHeading('Partner properties')}
+    <p class="notice" role="status">${esc(feedback)}</p>
+    <div class="dashboard-grid">
+      <section class="panel" id="partner-businesses"><h2>Businesses</h2>
+        ${form('partner-business',input('Business name','name','text','maxlength="100"'),'Add business')}
+        ${businesses.length ? `<ul class="list partner-business-list">${businesses.map(b=>`<li><strong>${esc(b.name)}</strong></li>`).join('')}</ul>` : ''}
+      </section>
+      <section class="panel"><h2>New apartment</h2>${businesses.length ? form('partner-listing',
+        `<label>Partner business<select name="business" required>${businessOptions}</select></label>
+          <label>Layout<select name="type" required>${typeOptions}</select></label>`+partnerListingFields(),
+        'Save draft') : '<p class="muted">Add a business first to create a listing.</p>'}
+      </section>
+    </div>
+    <section class="panel partner-listings" id="partner-listings"><h2>Listings</h2>
+      ${listings.length ? `<ul class="list">${listings.map(l=>`<li class="partner-listing">
+        <div class="reservation-row"><h3>${esc(l.name)}</h3><span class="booking-status" data-status="${l.published?'confirmed':'pending'}">${l.published?'Published':'Draft'}</span></div>
+        <p class="muted">${esc(l.operator)} · ${esc(typeLabel(l.type))} · ${esc(l.location)}</p>
+        ${l.published ? `<a class="date-link" href="/apartment/${esc(l.id)}">View guest listing</a>` : ''}
+        <details><summary>Edit listing</summary>${form('edit-'+l.id,partnerListingFields(l),'Save changes')}</details>
+        ${form('visibility-'+l.id,'',l.published?'Unpublish listing':'Publish listing')}
+      </li>`).join('')}</ul>` : '<p class="muted">No partner apartments yet.</p>'}</section>`);
+  wireLogout();
+  wire('partner-business',async values=>{
+    await api('partner-business',values);
+    await partnerCatalog('Business added.');
+  });
+  wire('partner-listing',async values=>{
+    await api('partner-listing',values);
+    await partnerCatalog('Draft saved. Publish it when it is ready for guests.');
+  });
+  for (const listing of listings) {
+    wire('edit-'+listing.id,async values=>{
+      await api('partner-listing',{...values,id:listing.id});
+      await partnerCatalog('Listing updated.');
+    });
+    wire('visibility-'+listing.id,async()=>{
+      const published = !listing.published;
+      await api('partner-visibility',{id:listing.id,published});
+      await partnerCatalog(published ? 'Listing published to the guest catalog.' : 'Listing removed from the guest catalog. Existing bookings stay active.');
+    });
+  }
 }
 async function init() {
   const [catalogData,session] = await Promise.all([api('rooms'),api('session')]);
@@ -588,21 +645,26 @@ async function init() {
   ({user}=session);
   const accountLink=document.getElementById('account-link');
   if (path==='/stays' || path.startsWith('/apartment/')) document.getElementById('apartments-link')?.setAttribute('aria-current','page');
-  const pageTitle = path==='/stays' ? 'Apartments' : path==='/owner' ? 'Owner dashboard'
+  const pageTitle = path==='/stays' ? 'Apartments' : path==='/owner/partners' ? 'Partner properties' : path==='/owner' ? 'Owner dashboard'
     : path==='/staff' ? 'Staff portal' : path==='/account' ? 'Guest account'
     : roomFor(path.split('/')[2])?.name;
   if (pageTitle) document.title = pageTitle+' | MA Luxury';
   if(user){accountLink.textContent=user.role==='guest'?'My stays':'Dashboard';accountLink.href=user.role==='guest'?'/account':'/'+user.role;}
   if (path==='/' || path==='/stays') return catalog();
   if (path==='/account') return account();
-  if (path==='/owner' || path==='/staff') {
-    const role=path.slice(1);
+  if (path==='/owner' || path==='/owner/partners' || path==='/staff') {
+    const role=path==='/staff' ? 'staff' : 'owner';
     if(!user) return auth(false,role==='owner'?'Owner dashboard':'Staff portal');
-    if(user.role===role) return role==='owner'?owner():staff();
+    if(user.role===role) return path==='/owner/partners' ? partnerCatalog() : role==='owner' ? owner() : staff();
     main.innerHTML=`<section class="narrow section"><h1>Access restricted</h1><p>Sign in with an account for this portal.</p>${logout}</section>`;
     return wireLogout();
   }
-  const room=roomFor(path.split('/')[2]);
+  const roomId=path.split('/')[2];
+  let room=roomFor(roomId);
+  if (!room && path.startsWith('/room/') && roomId?.startsWith('partner-')) {
+    if (!user) return roomService({id:roomId,name:'Manage your stay',type:''});
+    try { ({room}=await api('room-service?room='+encodeURIComponent(roomId))); } catch { /* Display the unavailable page below. */ }
+  }
   if (!room) {main.innerHTML='<section class="frame section"><h1>Apartment unavailable</h1><a class="button" href="/stays">Browse apartments</a></section>';return;}
   return path.startsWith('/room/')?roomService(room):apartment(room);
 }

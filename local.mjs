@@ -13,6 +13,9 @@ try {
   if (!sqlite.prepare("SELECT name FROM pragma_table_info('bookings') WHERE name='status'").get()) {
     sqlite.exec(readFileSync(new URL('./drizzle/0001_booking_approval.sql',import.meta.url),'utf8'));
   }
+  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='partner_businesses'").get()) {
+    sqlite.exec(readFileSync(new URL('./drizzle/0002_partner_catalog.sql',import.meta.url),'utf8'));
+  }
   sqlite.exec('COMMIT');
 } catch (error) {
   sqlite.exec('ROLLBACK');
