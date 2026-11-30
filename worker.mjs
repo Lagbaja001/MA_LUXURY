@@ -121,6 +121,10 @@ function coverLink(value) {
 const placeholders = values => values.map(() => '?').join(',');
 const occupying = "status IN ('pending','confirmed','checked_in','blocked')";
 const activeStay = "status IN ('confirmed','checked_in')";
+// An unpaid request holds its dates for 2 hours, then is released automatically.
+const holdMs = 2*60*60*1000;
+const expireHolds = stmt => stmt(`UPDATE bookings SET status='cancelled', expired_at=?
+  WHERE status='pending' AND hold_until IS NOT NULL AND hold_until<=?`,new Date().toISOString(),new Date().toISOString()).run();
 const ownerActions = {
   'check-in': {status:'checked_in', condition:"status='confirmed' AND arrival<=? AND departure>?"},
   'check-out': {status:'checked_out', condition:"status='checked_in' AND departure<=?"},
@@ -133,13 +137,14 @@ function bookingInsert(stmt, id, account, room, arrival, departure, status, reas
   dates(arrival,departure);
   if (arrival < today()) fail('The start date must be today or later.');
   const conflicts = conflictingRooms(room);
-  return stmt(`INSERT INTO bookings (id,account,room,arrival,departure,status,reason)
-     SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS
+  const holdUntil = status==='pending' ? new Date(Date.now()+holdMs).toISOString() : null;
+  return stmt(`INSERT INTO bookings (id,account,room,arrival,departure,status,reason,hold_until)
+     SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS
      (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying}
       AND arrival ${status==='blocked'?'<':'<='} ?
       AND (departure>? OR (departure=? AND status<>'blocked')))${status==='pending' && room.partner
         ? ' AND EXISTS (SELECT 1 FROM partner_listings WHERE id=? AND published=1)' : ''}`,
-    id,account,room.id,arrival,departure,status,reason,...conflicts,departure,arrival,arrival,
+    id,account,room.id,arrival,departure,status,reason,holdUntil,...conflicts,departure,arrival,arrival,
     ...(status==='pending' && room.partner ? [room.id] : []));
 }
 async function reserveDates(stmt, account, room, arrival, departure, status, reason='') {
@@ -247,7 +252,7 @@ async function submitBooking(request, env, stmt, user) {
     } catch { /* Keep the encrypted object if the booking state could not be verified. */ }
     throw error;
   }
-  return json({id,status:'pending',totalKobo:quote?.totalKobo ?? null},201);
+  return json({id,status:'pending',totalKobo:quote?.totalKobo ?? null,holdUntil:(await stmt('SELECT hold_until FROM bookings WHERE id=?',id).first())?.hold_until ?? null},201);
 }
 
 function serveMedia(request, [type, encoded]) {
@@ -288,7 +293,7 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping))?|staff(?:\/activate)?|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
+      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|reports|rooms))?|staff(?:\/activate)?|services|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
         return new Response(assets['/index.html'][1], {headers:{
           'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':url.pathname.startsWith('/staff/activate') ? 'no-referrer' : 'same-origin',
           ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
@@ -325,6 +330,7 @@ async function api(request, env, url) {
     }), ...(await all(partnerSelect+' WHERE p.published=1 ORDER BY p.name')).map(partnerRoom)],
     legacyRooms,today:today(),demo:true
   });
+  if (path !== '/api/session') await expireHolds(stmt);
   if (get && path === '/api/availability') {
     const room = await roomFor(stmt,url.searchParams.get('room'),true);
     if (room.retired) fail('This apartment is no longer offered.',410);
@@ -569,6 +575,9 @@ async function api(request, env, url) {
     if (data.paidOn>today()) fail('The transaction date cannot be in the future.');
     const settlesBooking = data.completePayment==='yes';
     if (settlesBooking && data.kind!=='payment') fail('Only a payment can confirm a booking.');
+    if (settlesBooking && (await stmt('SELECT expired_at FROM bookings WHERE id=?',data.booking).first())?.expired_at) {
+      fail('This request expired after 2 hours without payment and its dates were released. Ask the guest to book again.',409);
+    }
     const transaction = crypto.randomUUID();
     const insert = stmt(`INSERT INTO stay_transactions
       (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created)
@@ -732,15 +741,16 @@ async function api(request, env, url) {
       additionalGuests:await all('SELECT booking,person,guest_name,id_type FROM additional_booking_guests ORDER BY booking,person')
     });
     return json({
-      bookings:await all('SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,i.guest_name,i.booked_for,i.guest_count,q.total_kobo AS quoted_kobo,q.priced_through FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC',user.id),
+      bookings:await all('SELECT b.id,b.room,b.arrival,b.departure,b.status,b.hold_until,b.expired_at,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,i.guest_name,i.booked_for,i.guest_count,q.total_kobo AS quoted_kobo,q.priced_through FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC',user.id),
       reports:await all('SELECT r.id,r.room,r.category,r.details,r.status,r.created,p.name AS roomName FROM reports r LEFT JOIN partner_listings p ON p.id=r.room WHERE r.account=? ORDER BY r.created DESC',user.id),
       partnerRooms:user.role==='staff' ? await operationalRooms() : []
     });
   }
   if (get && path === '/api/qr') {
     if (user.role !== 'owner') fail('Owner access required.',403);
-    const room = await operationalRoom(stmt,url.searchParams.get('room'));
-    const link = new URL('/room/'+room.id, url).href;
+    // One central code for every room by default; a per-apartment code is still available with ?room=.
+    const roomId = url.searchParams.get('room');
+    const link = roomId ? new URL('/room/'+(await operationalRoom(stmt,roomId)).id, url).href : new URL('/services', url).href;
     const matrix = qrMatrix(link);
     const size = matrix.length+8;
     const pixels = matrix.flatMap((row,y) => row.map((black,x) => black ? `M${x+4} ${y+4}h1v1h-1z` : '')).join('');

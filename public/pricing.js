@@ -1,12 +1,12 @@
-const periods = [
-  {start:'2026-09-01', end:'2026-12-01', key:'normal', label:'Normal rate'},
-  {start:'2026-12-01', end:'2027-01-01', key:'december', label:'December rate'}
-];
+// December is peak season every year; every other month uses the normal rate.
+const periodFor = date => date.slice(5,7)==='12'
+  ? {key:'december', label:'December rate'}
+  : {key:'normal', label:'Normal rate'};
 const dayMs = 86400000;
 
 export function nightlyRate(room, date) {
-  const period = periods.find(entry=>entry.start<=date && date<entry.end);
-  const rate = period && room.rates?.[period.key];
+  const period = periodFor(date);
+  const rate = room.rates?.[period.key];
   return rate ? {label:period.label, rateKobo:rate*100} : null;
 }
 

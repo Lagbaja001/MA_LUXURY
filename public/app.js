@@ -41,7 +41,83 @@ const options = (partnerRooms=[]) => [...rooms.filter(room=>!room.partner),...pa
 const photo = (room, attributes = '') => room?.photo
   ? `<img src="${esc(room.photo)}" referrerpolicy="no-referrer" alt="${room.partner || room.gallery?.length ? esc(room.name)+' interior' : 'Interior from a temporarily assigned property video'}" ${attributes}>`
   : '';
+const svg = (body, extra='') => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${body}</svg>`;
+const chevron = direction => svg(direction==='left' ? '<path d="M15 18l-6-6 6-6"/>' : '<path d="M9 18l6-6-6-6"/>');
+const gridIcon = svg('<rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/>');
+const playIcon = svg('<path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>');
+const closeButton = `<form method="dialog"><button class="icon-button" aria-label="Close">${svg('<path d="M6 6l12 12M18 6L6 18"/>')}</button></form>`;
 const roomPhotos = room => [room.photo,...(room.gallery ?? [])].filter(Boolean);
+const icon = {
+  today: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>'),
+  calendar: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
+  clean: svg('<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>'),
+  report: svg('<path d="M5 21V4.5h11l-1.5 4 1.5 4H5"/>'),
+  money: svg('<rect x="2.5" y="6" width="19" height="12.5" rx="2.5"/><circle cx="12" cy="12.25" r="2.75"/><path d="M6 9.5v.01M18 15v.01"/>'),
+  shield: svg('<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/>'),
+  key: svg('<circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8L20 3M16.5 6.5l2.5 2.5M14 9l2 2"/>'),
+  people: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.8a3.5 3.5 0 010 6.4M18.2 14.8c1.8.7 3 2.4 3.3 5.2"/>'),
+  building: svg('<path d="M4 21V5.5L13 3v18M13 9h7v12M2.5 21h19M7.5 8h2M7.5 12h2M7.5 16h2M16.5 13h.01M16.5 17h.01"/>'),
+  out: svg('<path d="M15 4h3.5A1.5 1.5 0 0120 5.5v13a1.5 1.5 0 01-1.5 1.5H15M10 16l4-4-4-4M14 12H4"/>'),
+  site: svg('<path d="M14 4h6v6M20 4l-9 9M18 14v4.5a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 014 18.5v-11A1.5 1.5 0 015.5 6H10"/>'),
+  arrow: svg('<path d="M5 12h14M13 6l6 6-6 6"/>'),
+  check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
+  search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>'),
+  down: svg('<path d="M6 9l6 6 6-6"/>'),
+  in: svg('<path d="M10 4H5.5A1.5 1.5 0 004 5.5v13A1.5 1.5 0 005.5 20H10M14 8l4 4-4 4M18 12H8"/>'),
+  qr: svg('<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2"/>')
+};
+
+/* ── App shell: owner and staff consoles ── */
+function toast(message, error=false) {
+  if (!message) return;
+  let region = document.getElementById('toasts');
+  if (!region) {
+    region = document.createElement('div');
+    region.id = 'toasts';
+    region.className = 'toasts';
+    region.setAttribute('role','status');
+    region.setAttribute('aria-live','polite');
+    document.body.append(region);
+  }
+  const item = document.createElement('p');
+  item.className = 'toast';
+  if (error) item.dataset.error = '';
+  item.innerHTML = (error ? '' : icon.check)+`<span>${esc(message)}</span>`;
+  region.append(item);
+  setTimeout(()=>{ item.dataset.leaving=''; setTimeout(()=>item.remove(),260); }, error ? 6000 : 3800);
+}
+const ownerNav = [
+  ['Operations',[['/owner','Today',icon.today],['/owner/bookings','Reservations',icon.calendar],['/owner/housekeeping','Cleaning',icon.clean],['/owner/reports','Reports',icon.report]]],
+  ['Money',[['/owner/finance','Finances',icon.money],['/owner/caution-fees','Caution fees',icon.shield]]],
+  ['Property',[['/owner/rooms','Rooms',icon.key],['/owner/partners','Partners',icon.building],['/owner/staff','Staff',icon.people]]]
+];
+const staffNav = [
+  ['Housekeeping',[['#staff-schedule','Schedule',icon.clean],['#file-report','Report an issue',icon.report],['#staff-history','My reports',icon.calendar]]]
+];
+function appShell({nav, role, title, detail='', actions='', content}) {
+  document.body.classList.add('in-app');
+  const links = nav.map(([group,items])=>`<div class="nav-group"><p>${group}</p>${items.map(([href,label,glyph])=>
+    `<a href="${href}" ${href===path?'aria-current="page"':''}>${glyph}<span>${label}</span></a>`).join('')}</div>`).join('');
+  return `<div class="app">
+    <aside class="app-sidebar">
+      <div class="app-brand"><a class="brand" href="/${role==='Owner'?'owner':'staff'}" aria-label="MA Luxury ${role.toLowerCase()} home"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></a><span class="app-role">${role}</span></div>
+      <nav class="app-nav" aria-label="${role} navigation">${links}</nav>
+      <div class="app-account">
+        <a class="app-site" href="/" target="_blank" rel="noopener">${icon.site}<span>View website</span></a>
+        <div class="app-user"><span class="avatar" aria-hidden="true">${esc((user?.email ?? role)[0].toUpperCase())}</span><span class="app-email">${esc(user?.email ?? '')}</span>
+          <form id="logout"><button type="submit" class="icon-button" aria-label="Sign out" title="Sign out">${icon.out}</button><p class="notice" hidden></p></form></div>
+      </div>
+    </aside>
+    <div class="app-main">
+      <header class="app-head"><div><h1>${title}</h1>${detail ? `<p>${detail}</p>` : ''}</div>${actions ? `<div class="app-actions">${actions}</div>` : ''}</header>
+      ${content}
+    </div>
+  </div>`;
+}
+const ownerShell = (title, content, options={}) => appShell({nav:ownerNav, role:'Owner', title, content, ...options});
+const panelHead = (title, extra='') => `<div class="panel-head"><h2>${title}</h2>${extra}</div>`;
+const statStrip = items => `<dl class="stats">${items.map(([label,value,hint])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd>${hint?`<small>${esc(hint)}</small>`:''}</div>`).join('')}</dl>`;
+const emptyState = (text, action='') => `<div class="empty">${icon.check}<p>${text}</p>${action}</div>`;
 function rotatingPhoto(photos, index, label, priority=false) {
   return `<span class="rotating-frame" data-rotation-index="${index}">
     <img class="rotation-visible" src="${esc(photos[index])}" alt="${esc(label)}" ${priority ? 'fetchpriority="high"' : ''}>
@@ -102,9 +178,9 @@ function wirePhotoRotation(stage, photos, label, step=1) {
 }
 function listingRate(room) {
   const current = nightlyRate(room,today);
-  const december = today<'2026-12-01' && nightlyRate(room,'2026-12-01');
-  return `<div class="listing-rate">${current ? `<strong>${esc(naira(current.rateKobo))}</strong> <span>/ night</span>` : '<span>Rates on request</span>'}
-    ${december ? `<small>Dec 1–31: ${esc(naira(december.rateKobo))} / night</small>` : ''}</div>`;
+  const december = today.slice(5,7)!=='12' && nightlyRate(room,today.slice(0,4)+'-12-01');
+  return `<div class="listing-rate">${current ? `<strong>${esc(naira(current.rateKobo))}</strong> <span>night</span>` : '<span>Rates on request</span>'}
+    ${december ? `<small>${esc(naira(december.rateKobo))} in December</small>` : ''}</div>`;
 }
 function stayQuote(room,arrival,departure) {
   const quote = quoteStay(room,arrival,departure);
@@ -119,14 +195,13 @@ function bookedQuote(booking) {
   return `<p>${fullStay?'Stay total':'Priced nights through '+dateLabel.format(new Date(booking.priced_through))} <strong>${esc(naira(booking.quoted_kobo))}</strong></p>
     ${fullStay?'':'<p class="muted">Additional nights need a quote.</p>'}`;
 }
-const listing = (room, eager, heading) => `<article class="apartment-card">
+const listing = (room, eager, heading, order=0) => `<article class="apartment-card" data-reveal style="--d:${order%4}">
   <a class="listing-link" href="/apartment/${room.id}">
     <div class="card-image">${photo(room,eager?'':'loading="lazy"') || '<span class="photo-pending">Photo coming soon</span>'}</div>
     <div class="listing-caption">
       <${heading}>${esc(room.name)}</${heading}>
       <p>${room.partner ? esc(room.location) : room.capacity ? 'Up to '+guestLabel(room.capacity) : ''}</p>
       ${listingRate(room)}
-      <span class="listing-action">View apartment</span>
     </div>
   </a>
 </article>`;
@@ -135,19 +210,229 @@ function catalog() {
   const featured = roomFor('countryside-max');
   const sourcePhotos = roomPhotos(featured);
   const featuredPhotos = [0,1,2,8,15,11].map(index=>sourcePhotos[index]).filter(Boolean);
+  // Wide screens get 2000px landscape crops cut from the original photos; phones keep the portrait shots.
+  const heroPhotos = featuredPhotos.length===6 && matchMedia('(min-width: 700px)').matches
+    ? featuredPhotos.map((_,index)=>`/previews/countryside-max-hero-${index+1}.jpg`) : featuredPhotos;
   main.classList.toggle('home',home);
-  main.innerHTML = (home ? `<section class="frame home-intro">
-    <div class="home-copy">
-      <h1>Serviced<br>apartments.</h1>
-      <p>Explore studios, two-bedroom and three-bedroom stays.</p>
-      <a class="button" href="/stays">Find an apartment</a>
-    </div>
+  main.innerHTML = (home ? `<section class="frame home-intro" data-chapter="Arrive" data-time="10:00">
     <div class="home-photos" id="home-photos">
-      <div class="hero-cover">${featuredPhotos.length>1 ? rotatingPhoto(featuredPhotos,0,'Countryside Max interior',true) : photo(featured,'fetchpriority="high"')}</div>
-      ${featuredPhotos.length>1 ? `<div class="hero-secondary">${rotatingPhoto(featuredPhotos,1,'Countryside Max interior')}</div><a class="hero-property" href="/apartment/countryside-max"><span class="hero-property-title">Countryside Max<small>Three bedrooms</small></span><span class="hero-property-action">View apartment</span></a>` : ''}
+      <div class="hero-cover">${heroPhotos.length>1 ? rotatingPhoto(heroPhotos,0,'Countryside Max interior',true) : photo(featured,'fetchpriority="high"')}</div>
     </div>
-  </section>` : '') + renderCatalog(home);
-  if (home) wirePhotoRotation(document.getElementById('home-photos'),featuredPhotos,'Countryside Max interior',2);
+    <div class="home-copy">
+      <h1 data-reveal="words">${words('Serviced apartments.')}</h1>
+      <p data-reveal="blur" style="--d:3">Studios, two-bedroom and three-bedroom stays.</p>
+      <a class="button" href="/stays">Browse apartments</a>
+    </div>
+    ${featured ? `<a class="hero-property" href="/apartment/countryside-max"><span class="hero-property-title">Countryside Max<small>Three bedrooms · Up to ${guestLabel(featured.capacity ?? 6)}</small></span>${chevron('right')}</a>` : ''}
+  </section>` : '') + renderCatalog(home) + (home ? howSection() + storySection(featured) + readySection() + stayRail() : '');
+  if (home) wirePhotoRotation(document.getElementById('home-photos'),heroPhotos,'Countryside Max interior',1);
+  wireReveals(main);
+  if (home) wireStayScroll();
+}
+
+/* ── Scroll story: a stay at MA Luxury, from check-in to checkout ── */
+const words = text => `<span class="words">${String(text).split(' ').map((word,i)=>`<span class="word"><span style="--w:${i}">${esc(word)}</span></span>`).join(' ')}</span>`;
+const storyRooms = [
+  {time:'11:00', label:'Living room', text:'A sectional sofa and a wall-mounted TV.'},
+  {time:'13:00', label:'Kitchen', text:'Gas hob, oven and microwave.'},
+  {time:'22:00', label:'Bedrooms', text:'Three bedrooms, beds made, towels laid out.'},
+  {time:'07:30', label:'Bathrooms', text:'Walk-in showers and lit mirrors.'}
+].map((room,index)=>({...room, src:`/previews/countryside-max-story-${index+1}.jpg`}));
+const bookingSteps = [
+  ['Pick your dates','Choose check-in and checkout on the calendar.'],
+  ['Add the guest','The staying guest’s name and one ID.'],
+  ['Pay to confirm','Full payment confirms your booking.'],
+  ['Check in','From 11 a.m. Checkout is by 2 p.m.']
+];
+const readyChecklist = ['Cleaner assigned','Room cleaned','Condition checked','Marked ready'];
+const keyIcon = '<span class="key-card" aria-hidden="true"><span></span></span>';
+const checkIcon = svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>','class="check"');
+
+function howSection() {
+  return `<section class="how" data-chapter="Booking" data-time="10:40" aria-labelledby="how-heading">
+    <div class="frame">
+      <div class="section-head"><h2 id="how-heading" data-reveal="words">${words('How booking works.')}</h2>
+        <p data-reveal="blur" style="--d:2">Four steps, all on this site.</p></div>
+      <ol class="how-track" id="how-track">
+        <span class="how-line" aria-hidden="true"><span class="how-fill"></span>${keyIcon}</span>
+        ${bookingSteps.map(([title,text],i)=>`<li class="how-step"><span class="how-dot" aria-hidden="true"></span><span class="how-num">0${i+1}</span><h3>${title}</h3><p>${text}</p></li>`).join('')}
+      </ol>
+    </div>
+  </section>`;
+}
+function storySection(featured) {
+  return `<section class="story" id="story" aria-labelledby="story-heading">
+    <div class="frame">
+      <div class="section-head"><p class="story-kicker" data-reveal>Three bedrooms · Up to ${guestLabel(featured?.capacity ?? 6)}</p>
+        <h2 id="story-heading" data-reveal="words">${words('Inside Countryside Max.')}</h2></div>
+      <div class="story-body">
+        <div class="story-steps">${storyRooms.map((room,i)=>`<article class="story-step" data-step="${i}" data-chapter="${room.label}" data-time="${room.time}">
+          <figure class="story-figure"><img src="${room.src}" alt="${esc(room.label)} in Countryside Max" loading="lazy"></figure>
+          <p class="story-time">${room.time}</p><h3>${room.label}</h3><p>${room.text}</p>
+          ${i===storyRooms.length-1 ? '<a class="story-link" href="/apartment/countryside-max">View Countryside Max <span aria-hidden="true">→</span></a>' : ''}
+        </article>`).join('')}</div>
+        <div class="story-stage" aria-hidden="true">
+          ${storyRooms.map((room,i)=>`<img src="${room.src}" alt="" ${i?'loading="lazy"':''} data-stage="${i}">`).join('')}
+          <span class="osd osd-top"><span class="rec"></span><span id="osd-time">11:00</span></span>
+          <span class="osd osd-name">Countryside Max</span>
+          <span class="osd osd-room" id="osd-room">Living room</span>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+function readySection() {
+  return `<section class="ready" id="ready" data-chapter="Checkout" data-time="14:00" aria-labelledby="ready-heading">
+    <div class="frame">
+      <div class="ready-status"><span id="ready-label">Getting it ready for the next guest</span><span id="ready-percent">0%</span></div>
+      <div class="ready-bar" aria-hidden="true"><span id="ready-fill"></span></div>
+      <ul class="ready-list">${readyChecklist.map(item=>`<li>${checkIcon}<span>${item}</span></li>`).join('')}</ul>
+      <h2 id="ready-heading" class="ready-heading">${words('Ready when you arrive.')}</h2>
+      <div class="ready-actions"><a class="button" href="/stays">Browse apartments</a><a class="ready-link" href="/account">My stays</a></div>
+    </div>
+  </section>`;
+}
+function stayRail() {
+  const hours = Array.from({length:29},(_,i)=>(10+i)%24);
+  return `<aside class="stay-rail" aria-hidden="true">
+    <div class="rail-ruler" id="rail-ruler">${hours.map((hour,i)=>`<span style="top:${i*48}px">${String(hour).padStart(2,'0')}</span>`).join('')}</div>
+    <div class="rail-readout"><span class="rail-day" id="rail-day">Day 1</span><span class="rail-time" id="rail-time">10:00</span><span class="rail-chapter" id="rail-chapter">Arrive</span></div>
+  </aside>`;
+}
+
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function wireReveals(root) {
+  const targets = [...root.querySelectorAll('[data-reveal]')];
+  if (!targets.length) return;
+  if (reducedMotion() || !('IntersectionObserver' in window)) { targets.forEach(el=>el.classList.add('in')); return; }
+  document.documentElement.classList.add('motion');
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) entry.target.classList.add('in');
+      // Only reset when it leaves through the bottom, i.e. the reader scrolled back up past it.
+      else if (entry.boundingClientRect.top > innerHeight*0.5) entry.target.classList.remove('in');
+    }
+  }, {rootMargin:'0px 0px -10% 0px', threshold:0.12});
+  targets.forEach(el=>observer.observe(el));
+}
+
+function wireStayScroll() {
+  const clamp = (value,min=0,max=1) => Math.min(max,Math.max(min,value));
+  const toMinutes = (time,day) => { const [h,m] = time.split(':').map(Number); return day*1440+h*60+m; };
+  const anchors = [...main.querySelectorAll('[data-time]')].map((el,i,list)=>{
+    // Times after midnight belong to day 2.
+    const previous = list.slice(0,i).map(node=>node.dataset.time);
+    const day = previous.some(t=>t>el.dataset.time) || el.dataset.chapter==='Checkout' ? 1 : 0;
+    return {el, minutes:toMinutes(el.dataset.time,day), chapter:el.dataset.chapter};
+  });
+  const rail = main.querySelector('.stay-rail');
+  const header = document.querySelector('.site-header');
+  const ruler = document.getElementById('rail-ruler');
+  const railTime = document.getElementById('rail-time');
+  const railDay = document.getElementById('rail-day');
+  const railChapter = document.getElementById('rail-chapter');
+  const hero = main.querySelector('.home-intro');
+  const heroCopy = hero.querySelector('.home-copy');
+  const heroPhotos = hero.querySelector('.home-photos');
+  const how = document.getElementById('how-track');
+  const howSteps = [...how.querySelectorAll('.how-step')];
+  const story = document.getElementById('story');
+  const steps = [...story.querySelectorAll('.story-step')];
+  const stage = story.querySelector('.story-stage');
+  const stageImages = [...stage.querySelectorAll('img')];
+  const figures = steps.map(step=>step.querySelector('.story-figure img'));
+  const osdTime = document.getElementById('osd-time');
+  const osdRoom = document.getElementById('osd-room');
+  const ready = document.getElementById('ready');
+  const readyFill = document.getElementById('ready-fill');
+  const readyPercent = document.getElementById('ready-percent');
+  const readyLabel = document.getElementById('ready-label');
+  const readyItems = [...ready.querySelectorAll('.ready-list li')];
+  const readyHeading = document.getElementById('ready-heading');
+  const darkSections = [story, ready];
+  const fmt = minutes => `${String(Math.floor(minutes/60)%24).padStart(2,'0')}:${String(Math.round(minutes%60)).padStart(2,'0')}`;
+  const lights = g => `brightness(${(0.32+0.68*g).toFixed(3)}) saturate(${(0.35+0.65*g).toFixed(3)})`;
+  const still = reducedMotion();
+  let activeStep = -1;
+
+  function update() {
+    const vh = innerHeight;
+    const marker = vh*0.5;
+    // ---- reads ----
+    // Story rooms anchor at their middle, where the heading sits, so the clock reads 13:00 as "Kitchen" passes.
+    const anchorTops = anchors.map(a=>{ const r = a.el.getBoundingClientRect(); return a.el.dataset.step ? r.top+r.height/2 : r.top; });
+    const heroRect = hero.getBoundingClientRect();
+    const howRect = how.getBoundingClientRect();
+    const stepRects = steps.map(step=>step.getBoundingClientRect());
+    const figureRects = figures.map(img=>img.getBoundingClientRect());
+    const readyRect = ready.getBoundingClientRect();
+    const darkRects = darkSections.map(section=>section.getBoundingClientRect());
+    const stageVisible = stage.offsetParent!==null;
+
+    // ---- clock: interpolate between anchors passing the middle of the screen ----
+    let minutes = anchors[0].minutes, chapter = anchors[0].chapter;
+    for (let i=0;i<anchors.length;i++) {
+      if (anchorTops[i] <= marker) {
+        const next = anchors[i+1];
+        const span = next ? anchorTops[i+1]-anchorTops[i] : 1;
+        const t = next ? clamp((marker-anchorTops[i])/span) : 0;
+        minutes = anchors[i].minutes + (next ? (next.minutes-anchors[i].minutes)*t : 0);
+        chapter = anchors[i].chapter;
+      }
+    }
+    // ---- writes ----
+    railTime.textContent = fmt(minutes);
+    railDay.textContent = minutes>=1440 ? 'Day 2' : 'Day 1';
+    railChapter.textContent = chapter;
+    ruler.style.transform = `translate3d(0,${(-(minutes-600)/60*48).toFixed(1)}px,0)`;
+    rail.classList.toggle('on-dark', darkRects.some(r=>r.top<marker && r.bottom>marker));
+    const headerLine = header.offsetHeight*0.5;
+    header.classList.toggle('on-dark', darkRects.some(r=>r.top<headerLine && r.bottom>headerLine));
+
+    if (!still) {
+      const heroProgress = clamp(-heroRect.top/(heroRect.height*0.9));
+      heroCopy.style.transform = `translate3d(0,${(-heroProgress*70).toFixed(1)}px,0)`;
+      heroCopy.style.opacity = (1-heroProgress*1.25).toFixed(3);
+      heroPhotos.style.transform = `translate3d(0,${(heroProgress*heroRect.height*0.18).toFixed(1)}px,0) scale(${(1+heroProgress*0.06).toFixed(4)})`;
+    }
+
+    const howProgress = clamp((vh*0.72-howRect.top)/(howRect.height+vh*0.12));
+    how.style.setProperty('--p',howProgress.toFixed(4));
+    howSteps.forEach((step,i)=>step.classList.toggle('passed', howProgress >= i/howSteps.length+0.02));
+
+    let current = 0;
+    stepRects.forEach((rect,i)=>{ if (rect.top < marker) current = i; });
+    if (current!==activeStep) {
+      activeStep = current;
+      stageImages.forEach((img,i)=>img.classList.toggle('on',i===current));
+      steps.forEach((step,i)=>step.classList.toggle('active',i===current));
+      osdRoom.textContent = storyRooms[current].label;
+    }
+    osdTime.textContent = fmt(minutes);
+    if (!still) {
+      if (stageVisible) {
+        const rect = stepRects[current];
+        const g = clamp((marker-rect.top+vh*0.25)/(vh*0.45));
+        stageImages[current].style.filter = lights(g);
+      } else {
+        figureRects.forEach((rect,i)=>{ figures[i].style.filter = lights(clamp((vh*0.92-rect.top)/(vh*0.5))); });
+      }
+    }
+
+    const atBottom = scrollY+vh >= document.documentElement.scrollHeight-4;
+    const readyProgress = atBottom ? 1 : clamp((vh*0.9-readyRect.top)/(vh*0.45));
+    readyFill.style.transform = `scaleX(${readyProgress.toFixed(4)})`;
+    readyPercent.textContent = Math.round(readyProgress*100)+'%';
+    readyItems.forEach((item,i)=>item.classList.toggle('done', readyProgress >= (i+1)/readyItems.length-0.03));
+    const done = readyProgress>=0.995;
+    readyLabel.textContent = done ? 'Ready for the next guest' : 'Getting it ready for the next guest';
+    readyHeading.classList.toggle('in', done || still);
+  }
+  let queued = false;
+  const schedule = () => { if (!queued) { queued = true; requestAnimationFrame(()=>{ queued = false; update(); }); } };
+  addEventListener('scroll',schedule,{passive:true});
+  addEventListener('resize',schedule);
+  update();
 }
 function renderCatalog(home) {
   const selected = apartmentTypes.some(type => type.id === params.get('type')) ? params.get('type') : '';
@@ -157,13 +442,15 @@ function renderCatalog(home) {
   const categoryHeading = home ? 'h3' : 'h2';
   const listingHeading = selected ? 'h2' : home ? 'h4' : 'h3';
   const selectedLabel = selected ? typeLabel(selected) : 'Apartments';
-  return `<section id="apartments" class="frame catalog">
-    <div class="catalog-heading"><${heading}>${esc(selectedLabel)}</${heading}><p>Some photos and videos are temporarily assigned.</p></div>
-    <nav class="category-nav" aria-label="Apartment types">${tabs.map(type=>`<a href="${filter(type.id)}" ${selected===type.id?'aria-current="true"':''}>${esc(type.label)}</a>`).join('')}</nav>
+  const count = type => rooms.filter(room => !type || room.type === type).length;
+  return `<section id="apartments" class="frame catalog${selected ? ' filtered' : ''}" data-chapter="Apartments" data-time="10:20">
+    <div class="catalog-heading"><${heading} data-reveal="words">${words(selectedLabel)}</${heading}>
+    <nav class="category-nav" aria-label="Apartment types">${tabs.map(type=>`<a href="${filter(type.id)}" ${selected===type.id?'aria-current="true"':''}>${esc(type.label)}<span class="count">${count(type.id)}</span></a>`).join('')}</nav></div>
     ${apartmentTypes.filter(type => !selected || type.id === selected).map((type,index) => `<section class="apartment-category" ${selected ? `aria-label="${esc(type.label)}"` : `aria-labelledby="category-${type.id}"`}>
-      ${selected ? '' : `<${categoryHeading} id="category-${type.id}">${esc(type.label)}</${categoryHeading}>`}
-      <div class="apartment-grid">${rooms.filter(room => room.type === type.id).map((room,i)=>listing(room,!home && index===0 && i<2,listingHeading)).join('')}</div>
+      ${selected ? '' : `<${categoryHeading} id="category-${type.id}" data-reveal>${esc(type.label)}</${categoryHeading}>`}
+      <div class="apartment-grid">${rooms.filter(room => room.type === type.id).map((room,i)=>listing(room,!home && index===0 && i<2,listingHeading,i)).join('')}</div>
     </section>`).join('')}
+    <p class="catalog-note">Some photos and videos are temporarily assigned.</p>
   </section>`;
 }
 function signInLink(label='Sign in') { return `<a class="button" href="/account?next=${encodeURIComponent(path)}">${label}</a>`; }
@@ -172,16 +459,19 @@ function propertyMedia(room) {
   const photos = roomPhotos(room);
   const gallery = photos.map((src,index) => `<button type="button" class="gallery-thumb" data-photo="${index}" aria-label="View photo ${index+1}"><img src="${esc(src)}" alt="" loading="lazy"></button>`).join('');
   return `<section class="apartment-media property-media" aria-label="${name} photos and video">
-    <div class="property-mosaic">${photos.slice(0,3).map((_,index)=>`<button type="button" class="photo-tile" data-open-photo="${index}" aria-label="Open ${name} photo ${index+1}">${rotatingPhoto(photos,index,room.name+' interior',index===0)}</button>`).join('')}</div>
-    <div class="media-actions"><button type="button" class="outline" data-open-photo="0">View all ${photos.length} photos</button>${room.video ? '<button type="button" id="open-tour">Video tour</button>' : ''}</div>
+    <div class="mosaic-wrap">
+      <div class="property-mosaic">${photos.slice(0,3).map((_,index)=>`<button type="button" class="photo-tile" data-open-photo="${index}" aria-label="Open ${name} photo ${index+1}">${rotatingPhoto(photos,index,room.name+' interior',index===0)}</button>`).join('')}</div>
+      <div class="media-actions"><button type="button" class="glass" data-open-photo="0">${gridIcon}<span>${photos.length} photos</span></button>${room.video ? `<button type="button" class="glass" id="open-tour">${playIcon}<span>Video tour</span></button>` : ''}</div>
+    </div>
     <dialog id="property-gallery" class="property-dialog" aria-labelledby="gallery-heading">
-      <div class="dialog-bar"><h2 id="gallery-heading">${name} photos</h2><form method="dialog"><button class="outline">Close</button></form></div>
-      <img id="gallery-image" class="gallery-image" alt="">
-      <div class="gallery-controls"><button type="button" class="outline" id="previous-photo">Previous</button><span id="photo-count" aria-live="polite"></span><button type="button" class="outline" id="next-photo">Next</button></div>
+      <div class="dialog-bar"><h2 id="gallery-heading">${name}</h2><span id="photo-count" aria-live="polite"></span>${closeButton}</div>
+      <div class="gallery-stage"><img id="gallery-image" class="gallery-image" alt="">
+        <button type="button" class="icon-button gallery-nav" id="previous-photo" aria-label="Previous photo">${chevron('left')}</button>
+        <button type="button" class="icon-button gallery-nav" id="next-photo" aria-label="Next photo">${chevron('right')}</button></div>
       <div class="gallery-thumbs">${gallery}</div>
     </dialog>
     ${room.video ? `<dialog id="property-tour" class="property-dialog" aria-labelledby="tour-heading">
-      <div class="dialog-bar"><h2 id="tour-heading">${name} video tour</h2><form method="dialog"><button class="outline">Close</button></form></div>
+      <div class="dialog-bar"><h2 id="tour-heading">${name} video tour</h2>${closeButton}</div>
       <video id="tour-video" class="tour-video" src="${esc(room.video)}" poster="${esc(room.photo ?? '')}" controls playsinline muted preload="none" aria-label="${name} silent video tour"></video>
     </dialog>` : ''}
   </section>`;
@@ -200,6 +490,7 @@ function wirePropertyMedia(room) {
     image.alt = `${room.name} photo ${index+1}`;
     count.textContent = `${index+1} of ${photos.length}`;
     thumbs.forEach((item,i)=>item.setAttribute('aria-current',String(i===index)));
+    thumbs[index]?.scrollIntoView({block:'nearest',inline:'nearest'});
   }
   for (const button of main.querySelectorAll('[data-open-photo]')) {
     button.addEventListener('click',()=>{
@@ -244,9 +535,9 @@ function availabilitySection() {
     <h2 id="availability-heading">Availability</h2>
     <p id="date-instructions" aria-live="polite">Loading available dates…</p>
     <div id="calendar-body" hidden>
-      <div class="calendar-nav"><button type="button" class="outline" id="previous-month">Previous month</button><button type="button" class="outline" id="next-month">Next month</button></div>
+      <div class="calendar-nav"><button type="button" class="icon-button" id="previous-month" aria-label="Previous month">${chevron('left')}</button><button type="button" class="icon-button" id="next-month" aria-label="Next month">${chevron('right')}</button></div>
       <div id="calendar-months" class="calendar-months"></div>
-      <div class="calendar-footer"><p><span class="calendar-swatch"></span> Unavailable</p><button type="button" class="text-button" id="clear-dates" disabled>Clear dates</button></div>
+      <div class="calendar-footer"><p><span class="calendar-swatch" aria-hidden="true">12</span> Unavailable</p><button type="button" class="text-button" id="clear-dates" disabled>Clear dates</button></div>
     </div>
     <button type="button" id="retry-availability" class="outline" hidden>Retry</button>
   </section>`;
@@ -280,7 +571,7 @@ function reservationSection(room) {
       <dl class="review-details"><div><dt>Check-in</dt><dd id="review-arrival"></dd></div><div><dt>Checkout</dt><dd id="review-departure"></dd></div>
         <div><dt>Stay</dt><dd id="review-stay"></dd></div><div><dt>Staying guest and ID</dt><dd id="review-guest"></dd></div></dl>
       <div id="review-quote"></div>
-      <div class="booking-payment"><strong>Payment</strong><p>Full payment confirms your booking. Online checkout is pending, so MA Luxury records payments manually.</p></div>
+      <div class="booking-payment"><strong>Payment</strong><p>Full payment confirms your booking. After you submit, your dates are held for 2 hours. Unpaid requests are released automatically.</p></div>
     </div>
     <div class="booking-navigation"><button type="button" id="booking-back" class="outline" hidden>Back</button><button type="submit" disabled>${user ? 'Continue' : 'Sign in to continue'}</button></div>
     ${note}
@@ -365,7 +656,8 @@ async function wireAvailability(room) {
       const boundary = iso===arrival || iso===departure;
       const inRange = departure && iso>arrival && iso<departure;
       const status = iso===arrival ? ', check-in' : iso===departure ? ', checkout' : !available ? ', unavailable' : '';
-      return `<button type="button" class="calendar-day${boundary?' boundary':inRange?' in-range':''}" data-date="${iso}" aria-label="${fullDateLabel.format(date)}${status}" aria-pressed="${Boolean(boundary)}" ${available?'':'disabled'}>${index+1}</button>`;
+      const edge = departure && arrival!==departure ? iso===arrival ? ' range-start' : iso===departure ? ' range-end' : '' : '';
+      return `<button type="button" class="calendar-day${boundary?' boundary'+edge:inRange?' in-range':''}${iso<start?' past':''}" data-date="${iso}" aria-label="${fullDateLabel.format(date)}${status}" aria-pressed="${Boolean(boundary)}" ${available?'':'disabled'}>${index+1}</button>`;
     }).join('');
     return `<section class="calendar-month" aria-label="${monthLabel.format(value)}">
       <h3>${monthLabel.format(value)}</h3>
@@ -486,7 +778,7 @@ function apartment(room) {
   const related = room.group ? rooms.filter(other => other.group === room.group && other.id !== room.id) : [];
   main.innerHTML = `<section class="frame apartment-page">
     <a class="back" href="/stays">All apartments</a>
-    <div class="apartment-heading"><div><h1>${esc(room.name)}</h1><p>${esc(typeLabel(room.type))}${room.capacity ? ' · Up to '+guestLabel(room.capacity) : ''}${room.location ? ' · '+esc(room.location) : ''}</p>${room.operator ? `<p class="listing-operator">Hosted by ${esc(room.operator)}</p>` : ''}</div>${room.retired ? '' : '<a class="button outline booking-jump" href="#dates">Check availability</a>'}</div>
+    <div class="apartment-heading"><div><h1>${esc(room.name)}</h1><p>${esc(typeLabel(room.type))}${room.capacity ? ' · Up to '+guestLabel(room.capacity) : ''}${room.location ? ' · '+esc(room.location) : ''}</p>${room.operator ? `<p class="listing-operator">Hosted by ${esc(room.operator)}</p>` : ''}</div></div>
     <div class="apartment-layout">
         ${room.gallery?.length ? propertyMedia(room) : room.photo || room.video ? `<figure class="apartment-media">
           <div class="media-stage">
@@ -498,11 +790,13 @@ function apartment(room) {
         ${room.retired ? '' : availabilitySection()}
         <div class="apartment-description">
           <h2>About this apartment</h2><p>${esc(room.description ?? 'A listing from the earlier preview.')}</p>
+          ${apartmentFacts(room)}
           ${related.length ? `<div class="related-layouts"><h3>Other configurations</h3><ul>${related.map(other=>`<li><a href="/apartment/${other.id}"><strong>${esc(other.name)}</strong><span>${esc(typeLabel(other.type))}</span></a></li>`).join('')}</ul></div>` : ''}
         </div>
-      <aside id="reserve" class="panel booking-panel"><h2>Reserve your stay</h2>${reservationSection(room)}</aside>
+      <aside id="reserve" class="panel booking-panel" aria-labelledby="reserve-heading"><h2 id="reserve-heading" class="visually-hidden">Reserve your stay</h2>${panelRate(room)}${reservationSection(room)}</aside>
     </div>
-  </section>`;
+  </section>
+  ${room.retired ? '' : `<div class="mobile-book-bar" id="mobile-book-bar">${panelRate(room)}<a class="button" href="#dates">Check availability</a></div>`}`;
   if (room.gallery?.length) wirePropertyMedia(room);
   const toggle = document.getElementById('media-toggle');
   toggle?.addEventListener('click', () => {
@@ -516,21 +810,51 @@ function apartment(room) {
     if (showVideo) video.play().catch(()=>{});
     else video.pause();
   });
+  wireBookBar();
   if (!room.retired) return wireAvailability(room);
+}
+function apartmentFacts(room) {
+  const facts = [
+    room.bedrooms!==undefined && ['Bedrooms', room.bedrooms ? String(room.bedrooms) : 'Studio'],
+    room.capacity && ['Guests', 'Up to '+room.capacity],
+    ['Check-in', 'From 11 a.m.'],
+    ['Checkout', 'By 2 p.m.']
+  ].filter(Boolean);
+  return `<dl class="apartment-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
+}
+function panelRate(room) {
+  const current = !room.retired && nightlyRate(room,today);
+  return current ? `<p class="panel-rate"><strong>${esc(naira(current.rateKobo))}</strong> <span>night</span></p>` : '';
+}
+function wireBookBar() {
+  const bar = document.getElementById('mobile-book-bar');
+  if (!bar || !('IntersectionObserver' in window)) return;
+  const visible = new Set();
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) entry.isIntersecting ? visible.add(entry.target) : visible.delete(entry.target);
+    bar.toggleAttribute('data-hidden', visible.size>0);
+  }, {rootMargin:'0px 0px -12% 0px'});
+  for (const id of ['dates','reserve']) {
+    const target = document.getElementById(id);
+    if (target) observer.observe(target);
+  }
 }
 function auth(signup=false, title='Your guest account') {
   const portal = path === '/owner' || path.startsWith('/owner/') || path === '/staff';
   const heading = portal ? title : signup ? 'Create an account' : 'Sign in';
   const featured = !portal ? roomFor('countryside-max') : null;
+  if (portal) document.body.classList.add('in-app');
   main.innerHTML = `<section class="frame auth-layout${portal?' portal-auth':''}">
     <div class="auth-content">
-      <h1>${heading}</h1>
+      ${portal ? '<span class="portal-mark"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></span>' : ''}
+      <h1>${heading}</h1>${portal ? '<p class="portal-sub">Sign in to continue.</p>' : ''}
       <div class="panel auth-panel">
         ${path==='/staff' && params.has('activated') ? '<p class="notice" role="status">Account activated. Sign in with your new password.</p>' : ''}
         ${form('auth',input('Email address','email','email','autocomplete="email"')+input('Password','password','password',`minlength="12" maxlength="128" autocomplete="${signup?'new-password':'current-password'}"`),signup?'Create account':'Sign in')}
         ${portal?'':`<div class="auth-alternate"><span>${signup?'Already have an account?':'New to MA Luxury?'}</span><button type="button" id="switch-auth" class="text-button">${signup?'Sign in':'Create an account'}</button></div>`}
       </div>
     </div>
+    ${portal ? '<a class="portal-back" href="/">Back to website</a>' : ''}
     ${featured?.photo ? `<figure class="auth-photo">${photo(featured,'fetchpriority="high"')}<figcaption>Countryside Max</figcaption></figure>` : ''}
   </section>`;
   document.getElementById('switch-auth')?.addEventListener('click',()=>auth(!signup,title));
@@ -538,7 +862,7 @@ function auth(signup=false, title='Your guest account') {
     const result = await api(signup?'signup':'login',data);
     const next = params.get('next');
     const destination = next?.startsWith('/') ? new URL(next,location.origin) : null;
-    if (destination?.origin === location.origin && /^\/(room|apartment)\/[a-z0-9-]+$/.test(destination.pathname)) location.href=destination.href;
+    if (destination?.origin === location.origin && /^\/((room|apartment)\/[a-z0-9-]+|services)$/.test(destination.pathname)) location.href=destination.href;
     else if (portal) location.reload();
     else location.href=result.user.role==='guest'?'/account':'/'+result.user.role;
   });
@@ -549,8 +873,17 @@ const bookingLabels = {
   pending:'Awaiting payment',confirmed:'Confirmed',checked_in:'Checked in',
   checked_out:'Checked out',cancelled:'Cancelled',blocked:'Blocked for repair'
 };
+const holdTime = new Intl.DateTimeFormat('en-GB',{hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Africa/Lagos'});
+const holdDay = new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'Africa/Lagos'});
+const holdLabel = value => {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  const sameDay = holdDay.format(date)===holdDay.format(new Date());
+  return holdTime.format(date).replace(' am',' a.m.').replace(' pm',' p.m.')+(sameDay ? ' today' : ', '+holdDay.format(date));
+};
+const statusLabel = b => b.expired_at ? 'Expired · unpaid' : bookingLabels[b.status];
 const feeLabels = {held:'Held',refund_due:'Refund approved',withheld:'Withheld',refunded:'Refunded'};
-const naira = amount => new Intl.NumberFormat('en-NG',{style:'currency',currency:'NGN'}).format(amount/100);
+const naira = amount => new Intl.NumberFormat('en-NG',{style:'currency',currency:'NGN',minimumFractionDigits:amount%100?2:0,maximumFractionDigits:2}).format(amount/100);
 const bookingReference = id => 'MA-'+id.replaceAll('-','').slice(0,12).toUpperCase();
 const isConfirmedStay = booking => ['confirmed','checked_in'].includes(booking.status);
 const ownerButtons = booking => {
@@ -577,76 +910,110 @@ function identityControls(booking) {
     (['cancelled','checked_out'].includes(booking.status) ? `<div class="identity-controls">
       <button class="outline" type="button" data-identity-action="remove" data-identity-booking="${id}">Remove guest IDs</button><span class="identity-result" role="status"></span></div>` : '');
 }
-function bookings(list,owner=false,empty='No reservations yet.') {
-  if (!list.length) return `<p class="muted">${empty}</p>`;
-  return `<ul class="list reservation-list">${list.map(b=>`<li>
-    <div class="reservation-row"><strong>${esc(b.roomName ?? roomName(b.room))}</strong><span class="booking-status" data-status="${esc(b.status)}">${esc(bookingLabels[b.status])}</span></div>
-    <p>${dateLabel.format(new Date(b.arrival))} to ${dateLabel.format(new Date(b.departure))}${b.guest_count?' · '+guestLabel(b.guest_count):''}</p>
-    ${b.reason ? `<p>${esc(b.reason)}</p>` : `<small>Reference ${esc(bookingReference(b.id))}${owner?' · '+esc(b.email):''}</small>`}
-    ${bookedQuote(b)}
-    ${Number.isFinite(b.net_kobo) ? `<p>Stay spend ${esc(naira(b.net_kobo))}</p>` : ''}
-    ${b.feeStatus ? `<p class="guest-fee">Caution fee ${esc(naira(b.amount_kobo))} · ${esc(feeLabels[b.feeStatus])}</p>${b.feeReason ? `<p>${esc(b.feeReason)}</p>` : ''}` : ''}
-    ${b.guest_name ? `<p>Staying guest ${esc(b.guest_name)}${b.booked_for==='someone_else'?' · Booked by someone else':''}</p>` : ''}
-    ${owner ? identityControls(b)+ownerButtons(b) : ''}
-  </li>`).join('')}</ul>`;
-}
 function reports(list,owner=false) {
   return list.length ? `<ul class="list">${list.map(r=>`<li><strong>${esc(r.roomName ?? roomName(r.room))} · ${esc(r.category)}</strong><p>${esc(r.details)}</p><small class="report-meta">${owner?`${esc(r.role)} · ${esc(r.email)} · `: ''}<span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></small>${owner&&r.status==='Open'?form('resolve-'+r.id,'','Mark resolved'):''}</li>`).join('')}</ul>` : '<p class="muted">No reports yet.</p>';
 }
 const reportFields = role => `<label>Category<select name="category" required>${(role==='staff'?['Damage','Maintenance','Supplies','Environment','Other']:['Cleanliness','Amenities','Noise','Other']).map(c=>`<option>${c}</option>`).join('')}</select></label><label>What happened?<textarea name="details" required maxlength="2000"></textarea></label>`;
-function workspace(label, links, content) {
-  return `<div class="frame workspace">
-    <aside class="workspace-sidebar"><p>${label}</p><nav aria-label="${label} navigation">${links.map(([id,text])=>`<a href="${id.startsWith('/')?id:'#'+id}" ${id===path?'aria-current="page"':''}>${text}</a>`).join('')}</nav></aside>
-    <div class="workspace-content">${content}</div>
-  </div>`;
-}
-const workspaceHeading = (title, detail='') => `<div class="workspace-heading"><div><h1>${title}</h1>${detail ? `<p>${esc(detail)}</p>` : ''}</div>${logout}</div>`;
 
+function stayCard(b) {
+  const room = roomFor(b.room);
+  const name = b.roomName ?? roomName(b.room);
+  const nights = nightsBetween(b.arrival,b.departure);
+  const active = isConfirmedStay(b) && b.arrival<=today && b.departure>=today;
+  const money = [
+    b.quoted_kobo && [b.priced_through===b.departure ? 'Stay total' : 'Priced so far', naira(b.quoted_kobo)],
+    Number.isFinite(b.net_kobo) && b.net_kobo>0 && ['Paid', naira(b.net_kobo)],
+    b.feeStatus && ['Caution fee', naira(b.amount_kobo)+' · '+feeLabels[b.feeStatus]]
+  ].filter(Boolean);
+  return `<article class="stay-card">
+    <a class="stay-photo" href="/apartment/${esc(b.room)}" tabindex="-1" aria-hidden="true">${photo(room,'loading="lazy"') || ''}</a>
+    <div class="stay-body">
+      <div class="stay-top"><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span><small>${esc(bookingReference(b.id))}</small></div>
+      <h3><a href="/apartment/${esc(b.room)}">${esc(name)}</a></h3>
+      <dl class="stay-dates">
+        <div><dt>Check-in</dt><dd>${shortDate.format(new Date(b.arrival))}</dd><small>From 11 a.m.</small></div>
+        <span class="stay-nights" aria-hidden="true">${nightLabel(nights)}</span>
+        <div><dt>Checkout</dt><dd>${shortDate.format(new Date(b.departure))}</dd><small>By 2 p.m.</small></div>
+      </dl>
+      <p class="stay-meta">${[b.guest_count && guestLabel(b.guest_count), b.guest_name && 'Staying guest '+esc(b.guest_name)+(b.booked_for==='someone_else'?' (booked by you)':'')].filter(Boolean).join(' · ')}</p>
+      ${money.length ? `<dl class="stay-money">${money.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''}
+      ${b.feeReason ? `<p class="stay-note">${esc(b.feeReason)}</p>` : ''}
+      ${b.status==='pending' ? `<p class="stay-hold">${b.hold_until ? `Pay by <strong>${esc(holdLabel(b.hold_until))}</strong> to keep these dates.` : 'Full payment confirms this booking.'} Unpaid requests are released after 2 hours.</p>` : ''}
+      ${active ? `<div class="stay-actions"><a class="button small" href="/room/${esc(b.room)}">Room services</a></div>` : ''}
+    </div>
+  </article>`;
+}
+function pastStays(list) {
+  return `<ul class="list past-list">${list.map(b=>`<li><a href="/apartment/${esc(b.room)}"><strong>${esc(b.roomName ?? roomName(b.room))}</strong></a>
+    <span>${stayRange(b)}</span><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span>
+    ${b.feeStatus ? `<small>Caution fee ${esc(naira(b.amount_kobo))} · ${esc(feeLabels[b.feeStatus])}${b.feeReason?' · '+esc(b.feeReason):''}</small>` : ''}</li>`).join('')}</ul>`;
+}
 async function account() {
   if (!user) return auth();
   if (user.role !== 'guest') {location.replace('/'+user.role);return;}
   const [data,spend] = await Promise.all([api('dashboard'),api('my-spend')]);
   const paidByBooking = new Map(spend.byBooking.map(row=>[row.booking,row.net_kobo]));
-  const enrichedBookings = data.bookings.map(booking=>({...booking,net_kobo:paidByBooking.get(booking.id)}));
+  const stays = data.bookings.map(booking=>({...booking,net_kobo:paidByBooking.get(booking.id)}));
+  const current = stays.filter(b=>['pending','confirmed','checked_in'].includes(b.status) && b.departure>=today).reverse();
+  const past = stays.filter(b=>!current.includes(b));
   const request = data.bookings.find(booking=>booking.id===params.get('request'));
-  const confirmation = request ? `<p class="notice" role="status">Booking reference <strong>${esc(bookingReference(request.id))}</strong> · ${esc(bookingLabels[request.status])}</p>` : '';
-  main.innerHTML = workspace('Guest account',[['my-reservations','Reservations'],['my-reports','My reports']],
-    `${workspaceHeading('My stays',user.email)}${confirmation}
-      ${financeMetrics([['Total spent',naira(spend.summary.net_kobo)],['Completed stays',spend.summary.completed],['Loyalty tier',spend.summary.tier]])}
-      <div class="dashboard-grid"><section id="my-reservations" class="panel"><h2>Reservations</h2>${bookings(enrichedBookings)}${data.bookings.length?'':'<a class="button outline" href="/stays">Browse apartments</a>'}</section><section id="my-reports" class="panel"><h2>My reports</h2>${reports(data.reports)}</section></div>`);
+  main.innerHTML = `<section class="frame guest-page">
+    <div class="guest-head"><div><h1>My stays</h1><p>${esc(user.email)}</p></div>${form('logout','','Sign out')}</div>
+    ${request ? `<div class="banner" role="status">${icon.check}<div><strong>Booking request received</strong><p>Reference ${esc(bookingReference(request.id))}. ${request.status==='pending' && request.hold_until ? `Your dates are held until ${esc(holdLabel(request.hold_until))}. Pay in full before then to confirm.` : 'Full payment confirms your booking.'}</p></div></div>` : ''}
+    ${statStrip([['Total spent',naira(spend.summary.net_kobo)],['Completed stays',spend.summary.completed],['Loyalty tier',spend.summary.tier]])}
+    <section class="guest-section" aria-labelledby="current-heading"><h2 id="current-heading">Upcoming</h2>
+      ${current.length ? `<div class="stay-cards">${current.map(stayCard).join('')}</div>`
+        : `<div class="guest-empty"><p>No upcoming stays.</p><a class="button" href="/stays">Browse apartments</a></div>`}</section>
+    ${past.length ? `<section class="guest-section" aria-labelledby="past-heading"><h2 id="past-heading">Past and cancelled</h2>${pastStays(past)}</section>` : ''}
+    <section class="guest-section" aria-labelledby="reports-heading"><h2 id="reports-heading">My reports</h2>
+      ${data.reports.length ? reports(data.reports) : '<p class="muted">Scan the QR code in your apartment to report an issue during your stay.</p>'}</section>
+  </section>`;
   wireLogout();
 }
-async function roomService(room) {
-  const heading = `<div class="room-heading"><div><p class="eyebrow">Room services</p><h1>${esc(room.name)}</h1><p>${esc(typeLabel(room.type))}</p></div>${photo(room)}</div>`;
-  if (user?.role==='staff') {
-    main.innerHTML = `<section class="frame room-page">${heading}<div class="dashboard-grid">
-      <section class="panel"><h2>Report a room issue</h2><p class="muted">This report will be assigned to ${esc(room.name)}.</p>${form('qr-staff-report',reportFields('staff'),'Submit report')}</section>
-      <section class="panel"><h2>Housekeeping</h2><a class="button outline" href="/staff">My submitted reports</a></section>
-    </div></section>`;
-    wire('qr-staff-report',async (values,message)=>{
-      await api('reports',{...values,room:room.id});
-      document.getElementById('qr-staff-report').reset();
-      message.textContent='Report sent to management.';
-    });
+/* ── Room services: one central QR code in every apartment ── */
+let servicesStay = '';
+const serviceHero = (room, eyebrow, title, subtitle='') => `<div class="room-hero${room?.photo?'':' no-photo'}">${photo(room,'fetchpriority="high"')}<div class="room-hero-copy"><p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div></div>`;
+async function services(preferRoom='', feedback='') {
+  // Staff and the owner already have a home built for this: send them there.
+  if (user?.role==='staff') return location.replace('/staff');
+  if (user?.role==='owner') return location.replace('/owner');
+  const featured = roomFor('countryside-max');
+  if (!user) {
+    main.innerHTML = `<section class="frame room-page">${serviceHero(featured,'MA Luxury','Room services')}
+      <section class="panel room-signin"><h2>Sign in to continue</h2>
+        <dl class="room-roles"><div><dt>Guests</dt><dd>Extend your stay or report an issue in your apartment.</dd></div><div><dt>Staff</dt><dd>See your cleaning schedule, clock in and out, and report damage.</dd></div></dl>
+        ${signInLink('Sign in')}<p class="room-hint">Guests: use the account you booked with.</p></section></section>`;
     return;
   }
-  if (!user || user.role !== 'guest') {
-    main.innerHTML = `<section class="frame room-page">${heading}<div class="panel"><h2>Sign in for room services</h2><p>Guests can extend their stay or report an issue. Staff can report damage, maintenance, or supply problems.</p>${user?logout:signInLink('Sign in')}</div></section>`;
+  const data = await api('dashboard');
+  const active = data.bookings.filter(b=>isConfirmedStay(b) && b.arrival<=today && b.departure>=today);
+  const signedInAs = `<div class="room-who"><span class="avatar" aria-hidden="true">${esc(user.email[0].toUpperCase())}</span><span>Signed in as <strong>${esc(user.email)}</strong></span>${form('logout','','Sign out')}</div>`;
+  if (!active.length) {
+    const upcoming = data.bookings.filter(b=>['pending','confirmed'].includes(b.status) && b.arrival>today).at(-1);
+    main.innerHTML = `<section class="frame room-page">${serviceHero(featured,'MA Luxury','Room services')}${signedInAs}
+      <section class="panel">${panelHead('No active stay')}<p class="panel-note">${upcoming
+        ? `Room services open when you check in to ${esc(upcoming.roomName ?? roomName(upcoming.room))} on ${esc(fullDateLabel.format(new Date(upcoming.arrival)))}.`
+        : 'Room services are for guests during their stay. Signed in with a different account? Sign out and use the one you booked with.'}</p>
+        <a class="button outline" href="/account">View my stays</a></section></section>`;
     return wireLogout();
   }
-  const data = await api('dashboard');
-  const active = data.bookings.find(b=>isConfirmedStay(b) && b.room===room.id && b.arrival<=today && b.departure>=today);
-  main.innerHTML = `<section class="frame room-page">${heading}${active?`<div class="dashboard-grid"><section class="panel"><h2>Extend your stay</h2><p>Your current checkout is ${esc(active.departure)}.</p>${form('extend',input('New checkout','departure','date',`min="${esc(active.departure)}"`),'Extend booking')}</section><section class="panel"><h2>Report an issue</h2>${form('report',reportFields('guest'),'Send report')}</section></div>`:'<section class="panel"><h2>Manage your stay</h2><p>An active reservation for this apartment is required.</p><a class="button" href="/account">View my stays</a></section>'}</section>`;
-  wire('extend', async data => {
-    await api('extend',{...data,id:active.id,room:room.id});
-    await roomService(room);
-    document.querySelector('#extend .notice').textContent='Your checkout date has been updated.';
-  });
-  wire('report', async (data, note) => {
-    await api('reports',{...data,room:room.id});
-    document.getElementById('report').reset();
-    note.textContent='Your report was sent to management.';
-  });
+  const stay = active.find(b=>b.id===servicesStay) ?? active.find(b=>b.room===preferRoom) ?? active[0];
+  servicesStay = stay.id;
+  const room = roomFor(stay.room);
+  const name = stay.roomName ?? roomName(stay.room);
+  const mine = data.reports.filter(r=>r.room===stay.room);
+  main.innerHTML = `<section class="frame room-page">${serviceHero(room,'Room services',name,room?.type ? typeLabel(room.type) : '')}${signedInAs}
+    ${active.length>1 ? `<div class="segmented room-switch" role="group" aria-label="Your apartments">${active.map(b=>`<button type="button" data-stay="${esc(b.id)}" aria-pressed="${b.id===stay.id}">${esc(b.roomName ?? roomName(b.room))}</button>`).join('')}</div>` : ''}
+    <div class="room-stay"><div><span>Your stay</span><strong>${esc(stayRange(stay))}</strong></div><div><span>Checkout</span><strong>By 2 p.m., ${esc(shortDate.format(new Date(stay.departure)))}</strong></div></div>
+    <section class="panel">${panelHead('Extend your stay')}<p class="panel-note">Pick a later checkout. We’ll check the apartment is free first.</p>${form('extend',input('New checkout','departure','date',`min="${esc(addDays(stay.departure,1))}" value="${esc(addDays(stay.departure,1))}"`),'Extend stay')}</section>
+    <section class="panel">${panelHead('Report an issue')}<p class="panel-note">Something not working in ${esc(name)}? It goes straight to management.</p>${form('report',reportFields('guest'),'Send report')}
+      ${mine.length ? `<h3 class="sub-head">Your reports</h3><ul class="list room-reports">${mine.map(r=>`<li><div class="reservation-row"><strong>${esc(r.category)}</strong><span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></div><p>${esc(r.details)}</p></li>`).join('')}</ul>` : ''}</section>
+  </section>`;
+  wireLogout();
+  for (const button of main.querySelectorAll('[data-stay]')) button.onclick = ()=>{ servicesStay = button.dataset.stay; services(preferRoom); };
+  wire('extend', async values => { await api('extend',{...values,id:stay.id,room:stay.room}); await services(preferRoom,'Checkout updated.'); });
+  wire('report', async values => { await api('reports',{...values,room:stay.room}); await services(preferRoom,'Report sent to management.'); });
+  toast(feedback);
 }
 function turnoverStatus(task) {
   if (task.outcome==='ready') return 'Ready';
@@ -711,17 +1078,20 @@ async function staff(feedback='') {
   today = schedule.today;
   const upcoming = schedule.assignments.filter(shift=>shift.status==='in_progress' || (shift.status==='scheduled' && shift.work_date>=schedule.today));
   const history = schedule.assignments.filter(shift=>!upcoming.includes(shift)).reverse();
-  main.innerHTML = workspace('Housekeeping',[['staff-schedule','Cleaning schedule'],['file-report','Report an issue'],['staff-history','Submitted reports']],
-    `${workspaceHeading('Staff portal')}<p class="notice" role="status">${esc(feedback)}</p>
-      <section id="staff-schedule" class="panel"><h2>Cleaning schedule</h2><p class="muted">Times are shown in Lagos time. Clock in on the scheduled date, then clock out when finished.</p>
-        ${cleaningList(upcoming,false,'No upcoming cleanings assigned.')}
+  const now = upcoming.filter(shift=>shift.status==='in_progress' || shift.work_date===schedule.today);
+  const later = upcoming.filter(shift=>!now.includes(shift));
+  main.innerHTML = appShell({nav:staffNav, role:'Staff', title:'Cleaning schedule', detail:esc(fullDateLabel.format(new Date(schedule.today)))+' · Lagos time', content:`
+      <section id="staff-schedule" class="panel">${panelHead('Today',`<span class="panel-count">${now.length}</span>`)}
+        ${cleaningList(now,false,'Nothing scheduled for today.')}
+        ${later.length ? `<h3 class="sub-head">Coming up <span>${later.length}</span></h3>${cleaningList(later)}` : ''}
         ${history.length ? `<details class="cleaning-history"><summary>Past assignments</summary>${cleaningList(history)}</details>` : ''}
       </section>
-      <div class="dashboard-grid owner-columns"><section id="file-report" class="panel"><h2>Report an issue</h2>${form('staff-report',
-        `<label>Location<select name="room" required><option value="">Choose a location</option><option value="property-surroundings">Property surroundings</option>${options(data.partnerRooms)}</select></label>`+
-        reportFields('staff'),'Submit report')}</section><section id="staff-history" class="panel"><h2>Submitted reports</h2>${reports(data.reports)}</section></div>`);
+      <div class="split"><section id="file-report" class="panel">${panelHead('Report an issue')}${form('staff-report',
+        `<label>Apartment or area<select name="room" required><option value="">Choose where the issue is</option>${options(data.partnerRooms)}<option value="property-surroundings">Property surroundings (outside, shared areas)</option></select></label>`+
+        reportFields('staff'),'Submit report')}</section><section id="staff-history" class="panel">${panelHead('My reports',`<span class="panel-count">${data.reports.length}</span>`)}${reports(data.reports)}</section></div>`});
   wireLogout();
-  wireCleaningActions(upcoming,false,staff);
+  toast(feedback);
+  wireCleaningActions([...now,...later],false,staff);
   const report = document.getElementById('staff-report');
   report.elements.room.onchange = ()=>{
     if (report.elements.room.value==='property-surroundings') report.elements.category.value='Environment';
@@ -733,33 +1103,33 @@ async function housekeeping(feedback='') {
   const [schedule,directory] = await Promise.all([api('cleaning'),api('staff-directory')]);
   today = schedule.today;
   const selected = schedule.turnovers.find(task=>task.booking===params.get('turnover') && !task.assignment);
-  const queue = schedule.turnovers.length ? `<ul class="list">${schedule.turnovers.map(task=>`<li>
+  const queue = schedule.turnovers.length ? `<ul class="list turnover-list">${schedule.turnovers.map(task=>`<li>
     <div class="reservation-row"><strong>${esc(task.roomName ?? roomName(task.room))}</strong><span class="booking-status" data-status="pending">${turnoverStatus(task)}</span></div>
     <p>Checkout ${dateLabel.format(new Date(task.departure))} · ${esc(bookingReference(task.booking))}</p>
     ${!task.assignment ? `<a class="button outline" href="/owner/housekeeping?turnover=${encodeURIComponent(task.booking)}#assign-cleaning">Assign cleaning</a>` : ''}
     ${task.outcome==='damage' ? (task.report_status==='Resolved'
       ? form('turnover-ready-'+task.assignment,'','Mark room ready')
-      : '<a class="date-link" href="/owner#owner-reports">Review damage report</a>') : ''}
-  </li>`).join('')}</ul>` : '<p class="muted">New checkouts appear here automatically.</p>';
+      : '<a class="date-link" href="/owner/reports">Review damage report</a>') : ''}
+  </li>`).join('')}</ul>` : emptyState('No rooms waiting. New checkouts appear here automatically.');
   const activeStaff = directory.staff.filter(member=>member.status==='active');
   const assignments = schedule.assignments.filter(shift=>shift.status!=='cancelled');
   const upcoming = assignments.filter(shift=>shift.work_date>=schedule.today || shift.status==='in_progress');
   const history = schedule.assignments.filter(shift=>!upcoming.includes(shift)).reverse();
-  main.innerHTML = workspace('Property management',ownerModuleLinks,`${workspaceHeading('Cleaning schedule')}
-    <p class="notice" role="status">${esc(feedback)}</p>
-    <section class="panel"><h2>Checkout cleaning queue</h2>${queue}</section>
-    <div class="dashboard-grid owner-columns"><section class="panel" id="assign-cleaning"><h2>${selected?'Assign checkout cleaning':'Assign a cleaning'}</h2>${activeStaff.length ? form('cleaning-assignment',
+  main.innerHTML = ownerShell('Cleaning',`
+    <section class="panel">${panelHead('Checkout cleaning queue',`<span class="panel-count">${schedule.turnovers.length}</span>`)}${queue}</section>
+    <div class="split"><section class="panel" id="assign-cleaning">${panelHead(selected?'Assign checkout cleaning':'Assign a cleaning')}${activeStaff.length ? form('cleaning-assignment',
       `<label>Staff member<select name="staff" required><option value="">Choose staff</option>${activeStaff.map(member=>`<option value="${esc(member.id)}">${esc(member.email)}</option>`).join('')}</select></label>
       ${selected ? `<p><strong>${esc(selected.roomName ?? roomName(selected.room))}</strong></p><input type="hidden" name="turnover" value="${esc(selected.booking)}">`
         : `<label>Apartment<select name="room" required><option value="">Choose an apartment</option>${options(schedule.partnerRooms)}</select></label>`}
       ${input('Cleaning date','workDate','date',`min="${today}" value="${today}"`)}
       <div class="fields">${input('Start (Lagos time)','start','time')}${input('End (Lagos time)','end','time')}</div>
-      <label>Instructions <span class="muted">(optional)</span><textarea name="instructions" maxlength="500"></textarea></label>`,'Assign cleaning')
+      <label><span>Instructions <span class="muted">(optional)</span></span><textarea name="instructions" maxlength="500"></textarea></label>`,'Assign cleaning')
       : '<p class="muted">A staff member must activate their account before you can assign a cleaning.</p><a class="button outline" href="/owner/staff">Staff accounts</a>'}</section>
-    <section class="panel"><h2>Upcoming and active</h2>${cleaningList(upcoming,true,'No cleanings scheduled.')}
+    <section class="panel">${panelHead('Upcoming and active')}${cleaningList(upcoming,true,'No cleanings scheduled.')}
       ${history.length?`<details class="cleaning-history"><summary>Past and cancelled assignments</summary>${cleaningList(history,true)}</details>`:''}
-    </section></div>`);
+    </section></div>`,{detail:'Times are in Lagos time.'});
   wireLogout();
+  toast(feedback);
   wire('cleaning-assignment',async values=>{ await api('cleaning-assignment',values); await housekeeping('Cleaning assigned.'); });
   wireCleaningActions(schedule.assignments,true,housekeeping);
   for (const task of schedule.turnovers) wire('turnover-ready-'+task.assignment,async()=>{
@@ -768,111 +1138,290 @@ async function housekeeping(feedback='') {
   });
 }
 
-async function owner(operationDate=today, feedback='') {
+/* ── Owner console ── */
+const addDays = (iso, count) => new Date(Date.parse(iso)+count*dayMs).toISOString().slice(0,10);
+const nightsBetween = (from, to) => Math.round((Date.parse(to)-Date.parse(from))/dayMs);
+const shortDate = new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});
+const stayRange = b => `${shortDate.format(new Date(b.arrival))} – ${shortDate.format(new Date(b.departure))}`;
+const plural = (count, one, many=one+'s') => `${count} ${count===1?one:many}`;
+const ownedRooms = partnerRooms => [...rooms.filter(room=>!room.partner),...partnerRooms];
+
+async function loadOwnerBookings() {
   const data = await api('dashboard');
-  const storedQr = document.querySelector('#qr-card')?.dataset.room;
-  const guestsByBooking = new Map();
+  const guests = new Map();
   for (const guest of data.additionalGuests) {
-    if (!guestsByBooking.has(guest.booking)) guestsByBooking.set(guest.booking,[]);
-    guestsByBooking.get(guest.booking).push(guest);
+    if (!guests.has(guest.booking)) guests.set(guest.booking,[]);
+    guests.get(guest.booking).push(guest);
   }
-  const stays = data.bookings.filter(booking=>!booking.reason)
-    .map(booking=>({...booking,additionalGuests:guestsByBooking.get(booking.id) ?? []}));
-  const requests = stays.filter(booking=>booking.status==='pending');
-  const reservations = stays.filter(booking=>booking.status!=='pending');
-  const blocks = data.bookings.filter(booking=>booking.status==='blocked');
-  const operations = reservations.filter(booking=>isConfirmedStay(booking) || booking.status==='checked_out');
-  const metrics = [
-    ['Awaiting payment',requests.length],
-    ['Arrivals today',operations.filter(b=>b.arrival===today).length],
-    ['Departures today',operations.filter(b=>b.departure===today).length]
-  ];
-  main.innerHTML = workspace('Property management',[
-    ['owner-requests','Booking requests'],['owner-operations','Arrivals and departures'],['owner-reservations','Reservations'],
-    ['owner-repairs','Repair blocks'],['owner-qr','Room QR codes'],['owner-reports','Reports'],['/owner/staff','Staff accounts'],['/owner/housekeeping','Cleaning schedule'],['/owner/caution-fees','Caution fees'],['/owner/finance','Finances and loyalty'],['/owner/partners','Partner properties']
-  ],`<div class="owner-page">${workspaceHeading('Owner dashboard')}
-    <p class="notice" id="owner-feedback" role="status">${esc(feedback)}</p>
-    <div class="grid metrics">${metrics.map(([label,num])=>`<div class="panel"><div class="metric">${num}</div>${label}</div>`).join('')}</div>
-    <section class="panel" id="owner-requests"><h2>Booking requests</h2>${bookings(requests,true,'No bookings awaiting payment.')}</section>
-    <section class="panel" id="owner-operations"><div class="operations-heading"><h2>Arrivals and departures</h2><label>View date <input id="operations-date" type="date" value="${esc(operationDate)}"></label></div>
-      <div class="dashboard-grid" id="operations-lists"></div>
-    </section>
-    <div class="dashboard-grid owner-columns">
-      <div><section class="panel" id="owner-reservations"><h2>Reservations</h2>${bookings(reservations,true)}</section>
-      <section class="panel" id="owner-repairs"><h2>Repair blocks</h2>${form('repair-block',
-        `<label>Apartment<select name="room" required>${options(data.partnerRooms)}</select></label><div class="fields">${input('Block from','arrival','date',`min="${today}"`)}${input('Reopens on','departure','date',`min="${today}"`)}</div><label>Repair reason<textarea name="reason" maxlength="300" required></textarea></label>`,'Block dates')}
-        ${bookings(blocks,true,'No repair blocks.')}</section>
-      <section class="panel" id="owner-qr"><h2>Room QR codes</h2>${form('qr',`<label>Apartment<select name="room" required>${options(data.partnerRooms)}</select></label>`,'Generate QR code')}<div id="qr-card" class="qr-card"></div></section></div>
-      <section class="panel" id="owner-reports"><h2>Guest and staff reports</h2>${reports(data.reports,true)}</section>
-    </div></div>`);
-  wireLogout();
-  const day = document.getElementById('operations-date');
-  const operationsLists = document.getElementById('operations-lists');
-  const ownerFeedback = document.getElementById('owner-feedback');
-  const renderOperations = () => {
-    operationsLists.innerHTML = `<section><h3>Arrivals</h3>${bookings(operations.filter(b=>b.arrival===day.value),true,'No arrivals.')}</section>
-      <section><h3>Departures</h3>${bookings(operations.filter(b=>b.departure===day.value),true,'No departures.')}</section>`;
-  };
-  day.onchange = renderOperations;
-  renderOperations();
-  let changingBooking = false;
-  document.querySelector('.owner-page').addEventListener('click',async event=>{
+  const all = data.bookings.map(booking=>({...booking,additionalGuests:guests.get(booking.id) ?? []}));
+  return {...data, all, stays:all.filter(b=>b.status!=='blocked'), blocks:all.filter(b=>b.status==='blocked')};
+}
+function ownerPrimary(b) {
+  const small = 'small';
+  if (b.status==='pending' && b.departure>today) return `<a class="button ${small}" href="${esc(financeLink({customer:b.account,booking:b.id}))}">Record payment</a>`;
+  if (b.status==='confirmed' && b.arrival<=today && b.departure>today) return `<button type="button" class="${small}" data-booking-id="${esc(b.id)}" data-booking-action="check-in">Check in</button>`;
+  if (b.status==='checked_in' && b.departure<=today) return `<button type="button" class="${small}" data-booking-id="${esc(b.id)}" data-booking-action="check-out">Check out</button>`;
+  if (b.status==='blocked') return `<button type="button" class="outline ${small}" data-booking-id="${esc(b.id)}" data-booking-action="remove-block">Remove block</button>`;
+  return '';
+}
+function ownerMore(b) {
+  if (b.status==='blocked') return '';
+  const facts = [
+    ['Reference', bookingReference(b.id)],
+    ['Booked by', b.email],
+    b.guest_name && ['Staying guest', b.guest_name+(b.booked_for==='someone_else' ? ' (booked for them)' : '')],
+    b.quoted_kobo && ['Priced', b.priced_through===b.departure ? naira(b.quoted_kobo)+' for the full stay' : naira(b.quoted_kobo)+' through '+dateLabel.format(new Date(b.priced_through))]
+  ].filter(Boolean);
+  const cancel = ['pending','confirmed'].includes(b.status)
+    ? `<button type="button" class="outline small danger" data-booking-id="${esc(b.id)}" data-booking-action="cancel">Cancel booking</button>` : '';
+  return `<dl class="row-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+    ${identityControls(b)}${cancel ? `<div class="row-danger">${cancel}</div>` : ''}`;
+}
+function bookingRow(b, groups='') {
+  const name = b.roomName ?? roomName(b.room);
+  const block = b.status==='blocked';
+  const more = ownerMore(b);
+  const search = [name,b.email,b.guest_name,bookingReference(b.id),b.reason].filter(Boolean).join(' ').toLowerCase();
+  return `<li class="row" data-groups="${groups}" data-search="${esc(search)}">
+    <div class="row-main"><strong>${esc(name)}</strong><span class="row-sub">${block ? esc(b.reason) : esc(b.guest_name ?? b.email)}</span></div>
+    <div class="row-dates"><span>${stayRange(b)}</span><small>${nightLabel(nightsBetween(b.arrival,b.departure))}${b.guest_count?' · '+guestLabel(b.guest_count):''}</small></div>
+    <div class="row-amount">${b.quoted_kobo ? `<span>${esc(naira(b.quoted_kobo))}</span><small>${b.priced_through===b.departure?'Stay total':'Partly priced'}</small>` : `<small>${block?'Repair':'No quote'}</small>`}</div>
+    <div class="row-status"><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span>${b.status==='pending' && b.hold_until ? `<small>Held until ${esc(holdLabel(b.hold_until))}</small>` : ''}</div>
+    <div class="row-actions">${ownerPrimary(b)}${more ? `<button type="button" class="icon-button row-toggle" aria-expanded="false" aria-label="Details for ${esc(name)}, ${esc(stayRange(b))}">${icon.down}</button>` : ''}</div>
+    ${more ? `<div class="row-more" hidden>${more}</div>` : ''}
+  </li>`;
+}
+const rowsHead = cols => `<div class="rows-head" aria-hidden="true">${cols.map(c=>`<span>${c}</span>`).join('')}</div>`;
+function bookingRows(list, empty, groupsFor, head=['Apartment and guest','Dates','Amount','Status','']) {
+  if (!list.length) return emptyState(empty);
+  return `<div class="rows-wrap">${rowsHead(head)}
+    <ul class="rows">${list.map(b=>bookingRow(b,groupsFor?.(b) ?? '')).join('')}</ul></div>`;
+}
+function wireBookingActions(root, refresh) {
+  let busy = false;
+  root.addEventListener('click',async event=>{
+    const toggle = event.target.closest('.row-toggle');
+    if (toggle) {
+      const panel = toggle.closest('.row').querySelector('.row-more');
+      const open = toggle.getAttribute('aria-expanded')!=='true';
+      toggle.setAttribute('aria-expanded',String(open));
+      panel.hidden = !open;
+      return;
+    }
     const identity = event.target.closest('[data-identity-action]');
     if (identity) {
       const result = identity.closest('.identity-controls').querySelector('.identity-result');
       const {identityAction,identityBooking,identityPerson} = identity.dataset;
       if (identityAction==='remove' && !confirm('Permanently remove all uploaded IDs and NINs from this booking?')) return;
-      identity.disabled=true;
+      identity.disabled = true;
       try {
         if (identityAction==='number') {
           if (identity.textContent==='Hide NIN') { result.textContent=''; identity.textContent='Show NIN'; }
           else {
-            const {number}=await api('booking-id?view=number&booking='+identityBooking+'&person='+identityPerson);
-            result.textContent=number ? 'NIN '+number : 'No NIN recorded.';
-            identity.textContent='Hide NIN';
+            const {number} = await api('booking-id?view=number&booking='+identityBooking+'&person='+identityPerson);
+            result.textContent = number ? 'NIN '+number : 'No NIN recorded.';
+            identity.textContent = 'Hide NIN';
           }
         } else {
           await api('booking-id',{booking:decodeURIComponent(identityBooking)});
-          await owner(day.value || today,'Guest IDs removed.');
+          await refresh('Guest IDs removed.');
         }
-      } catch (error) { result.textContent=error.message; }
-      finally { identity.disabled=false; }
+      } catch (error) { result.textContent = error.message; }
+      finally { identity.disabled = false; }
       return;
     }
     const button = event.target.closest('[data-booking-action]');
-    if (!button || changingBooking) return;
+    if (!button || busy) return;
     const {bookingAction, bookingId} = button.dataset;
     if (bookingAction==='cancel' && !confirm('Cancel this booking and release its dates?')) return;
     if (bookingAction==='remove-block' && !confirm('Remove this repair block and release its dates?')) return;
-    changingBooking = true;
+    busy = true;
     button.disabled = true;
     try {
       const result = await api('booking-action',{id:bookingId,action:bookingAction});
-      await owner(day.value || today,bookingAction==='remove-block' ? 'Repair block removed.' : 'Booking updated · '+bookingLabels[result.status]);
+      await refresh(bookingAction==='remove-block' ? 'Repair block removed.' : 'Booking updated · '+bookingLabels[result.status]);
     } catch (error) {
-      ownerFeedback.setAttribute('data-error','');
-      ownerFeedback.textContent = error.message;
-      ownerFeedback.scrollIntoView({block:'center'});
+      toast(error.message,true);
     } finally {
-      changingBooking = false;
+      busy = false;
       button.disabled = false;
     }
   });
-  wire('repair-block',async values=>{
-    await api('repair-blocks',values);
-    await owner(day.value || today,'Repair dates blocked.');
-  });
-  const showQR = room => {
-    const link = location.origin+'/room/'+room;
-    const endpoint = '/api/qr?room='+room;
-    const card = document.querySelector('#qr-card');
-    card.dataset.room=room;
-    card.innerHTML=`<h3>${esc(data.partnerRooms.find(entry=>entry.id===room)?.name ?? roomName(room))}</h3><p>Scan and sign in. Guests can manage their stay. Staff can report room issues.</p><img src="${endpoint}" alt="QR code for apartment ${room}"><p><a href="${esc(link)}">${esc(link)}</a></p><a class="outline button" href="${endpoint}" download="ma-luxury-room-${room}.svg">Download QR</a> <button type="button" class="outline" id="print">Print card</button>`;
-    document.querySelector('#print').onclick=()=>window.print();
+}
+function wireFilter(root, initial, emptyId) {
+  const tabs = [...root.querySelectorAll('[data-filter]')];
+  const search = root.querySelector('[data-search-input]');
+  const rows = [...root.querySelectorAll('.rows > .row')];
+  let current = tabs.some(tab=>tab.dataset.filter===initial) ? initial : tabs[0]?.dataset.filter;
+  function apply() {
+    const term = search?.value.trim().toLowerCase() ?? '';
+    let shown = 0;
+    for (const row of rows) {
+      row.hidden = !(row.dataset.groups.split(' ').includes(current) && (!term || row.dataset.search.includes(term)));
+      if (!row.hidden) shown++;
+    }
+    for (const tab of tabs) tab.setAttribute('aria-pressed',String(tab.dataset.filter===current));
+    const empty = document.getElementById(emptyId);
+    if (empty) empty.hidden = shown>0;
+    root.querySelector('.rows-head')?.toggleAttribute('hidden',shown===0);
+    const url = new URL(location.href);
+    url.searchParams.set('view',current);
+    if (term) url.searchParams.set('q',term); else url.searchParams.delete('q');
+    history.replaceState(null,'',url);
+  }
+  for (const tab of tabs) tab.addEventListener('click',()=>{ current = tab.dataset.filter; apply(); });
+  search?.addEventListener('input',apply);
+  apply();
+}
+const filterTabs = (tabs, counts) => `<div class="segmented" role="group" aria-label="Filter">${tabs.map(([key,label])=>
+  `<button type="button" data-filter="${key}" aria-pressed="false">${label}<span class="count">${counts[key] ?? 0}</span></button>`).join('')}</div>`;
+const searchBox = (placeholder, value='') => `<label class="search">${icon.search}<span class="visually-hidden">Search</span><input type="search" data-search-input placeholder="${placeholder}" value="${esc(value)}"></label>`;
+
+function occupancyChart(all, roomList, days=14) {
+  const dates = Array.from({length:days},(_,i)=>addDays(today,i));
+  const end = addDays(today,days);
+  const live = all.filter(b=>['pending','confirmed','checked_in','blocked'].includes(b.status) && b.departure>today && b.arrival<end);
+  const weekday = new Intl.DateTimeFormat('en-GB',{weekday:'narrow',timeZone:'UTC'});
+  const cellClass = d => { const dow = new Date(d).getUTCDay(); return `tape-cell${dow===0||dow===6?' weekend':''}${d===today?' today':''}`; };
+  const dayCells = dates.map((d,i)=>`<span class="${cellClass(d)}" style="grid-column:${2+2*i}/span 2"></span>`).join('');
+  const rowsHtml = roomList.map(room=>{
+    const bars = live.filter(b=>b.room===room.id).map(b=>{
+      const a = nightsBetween(today,b.arrival), d = nightsBetween(today,b.departure);
+      const from = a<0 ? 2 : 3+2*a, to = d>=days ? 2+2*days : 3+2*d;
+      const label = b.status==='blocked' ? 'Repair' : (b.guest_name ?? b.email ?? '').split(/[\s@]/)[0];
+      const title = `${b.status==='blocked' ? 'Repair block' : (b.guest_name ?? b.email)} · ${stayRange(b)} · ${bookingLabels[b.status]}`;
+      const href = b.status==='blocked' ? '/owner/rooms' : '/owner/bookings?view=all&q='+encodeURIComponent(bookingReference(b.id).toLowerCase());
+      return `<a class="tape-bar${a<0?' cut':''}" data-status="${esc(b.status)}" style="grid-column:${from}/${to}" href="${href}" title="${esc(title)}"><span>${esc(label)}</span></a>`;
+    }).join('');
+    return `<div class="tape-row"><span class="tape-room">${esc(room.name)}</span>${dayCells}${bars}</div>`;
+  }).join('');
+  return `<div class="tape-scroll" tabindex="0" role="region" aria-label="Occupancy for the next ${days} days"><div class="tape" style="--cols:repeat(${days*2},minmax(0,1fr))">
+    <div class="tape-row tape-dates" aria-hidden="true"><span class="tape-room"></span>${dates.map((d,i)=>{
+      const date = new Date(d);
+      return `<span class="${cellClass(d)}" style="grid-column:${2+2*i}/span 2"><small>${weekday.format(date)}</small>${date.getUTCDate()}</span>`;
+    }).join('')}</div>${rowsHtml}</div></div>`;
+}
+const tapeLegend = `<div class="legend"><span data-status="confirmed">Confirmed</span><span data-status="pending">Awaiting payment</span><span data-status="blocked">Repair</span></div>`;
+
+async function owner(feedback='') {
+  const [data, cleaning, fees] = await Promise.all([loadOwnerBookings(), api('cleaning').catch(()=>null), api('caution-fees').catch(()=>null)]);
+  const roomList = ownedRooms(data.partnerRooms);
+  const live = data.stays.filter(b=>isConfirmedStay(b) || b.status==='checked_out');
+  const tonight = data.stays.filter(b=>isConfirmedStay(b) && b.arrival<=today && b.departure>today);
+  const pending = data.stays.filter(b=>b.status==='pending');
+  const toCheckIn = data.stays.filter(b=>b.status==='confirmed' && b.arrival<=today && b.departure>today);
+  const toCheckOut = data.stays.filter(b=>b.status==='checked_in' && b.departure<=today);
+  const unassigned = cleaning?.turnovers.filter(task=>!task.assignment) ?? [];
+  const feeDecisions = fees?.fees.filter(f=>(f.feeStatus==='held' && ['checked_out','cancelled'].includes(f.status)) || f.feeStatus==='refund_due') ?? [];
+  const openReports = data.reports.filter(r=>r.status==='Open');
+  const attention = [
+    [pending.length, plural(pending.length,'booking')+' awaiting payment', '/owner/bookings?view=pending'],
+    [toCheckIn.length, plural(toCheckIn.length,'guest')+' to check in', '#moves'],
+    [toCheckOut.length, plural(toCheckOut.length,'guest')+' to check out', '#moves'],
+    [unassigned.length, plural(unassigned.length,'checkout clean')+' to assign', '/owner/housekeeping'],
+    [feeDecisions.length, plural(feeDecisions.length,'caution fee')+' to settle', '/owner/caution-fees'],
+    [openReports.length, plural(openReports.length,'open report'), '/owner/reports']
+  ].filter(([count])=>count>0);
+  main.innerHTML = ownerShell('Today',`
+    ${statStrip([
+      ['Occupied tonight',`${tonight.length} of ${roomList.length}`],
+      ['Arrivals today',live.filter(b=>b.arrival===today).length],
+      ['Departures today',live.filter(b=>b.departure===today).length],
+      ['Awaiting payment',pending.length]
+    ])}
+    <div class="today-grid">
+      <section class="panel attention" aria-labelledby="attention-heading">${panelHead('<span id="attention-heading">Needs attention</span>')}
+        ${attention.length ? `<ul class="attention-list">${attention.map(([count,text,href])=>`<li><a href="${href}"><span class="attention-count">${count}</span><span>${esc(text.replace(/^\d+ /,''))}</span>${icon.arrow}</a></li>`).join('')}</ul>`
+          : emptyState('Nothing needs your attention.')}
+      </section>
+      <section class="panel" id="moves">${panelHead('Arrivals and departures',`<label class="date-pick"><span class="visually-hidden">Date</span><input id="operations-date" type="date" value="${esc(today)}"></label>`)}
+        <div id="operations-lists"></div>
+      </section>
+    </div>
+    <section class="panel">${panelHead('Next 14 days',tapeLegend)}${occupancyChart(data.all,roomList)}</section>`,
+    {detail:esc(fullDateLabel.format(new Date(today)))});
+  wireLogout();
+  const day = document.getElementById('operations-date');
+  const lists = document.getElementById('operations-lists');
+  const renderMoves = () => {
+    const arriving = live.filter(b=>b.arrival===day.value), leaving = live.filter(b=>b.departure===day.value);
+    lists.innerHTML = `<h3 class="sub-head">Arriving <span>${arriving.length}</span></h3>${bookingRows(arriving,'No arrivals.')}
+      <h3 class="sub-head">Departing <span>${leaving.length}</span></h3>${bookingRows(leaving,'No departures.')}`;
   };
-  wire('qr',({room})=>showQR(room));
-  if (storedQr) showQR(storedQr);
-  for(const report of data.reports) wire('resolve-'+report.id,async()=>{await api('resolve',{id:report.id});await owner(day.value || today);});
+  day.onchange = renderMoves;
+  renderMoves();
+  wireBookingActions(main.querySelector('.app-main'),owner);
+  toast(feedback);
+}
+
+async function ownerBookings(feedback='') {
+  const data = await loadOwnerBookings();
+  const tabs = [['all','All'],['pending','Awaiting payment'],['upcoming','Upcoming'],['in-house','In house'],['past','Checked out'],['cancelled','Cancelled']];
+  const groupOf = b => ({pending:'pending',confirmed:'upcoming',checked_in:'in-house',checked_out:'past',cancelled:'cancelled'})[b.status];
+  const counts = {all:data.stays.length};
+  for (const b of data.stays) counts[groupOf(b)] = (counts[groupOf(b)] ?? 0)+1;
+  main.innerHTML = ownerShell('Reservations',`
+    <section class="panel filtered-panel">
+      <div class="toolbar">${filterTabs(tabs,counts)}${searchBox('Guest, email or reference',params.get('q') ?? '')}</div>
+      ${bookingRows(data.stays,'No reservations yet. New bookings appear here.',b=>'all '+groupOf(b))}
+      <p class="filter-empty" id="bookings-empty" hidden>No reservations match.</p>
+    </section>`,{detail:plural(data.stays.length,'reservation')});
+  wireLogout();
+  wireFilter(main.querySelector('.filtered-panel'),params.get('view') ?? 'all','bookings-empty');
+  wireBookingActions(main.querySelector('.app-main'),ownerBookings);
+  if (params.get('q')) main.querySelector('.row:not([hidden]) .row-toggle')?.click();
+  toast(feedback);
+}
+
+async function ownerReports(feedback='') {
+  const data = await api('dashboard');
+  const counts = {open:0,resolved:0,all:data.reports.length};
+  for (const r of data.reports) counts[r.status==='Open'?'open':'resolved']++;
+  const when = value => { const date = new Date(value); return Number.isFinite(date.getTime()) ? clockLabel.format(date) : ''; };
+  main.innerHTML = ownerShell('Reports',`
+    <section class="panel filtered-panel">
+      <div class="toolbar">${filterTabs([['open','Open'],['resolved','Resolved'],['all','All']],counts)}${searchBox('Apartment, category or email')}</div>
+      ${data.reports.length ? `<ul class="rows report-rows">${data.reports.map(r=>`<li class="row" data-groups="all ${r.status==='Open'?'open':'resolved'}" data-search="${esc([r.roomName ?? roomName(r.room),r.category,r.email,r.details].join(' ').toLowerCase())}">
+        <div class="row-main"><strong>${esc(r.roomName ?? roomName(r.room))} <span class="tag">${esc(r.category)}</span></strong>
+          <p class="row-text">${esc(r.details)}</p>
+          <span class="row-sub">${esc(r.role==='staff'?'Staff':'Guest')} · ${esc(r.email)}${when(r.created) ? ' · '+esc(when(r.created)) : ''}</span></div>
+        <div class="row-status"><span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></div>
+        <div class="row-actions">${r.status==='Open' ? `<button type="button" class="outline small" data-resolve="${esc(r.id)}">Mark resolved</button>` : ''}</div>
+      </li>`).join('')}</ul>` : emptyState('No reports yet. Guest and staff reports appear here.')}
+      <p class="filter-empty" id="reports-empty" hidden>No reports here.</p>
+    </section>`,{detail:counts.open ? plural(counts.open,'open report') : 'All reports resolved'});
+  wireLogout();
+  wireFilter(main.querySelector('.filtered-panel'),params.get('view') ?? (counts.open ? 'open' : 'all'),'reports-empty');
+  main.querySelector('.app-main').addEventListener('click',async event=>{
+    const button = event.target.closest('[data-resolve]');
+    if (!button) return;
+    button.disabled = true;
+    try { await api('resolve',{id:button.dataset.resolve}); await ownerReports('Report resolved.'); }
+    catch (error) { toast(error.message,true); button.disabled = false; }
+  });
+  toast(feedback);
+}
+
+async function ownerRooms(feedback='') {
+  const data = await loadOwnerBookings();
+  main.innerHTML = ownerShell('Rooms',`
+    <div class="split">
+      <section class="panel">${panelHead('Block dates for repairs')}
+        <p class="panel-note">Blocked dates can’t be booked until the block is removed.</p>
+        ${form('repair-block',`<label>Apartment<select name="room" required>${options(data.partnerRooms)}</select></label><div class="fields">${input('Block from','arrival','date',`min="${today}"`)}${input('Reopens on','departure','date',`min="${today}"`)}</div><label>Reason<textarea name="reason" maxlength="300" required placeholder="e.g. Replacing the kitchen tap"></textarea></label>`,'Block dates')}
+      </section>
+      <section class="panel" id="owner-qr">${panelHead('Room services QR code')}
+        <p class="panel-note">One code for every apartment. Guests who scan it see the apartment they booked; staff see their schedule and can report an issue in any apartment.</p>
+        <div id="qr-card" class="qr-card"><img src="/api/qr" alt="Room services QR code"><div><h3>Room services</h3><p><a href="${esc(location.origin)}/services">${esc(location.host)}/services</a></p>
+          <div class="qr-actions"><a class="outline button small" href="/api/qr" download="ma-luxury-room-services.svg">Download</a><button type="button" class="outline small" id="print">Print</button></div></div></div>
+      </section>
+    </div>
+    <section class="panel">${panelHead('Repair blocks',`<span class="panel-count">${data.blocks.length}</span>`)}${bookingRows(data.blocks,'No repair blocks.',null,['Apartment and reason','Dates','','Status',''])}</section>`);
+  wireLogout();
+  wireBookingActions(main.querySelector('.app-main'),ownerRooms);
+  wire('repair-block',async values=>{ await api('repair-blocks',values); await ownerRooms('Repair dates blocked.'); });
+  document.getElementById('print').onclick = ()=>window.print();
+  toast(feedback);
 }
 function partnerListingFields(listing) {
   const fields = [
@@ -880,37 +1429,35 @@ function partnerListingFields(listing) {
     ['Location','location',120]
   ].map(([label,key,max])=>input(label,key,'text',`maxlength="${max}" value="${esc(listing?.[key] ?? '')}"`)).join('');
   return fields+`<label>Description<textarea name="description" maxlength="1200" required>${esc(listing?.description ?? '')}</textarea></label>
-    <label>Cover photo URL <span class="muted">(optional)</span><input name="photo" type="url" maxlength="1800" placeholder="https://" value="${esc(listing?.photo ?? '')}"></label>`;
+    <label><span>Cover photo URL <span class="muted">(optional)</span></span><input name="photo" type="url" maxlength="1800" placeholder="https://" value="${esc(listing?.photo ?? '')}"></label>`;
 }
 
 async function partnerCatalog(feedback='') {
   const {businesses,listings} = await api('partner-catalog');
   const businessOptions = businesses.map(b=>`<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('');
   const typeOptions = apartmentTypes.map(type=>`<option value="${type.id}">${esc(type.label)}</option>`).join('');
-  main.innerHTML = workspace('Property management',[
-    ['/owner','Operations'],['/owner/partners','Partner properties'],['partner-businesses','Businesses'],['partner-listings','Listings']
-  ],`${workspaceHeading('Partner properties')}
-    <p class="notice" role="status">${esc(feedback)}</p>
-    <div class="dashboard-grid">
-      <section class="panel" id="partner-businesses"><h2>Businesses</h2>
+  main.innerHTML = ownerShell('Partners',`
+    <div class="split">
+      <section class="panel" id="partner-businesses">${panelHead('Businesses',`<span class="panel-count">${businesses.length}</span>`)}
         ${form('partner-business',input('Business name','name','text','maxlength="100"'),'Add business')}
         ${businesses.length ? `<ul class="list partner-business-list">${businesses.map(b=>`<li><strong>${esc(b.name)}</strong></li>`).join('')}</ul>` : ''}
       </section>
-      <section class="panel"><h2>New apartment</h2>${businesses.length ? form('partner-listing',
+      <section class="panel">${panelHead('New apartment')}${businesses.length ? form('partner-listing',
         `<label>Partner business<select name="business" required>${businessOptions}</select></label>
           <label>Layout<select name="type" required>${typeOptions}</select></label>`+partnerListingFields(),
         'Save draft') : '<p class="muted">Add a business first to create a listing.</p>'}
       </section>
     </div>
-    <section class="panel partner-listings" id="partner-listings"><h2>Listings</h2>
+    <section class="panel partner-listings" id="partner-listings">${panelHead('Listings',`<span class="panel-count">${listings.length}</span>`)}
       ${listings.length ? `<ul class="list">${listings.map(l=>`<li class="partner-listing">
         <div class="reservation-row"><h3>${esc(l.name)}</h3><span class="booking-status" data-status="${l.published?'confirmed':'pending'}">${l.published?'Published':'Draft'}</span></div>
         <p class="muted">${esc(l.operator)} · ${esc(typeLabel(l.type))} · ${esc(l.location)}</p>
         ${l.published ? `<a class="date-link" href="/apartment/${esc(l.id)}">View guest listing</a>` : ''}
         <details><summary>Edit listing</summary>${form('edit-'+l.id,partnerListingFields(l),'Save changes')}</details>
         ${form('visibility-'+l.id,'',l.published?'Unpublish listing':'Publish listing')}
-      </li>`).join('')}</ul>` : '<p class="muted">No partner apartments yet.</p>'}</section>`);
+      </li>`).join('')}</ul>` : emptyState('No partner apartments yet.')}</section>`,{detail:'Apartments run by partner businesses, listed on your site.'});
   wireLogout();
+  toast(feedback);
   wire('partner-business',async values=>{
     await api('partner-business',values);
     await partnerCatalog('Business added.');
@@ -931,25 +1478,21 @@ async function partnerCatalog(feedback='') {
     });
   }
 }
-const ownerModuleLinks = [
-  ['/owner','Operations'],['/owner/staff','Staff accounts'],['/owner/housekeeping','Cleaning schedule'],
-  ['/owner/caution-fees','Caution fees'],['/owner/finance','Finances and loyalty'],['/owner/partners','Partner properties']
-];
 
 async function staffDirectory(invitation) {
   const {staff:accounts} = await api('staff-directory');
-  main.innerHTML = workspace('Property management',ownerModuleLinks,`${workspaceHeading('Staff accounts')}
-    <div class="dashboard-grid"><section class="panel"><h2>Invite a staff member</h2>
+  main.innerHTML = ownerShell('Staff',`
+    <div class="split"><section class="panel">${panelHead('Invite a staff member')}
       <p class="muted">Create an invitation link so the staff member can set their own password. A new link replaces any pending invitation for that email.</p>
       ${form('staff-invite',input('Staff email','email','email','autocomplete="off" maxlength="254"'),'Create invitation')}
       ${invitation ? `<div class="invitation-result"><p role="status">Invitation ready for <strong>${esc(invitation.email)}</strong>. It expires in 48 hours.</p>
         <label for="staff-invite-link">Activation link</label><input id="staff-invite-link" readonly value="${esc(invitation.link)}">
         <button id="copy-staff-invite" type="button" class="outline">Copy invitation link</button><p id="copy-invite-status" role="status"></p>
       </div>` : ''}
-    </section><section class="panel"><h2>Staff directory</h2>
-      ${accounts.length ? `<ul class="list">${accounts.map(account=>`<li class="reservation-row"><strong>${esc(account.email)}</strong>
-        <span class="booking-status" data-status="${account.status==='active'?'confirmed':'pending'}">${account.status==='active'?'Active':account.expires<=Date.now()?'Invitation expired':'Invited'}</span></li>`).join('')}</ul>` : '<p class="muted">No individual staff accounts yet.</p>'}
-    </section></div>`);
+    </section><section class="panel">${panelHead('Staff directory',`<span class="panel-count">${accounts.length}</span>`)}
+      ${accounts.length ? `<ul class="list people-list">${accounts.map(account=>`<li><span class="avatar" aria-hidden="true">${esc(account.email[0].toUpperCase())}</span><strong>${esc(account.email)}</strong>
+        <span class="booking-status" data-status="${account.status==='active'?'confirmed':account.expires<=Date.now()?'cancelled':'pending'}">${account.status==='active'?'Active':account.expires<=Date.now()?'Invitation expired':'Invited'}</span></li>`).join('')}</ul>` : emptyState('No staff accounts yet. Invite your first cleaner.')}
+    </section></div>`,{detail:'Staff sign in at /staff to see their cleaning schedule.'});
   wireLogout();
   wire('staff-invite',async values=>staffDirectory(await api('staff-invite',values)));
   document.getElementById('copy-staff-invite')?.addEventListener('click',async()=>{
@@ -964,7 +1507,8 @@ function activateStaff() {
   const invitation = new URLSearchParams(location.hash.slice(1));
   const token = invitation.get('token');
   const email = invitation.get('email') ?? '';
-  main.innerHTML = `<section class="frame auth-layout portal-auth"><div class="auth-content"><h1>Set your staff password</h1><div class="panel auth-panel">
+  document.body.classList.add('in-app');
+  main.innerHTML = `<section class="frame auth-layout portal-auth"><div class="auth-content"><span class="portal-mark"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></span><h1>Set your staff password</h1><p class="portal-sub">Choose a password of at least 12 characters.</p><div class="panel auth-panel">
     ${token ? form('activate-staff',
       input('Staff email','email','email',`value="${esc(email)}" autocomplete="email"`)+
       input('New password','password','password','minlength="12" maxlength="128" autocomplete="new-password"'),
@@ -992,23 +1536,43 @@ function feeActions(booking) {
 }
 async function cautionFees(feedback='') {
   const {fees} = await api('caution-fees');
-  main.innerHTML = workspace('Property management',ownerModuleLinks,`${workspaceHeading('Caution fees')}
-    <p class="notice" role="status">${esc(feedback)}</p>
-    <section class="panel"><h2>Booking deposits</h2><p class="muted">Record the amount collected. After checkout or cancellation, approve a refund or record a withholding reason.</p>
-    ${fees.length ? `<ul class="list fee-list">${fees.map(booking=>{
-      const ready = booking.feeStatus==='held' && ['checked_out','cancelled'].includes(booking.status);
-      return `<li><div class="reservation-row"><h3>${esc(booking.roomName ?? roomName(booking.room))}</h3>
-        <span class="booking-status" data-status="${ready||booking.feeStatus==='refund_due'?'pending':'confirmed'}">${ready?'Awaiting decision':esc(feeLabels[booking.feeStatus] ?? 'Collection not recorded')}</span></div>
-        <p>${dateLabel.format(new Date(booking.arrival))} to ${dateLabel.format(new Date(booking.departure))} · ${esc(bookingLabels[booking.status])}</p>
-        <small>Reference ${esc(bookingReference(booking.id))} · ${esc(booking.email)}</small>
-        ${booking.amount_kobo ? `<p><strong>${esc(naira(booking.amount_kobo))}</strong></p>` : ''}
-        ${booking.feeReason ? `<p>${esc(booking.feeReason)}</p>` : ''}
-        ${booking.refund_reference ? `<p>Refund reference ${esc(booking.refund_reference)}</p>` : ''}
-        ${booking.turnover ? `<div class="fee-cleaning"><p><strong>Checkout cleaning</strong> · ${turnoverStatus(booking)}</p>
-          ${booking.damageDetails ? `<p>${esc(booking.damageDetails)} <span class="muted">· ${esc(booking.damageStatus)}</span></p>` : ''}</div>` : ''}
-        ${feeActions(booking)}</li>`;
-    }).join('')}</ul>` : '<p class="muted">Confirmed stays will appear here.</p>'}</section>`);
+  const stage = f => !f.feeStatus ? ['collect','Not recorded','',''] 
+    : f.feeStatus==='held' && ['checked_out','cancelled'].includes(f.status) ? ['settle','Decision needed','pending','Decide']
+    : f.feeStatus==='refund_due' ? ['settle','Refund to send','pending','Record refund']
+    : f.feeStatus==='held' ? ['held','Held','confirmed','']
+    : ['closed',feeLabels[f.feeStatus],'cancelled',''];
+  const counts = {};
+  for (const f of fees) counts[stage(f)[0]] = (counts[stage(f)[0]] ?? 0)+1;
+  const initial = params.get('view') ?? (counts.settle ? 'settle' : 'collect');
+  main.innerHTML = ownerShell('Caution fees',`
+    <section class="panel filtered-panel">
+      <div class="toolbar">${filterTabs([['settle','To settle'],['collect','To collect'],['held','Held'],['closed','Closed']],counts)}${searchBox('Apartment, email or reference')}</div>
+      ${fees.length ? `<div class="rows-wrap">${rowsHead(['Apartment and guest','Stay','Deposit','Status',''])}<ul class="rows">${fees.map(f=>{
+        const [group,label,status,actionLabel] = stage(f);
+        const name = f.roomName ?? roomName(f.room);
+        const form = feeActions(f);
+        const button = form ? `<button type="button" class="${actionLabel?'':'outline '}small row-toggle" aria-expanded="false">${actionLabel || 'Record deposit'}</button>` : '';
+        return `<li class="row" data-groups="${group}" data-search="${esc([name,f.email,bookingReference(f.id)].join(' ').toLowerCase())}">
+          <div class="row-main"><strong>${esc(name)}</strong><span class="row-sub">${esc(f.email)}</span></div>
+          <div class="row-dates"><span>${stayRange(f)}</span><small>${esc(bookingLabels[f.status])}</small></div>
+          <div class="row-amount">${f.amount_kobo ? `<span>${esc(naira(f.amount_kobo))}</span>` : '<small>—</small>'}</div>
+          <div class="row-status"><span class="booking-status" data-status="${status}">${esc(label)}</span></div>
+          <div class="row-actions">${button}</div>
+          ${form || f.feeReason || f.refund_reference || f.turnover ? `<div class="row-more" ${form?'hidden':''}>
+            <dl class="row-facts"><div><dt>Reference</dt><dd>${esc(bookingReference(f.id))}</dd></div>
+              ${f.turnover ? `<div><dt>Checkout cleaning</dt><dd>${esc(turnoverStatus(f))}</dd></div>` : ''}
+              ${f.damageDetails ? `<div><dt>Damage</dt><dd>${esc(f.damageDetails)} · ${esc(f.damageStatus)}</dd></div>` : ''}
+              ${f.feeReason ? `<div><dt>Reason withheld</dt><dd>${esc(f.feeReason)}</dd></div>` : ''}
+              ${f.refund_reference ? `<div><dt>Refund reference</dt><dd>${esc(f.refund_reference)}</dd></div>` : ''}</dl>
+            ${form}</div>` : ''}
+        </li>`;
+      }).join('')}</ul></div>` : emptyState('Confirmed stays will appear here.')}
+      <p class="filter-empty" id="fees-empty" hidden>Nothing here.</p>
+    </section>`,{detail:'Record each deposit when it’s collected. After checkout, refund it or record why it was withheld.'});
+  wireFilter(main.querySelector('.filtered-panel'),initial,'fees-empty');
+  wireBookingActions(main.querySelector('.app-main'),cautionFees);
   wireLogout();
+  toast(feedback);
   const actions = [
     ['collect','record-collection','Collection recorded.'],['approve','approve-refund','Refund approved. Send the refund and record its reference.'],
     ['withhold','withhold','Fee marked withheld.'],['refund','record-refund','Refund marked sent.']
@@ -1021,10 +1585,7 @@ async function cautionFees(feedback='') {
   }
 }
 
-function financeMetrics(metrics) {
-  return `<div class="grid metrics finance-metrics">${metrics.map(([label,value])=>
-    `<div class="panel"><div class="metric">${esc(value)}</div>${esc(label)}</div>`).join('')}</div>`;
-}
+const financeMetrics = metrics => statStrip(metrics);
 const financeLink = values => '/owner/finance?'+new URLSearchParams(values);
 const tierBadge = tier => `<span class="loyalty-tier" data-tier="${esc(tier)}">${esc(tier)}</span>`;
 
@@ -1047,7 +1608,7 @@ function loyaltyForm(rules) {
 }
 function customerDirectory(customers,start,end) {
   if (!customers.length) return '<p class="muted">Customer accounts will appear here.</p>';
-  return `<label class="finance-search">Find a customer<input type="search" id="customer-search" placeholder="Search by email"></label>
+  return `<label class="search finance-search">${icon.search}<span class="visually-hidden">Find a customer</span><input type="search" id="customer-search" placeholder="Search by email"></label>
     <div class="table-scroll" tabindex="0" role="region" aria-label="Customer spending"><table class="finance-table">
       <thead><tr><th scope="col">Customer</th><th scope="col">Net spend</th><th scope="col">Completed stays</th><th scope="col">Nights stayed</th><th scope="col">Tier</th></tr></thead>
       <tbody>${customers.map(customer=>`<tr data-customer-email="${esc(customer.email)}"><th scope="row"><a href="${esc(financeLink({customer:customer.id,from:start,to:end}))}">${esc(customer.email)}</a></th>
@@ -1097,20 +1658,20 @@ async function finance(feedback='') {
   const metrics = customer
     ? [['All-time net spend',naira(customer.net_kobo)],['Completed stays',customer.completed],['Nights stayed',customer.nights],['Loyalty tier',customer.tier]]
     : [['All-time net stay spend',naira(total)],['Net spend in period',naira(periodNet)],['Guest accounts',customers.length]];
-  main.innerHTML = workspace('Property management',ownerModuleLinks,`${workspaceHeading(customer?'Customer finances':'Finances and loyalty',customer?.email)}
+  main.innerHTML = ownerShell(customer?esc(customer.email):'Finances',`
     ${customer ? `<a class="back" href="${esc(financeLink({from:start,to:end}))}">All customers</a>` : ''}
-    <p class="notice" role="status">${esc(feedback)}</p>
     ${financeMetrics(metrics)}
-    ${customer ? `<div class="dashboard-grid finance-columns"><section class="panel"><h2>Stay history</h2>${stayHistory(stays)}</section>
-      <section class="panel"><h2>Record a stay payment or refund</h2><p class="muted">Enter transactions that have already taken place.</p>${transactionForm(stays)}</section></div>`
-      : `<section class="panel"><h2>Customer spending</h2><p class="muted">Ranked by recorded stay payments less refunds. Caution fees are tracked separately.</p>${customerDirectory(customers,start,end)}</section>`}
-    <section class="panel finance-period"><h2>Spending by day</h2>
+    ${customer ? `<div class="dashboard-grid finance-columns"><section class="panel">${panelHead('Stay history')}${stayHistory(stays)}</section>
+      <section class="panel">${panelHead('Record a stay payment or refund')}<p class="muted">Enter transactions that have already taken place.</p>${transactionForm(stays)}</section></div>`
+      : `<section class="panel">${panelHead('Customer spending')}<p class="muted">Ranked by recorded stay payments less refunds. Caution fees are tracked separately.</p>${customerDirectory(customers,start,end)}</section>`}
+    <section class="panel finance-period">${panelHead('Spending by day')}
       ${form('finance-period',`<div class="fields">${input('From','from','date',`max="${today}" value="${start}"`)}
         ${input('To','to','date',`max="${today}" value="${end}"`)}</div>`,'Apply dates')}
       ${dayTable(days)}</section>
-    ${customer ? `<section class="panel"><h2>Transactions in this period</h2>${customerLedger(transactions,stays)}</section>`
-      : `<section class="panel"><h2>Loyalty rules</h2>${loyaltyForm(rules)}</section>`}`);
+    ${customer ? `<section class="panel">${panelHead('Transactions in this period')}${customerLedger(transactions,stays)}</section>`
+      : `<section class="panel">${panelHead('Loyalty rules')}${loyaltyForm(rules)}</section>`}`,{detail:customer?'Customer finances':'Stay payments, refunds and loyalty tiers.'});
   wireLogout();
+  toast(feedback);
   wire('finance-period',async values=>{
     if (values.from>values.to || Date.parse(values.to)-Date.parse(values.from)>365*86400000) throw Error('Choose up to 366 days.');
     location.href=financeLink(customer ? {...values,customer:customer.id} : values);
@@ -1156,13 +1717,14 @@ async function init() {
   ({user}=session);
   const accountLink=document.getElementById('account-link');
   if (path==='/stays' || path.startsWith('/apartment/')) document.getElementById('apartments-link')?.setAttribute('aria-current','page');
-  const pageTitle = path==='/stays' ? 'Apartments' : path==='/owner/partners' ? 'Partner properties' : path==='/owner' ? 'Owner dashboard'
-    : path==='/staff' ? 'Staff portal' : path==='/account' ? 'Guest account'
-    : roomFor(path.split('/')[2])?.name;
+  const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/finance':'Finances',
+    '/owner/caution-fees':'Caution fees','/owner/rooms':'Rooms','/owner/partners':'Partners','/owner/staff':'Staff','/staff':'Staff portal'};
+  const pageTitle = path==='/stays' ? 'Apartments' : consoleTitles[path] ?? (path==='/account' ? 'My stays' : roomFor(path.split('/')[2])?.name);
   if (pageTitle) document.title = pageTitle+' | MA Luxury';
   if(user){accountLink.textContent=user.role==='guest'?'My stays':'Dashboard';accountLink.href=user.role==='guest'?'/account':'/'+user.role;}
   if (path==='/' || path==='/stays') return catalog();
   if (path==='/account') return account();
+  if (path==='/services') return services();
   if (path==='/staff/activate') return activateStaff();
   if (path==='/owner' || path.startsWith('/owner/') || path==='/staff') {
     const role=path==='/staff' ? 'staff' : 'owner';
@@ -1170,6 +1732,9 @@ async function init() {
     if (user.role===role) {
       if (role==='staff') return staff();
       if (path==='/owner/partners') return partnerCatalog();
+      if (path==='/owner/bookings') return ownerBookings();
+      if (path==='/owner/reports') return ownerReports();
+      if (path==='/owner/rooms') return ownerRooms();
       if (path==='/owner/staff') return staffDirectory();
       if (path==='/owner/housekeeping') return housekeeping();
       if (path==='/owner/caution-fees') return cautionFees();
@@ -1181,11 +1746,8 @@ async function init() {
   }
   const roomId=path.split('/')[2];
   let room=roomFor(roomId);
-  if (!room && path.startsWith('/room/') && roomId?.startsWith('partner-')) {
-    if (!user) return roomService({id:roomId,name:'Manage your stay',type:''});
-    try { ({room}=await api('room-service?room='+encodeURIComponent(roomId))); } catch { /* Display the unavailable page below. */ }
-  }
+  if (path.startsWith('/room/')) return services(roomId);  // Older per-apartment QR codes still work.
   if (!room) {main.innerHTML='<section class="frame section"><h1>Apartment unavailable</h1><a class="button" href="/stays">Browse apartments</a></section>';return;}
-  return path.startsWith('/room/')?roomService(room):apartment(room);
+  return apartment(room);
 }
 init().catch(error=>{main.innerHTML=`<section class="frame section"><h1>Unable to load this page</h1><p role="alert">${esc(error.message)}</p></section>`;});
