@@ -723,22 +723,13 @@ button.danger { color: var(--danger); }
 
 .room-page > * + * { margin-top: 16px; }
 .room-page .panel { container-type: inline-size; }
-.room-who { display: flex; align-items: center; gap: 10px; padding: 4px 2px; color: var(--muted); font-size: .9rem; }
-.room-who > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.room-who strong { color: var(--ink); font-weight: 650; }
-.room-who #logout { display: block; }
-.room-who #logout button { min-height: 34px; padding: 5px 12px; font-size: .84rem; background: var(--white); color: var(--ink); border-color: var(--line-strong); }
 .room-stay { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; overflow: hidden; background: var(--line); border: 1px solid var(--line); border-radius: 14px; }
 .room-stay > div { display: grid; gap: 2px; padding: 14px 16px; background: var(--white); }
 .room-stay span { color: var(--muted); font-size: .8rem; font-weight: 600; }
-.room-stay strong { font-size: .98rem; }
+.room-stay strong { font-size: .98rem; white-space: nowrap; }
+.room-stay small { color: var(--muted); font-size: .82rem; }
 .room-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px; color: var(--accent); font-weight: 650; font-size: .92rem; text-decoration: none; }
 .room-link svg { width: 16px; height: 16px; transition: transform 200ms var(--ease-out); }
-.room-roles { display: grid; gap: 12px; margin: 8px 0 20px; }
-.room-roles > div { display: grid; grid-template-columns: 72px 1fr; gap: 12px; align-items: baseline; }
-.room-roles dt { font-weight: 700; }
-.room-roles dd { margin: 0; color: var(--ink-2); }
-.room-hint { margin: 14px 0 0; color: var(--muted); font-size: .88rem; }
 .room-switch { width: 100%; }
 .room-switch button { flex: 1 0 auto; }
 .room-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -754,6 +745,34 @@ button.danger { color: var(--danger); }
 .room-hero .eyebrow { margin-bottom: 6px; color: rgb(255 255 255 / .8); }
 .room-hero h1 { font: 500 clamp(2.2rem, 6vw, 3.3rem)/1.04 var(--serif); }
 .room-hero p:not(.eyebrow) { margin: 6px 0 0; color: rgb(255 255 255 / .8); }
+
+/* Focused bar replaces the website header for QR visitors. */
+.svc-bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: max(10px, env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px)) 10px max(20px, env(safe-area-inset-left, 0px)); background: rgb(255 255 255 / .9); border-bottom: 1px solid var(--line); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); }
+.svc-bar .portal-mark { margin: 0; color: var(--ink); text-decoration: none; }
+.svc-bar .portal-mark .monogram { width: 32px; height: 32px; border-radius: 9px; font-size: .92rem; }
+.svc-bar .portal-mark .brand-name { font-size: 1.22rem; }
+.svc-link { color: var(--ink-2); font-size: .92rem; font-weight: 600; text-decoration: none; }
+.svc-user { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.svc-email { min-width: 0; max-width: 220px; overflow: hidden; color: var(--muted); font-size: .88rem; text-overflow: ellipsis; white-space: nowrap; }
+.svc-user #logout { display: block; }
+.svc-user #logout .notice { display: none; }
+.svc-user #logout button { min-height: 34px; padding: 5px 12px; font-size: .84rem; background: var(--white); color: var(--ink); border-color: var(--line-strong); white-space: nowrap; }
+
+.svc-signin { max-width: 520px; }
+.svc-card { position: relative; box-shadow: var(--shadow); }
+.room-hero + .svc-card { margin-top: -44px; }
+.room-hero:has(+ .svc-card) .room-hero-copy { padding-bottom: 68px; }
+.svc-card h2 { margin: 0 0 6px; font-size: 1.35rem; letter-spacing: -.01em; }
+.svc-sub { margin: 0 0 18px; color: var(--muted); font-size: .94rem; }
+.svc-card .form button { width: 100%; min-height: 48px; }
+.svc-roles { display: grid; gap: 14px; margin: 22px 0 0; padding: 20px 0 0; list-style: none; border-top: 1px solid var(--line); }
+.svc-roles li { display: grid; grid-template-columns: 36px 1fr; gap: 12px; align-items: start; }
+.svc-roles svg { width: 36px; height: 36px; padding: 9px; border-radius: 10px; background: var(--canvas); color: var(--accent); }
+.svc-roles div { display: grid; gap: 1px; }
+.svc-roles strong { font-size: .94rem; }
+.svc-roles span { color: var(--muted); font-size: .9rem; line-height: 1.45; }
+.svc-foot { margin: 20px 0 0; text-align: center; color: var(--muted); font-size: .9rem; }
+.svc-foot a { color: var(--accent); font-weight: 650; text-decoration: none; }
 
 .reservation-row, .booking-actions, .operations-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .reservation-row, .operations-heading { justify-content: space-between; }
@@ -877,7 +896,8 @@ button.danger { color: var(--danger); }
   .tape-bar:hover { filter: brightness(.94); }
   .portal-back:hover { color: var(--ink); }
   .room-link:hover svg { transform: translateX(3px); }
-  .room-who #logout button:hover:not(:disabled) { background: var(--canvas); color: var(--ink); border-color: var(--muted); }
+  .svc-user #logout button:hover:not(:disabled) { background: var(--canvas); color: var(--ink); border-color: var(--muted); }
+  .svc-link:hover, .svc-foot a:hover { color: var(--ink); }
   .stay-body h3 a:hover { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
   :is(.partner-listing, .fee-decisions, .cleaning-history, .stay-nights) summary:hover { color: var(--accent-hover); }
 }
@@ -1007,7 +1027,11 @@ button.danger { color: var(--danger); }
   .past-list li { grid-template-columns: minmax(0, 1fr) auto; }
   .past-list li > span:not(.booking-status) { grid-column: 1; grid-row: 2; }
   .past-list .booking-status { grid-column: 2; grid-row: 1 / span 2; }
-  .room-hero { min-height: 220px; margin-inline: -16px; border-radius: 0; margin-top: -28px; }
+  .room-hero { min-height: 240px; margin-inline: -16px; border-radius: 0; margin-top: -28px; }
+  .room-hero + .svc-card { margin-top: -36px; }
+  .svc-bar { padding-inline: 16px; }
+  .svc-email { display: none; }
+  .svc-card { padding: 22px 18px; }
   .room-hero-copy { padding: 20px 16px; }
   .qr-card:not(:empty) { flex-direction: column; align-items: flex-start; }
   .site-footer { flex-direction: column; align-items: flex-start; }

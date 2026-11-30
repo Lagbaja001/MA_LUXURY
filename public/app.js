@@ -973,25 +973,36 @@ async function account() {
 /* ── Room services: one central QR code in every apartment ── */
 let servicesStay = '';
 const serviceHero = (room, eyebrow, title, subtitle='') => `<div class="room-hero${room?.photo?'':' no-photo'}">${photo(room,'fetchpriority="high"')}<div class="room-hero-copy"><p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div></div>`;
+// Focused bar for QR visitors: brand on the left, the signed-in person or a way back on the right.
+const servicesBar = () => `<header class="svc-bar"><a class="portal-mark" href="/" aria-label="MA Luxury home"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></a>
+  ${user ? `<div class="svc-user"><span class="avatar" aria-hidden="true">${esc(user.email[0].toUpperCase())}</span><span class="svc-email">${esc(user.email)}</span>${form('logout','','Sign out')}</div>`
+    : '<a class="svc-link" href="/stays">Apartments</a>'}</header>`;
 async function services(preferRoom='', feedback='') {
   // Staff and the owner already have a home built for this: send them there.
   if (user?.role==='staff') return location.replace('/staff');
   if (user?.role==='owner') return location.replace('/owner');
+  document.body.classList.add('in-app');
   const featured = roomFor('countryside-max');
   if (!user) {
-    main.innerHTML = `<section class="frame room-page">${serviceHero(featured,'MA Luxury','Room services')}
-      <section class="panel room-signin"><h2>Sign in to continue</h2>
-        <dl class="room-roles"><div><dt>Guests</dt><dd>Extend your stay or report an issue in your apartment.</dd></div><div><dt>Staff</dt><dd>See your cleaning schedule, clock in and out, and report damage.</dd></div></dl>
-        ${signInLink('Sign in')}<p class="room-hint">Guests: use the account you booked with.</p></section></section>`;
+    main.innerHTML = `${servicesBar()}<section class="frame room-page svc-signin">${serviceHero(featured,'MA Luxury','Room services')}
+      <section class="panel svc-card"><h2>Sign in to continue</h2>
+        <p class="svc-sub">Guests, use the account you booked with. Staff, use your work account.</p>
+        ${form('svc-auth',input('Email address','email','email','autocomplete="email" inputmode="email" autocapitalize="off"')+input('Password','password','password','minlength="12" maxlength="128" autocomplete="current-password"'),'Sign in')}
+        <ul class="svc-roles">
+          <li>${icon.key}<div><strong>Guests</strong><span>Extend your stay or report an issue in your apartment.</span></div></li>
+          <li>${icon.clean}<div><strong>Staff</strong><span>Cleaning schedule, clock in and out, and damage reports.</span></div></li>
+        </ul>
+      </section>
+      <p class="svc-foot">No booking yet? <a href="/stays">Browse apartments</a></p></section>`;
+    wire('svc-auth', async values => { await api('login',values); location.reload(); });
     return;
   }
   const data = await api('dashboard');
   const active = data.bookings.filter(b=>isConfirmedStay(b) && b.arrival<=today && b.departure>=today);
-  const signedInAs = `<div class="room-who"><span class="avatar" aria-hidden="true">${esc(user.email[0].toUpperCase())}</span><span>Signed in as <strong>${esc(user.email)}</strong></span>${form('logout','','Sign out')}</div>`;
   if (!active.length) {
     const upcoming = data.bookings.filter(b=>['pending','confirmed'].includes(b.status) && b.arrival>today).at(-1);
-    main.innerHTML = `<section class="frame room-page">${serviceHero(featured,'MA Luxury','Room services')}${signedInAs}
-      <section class="panel">${panelHead('No active stay')}<p class="panel-note">${upcoming
+    main.innerHTML = `${servicesBar()}<section class="frame room-page">${serviceHero(featured,'MA Luxury','Room services')}
+      <section class="panel svc-card">${panelHead('No active stay')}<p class="panel-note">${upcoming
         ? `Room services open when you check in to ${esc(upcoming.roomName ?? roomName(upcoming.room))} on ${esc(fullDateLabel.format(new Date(upcoming.arrival)))}.`
         : 'Room services are for guests during their stay. Signed in with a different account? Sign out and use the one you booked with.'}</p>
         <a class="button outline" href="/account">View my stays</a></section></section>`;
@@ -1002,9 +1013,9 @@ async function services(preferRoom='', feedback='') {
   const room = roomFor(stay.room);
   const name = stay.roomName ?? roomName(stay.room);
   const mine = data.reports.filter(r=>r.room===stay.room);
-  main.innerHTML = `<section class="frame room-page">${serviceHero(room,'Room services',name,room?.type ? typeLabel(room.type) : '')}${signedInAs}
+  main.innerHTML = `${servicesBar()}<section class="frame room-page">${serviceHero(room,'Room services',name,room?.type ? typeLabel(room.type) : '')}
     ${active.length>1 ? `<div class="segmented room-switch" role="group" aria-label="Your apartments">${active.map(b=>`<button type="button" data-stay="${esc(b.id)}" aria-pressed="${b.id===stay.id}">${esc(b.roomName ?? roomName(b.room))}</button>`).join('')}</div>` : ''}
-    <div class="room-stay"><div><span>Your stay</span><strong>${esc(stayRange(stay))}</strong></div><div><span>Checkout</span><strong>By 2 p.m., ${esc(shortDate.format(new Date(stay.departure)))}</strong></div></div>
+    <div class="room-stay"><div><span>Your stay</span><strong>${esc(dayMonth.format(new Date(stay.arrival)))} – ${esc(dayMonth.format(new Date(stay.departure)))}</strong><small>${plural(nightsBetween(stay.arrival,stay.departure),'night')}</small></div><div><span>Checkout</span><strong>${esc(shortDate.format(new Date(stay.departure)))}</strong><small>By 2 p.m.</small></div></div>
     <section class="panel">${panelHead('Extend your stay')}<p class="panel-note">Pick a later checkout. We’ll check the apartment is free first.</p>${form('extend',input('New checkout','departure','date',`min="${esc(addDays(stay.departure,1))}" value="${esc(addDays(stay.departure,1))}"`),'Extend stay')}</section>
     <section class="panel">${panelHead('Report an issue')}<p class="panel-note">Something not working in ${esc(name)}? It goes straight to management.</p>${form('report',reportFields('guest'),'Send report')}
       ${mine.length ? `<h3 class="sub-head">Your reports</h3><ul class="list room-reports">${mine.map(r=>`<li><div class="reservation-row"><strong>${esc(r.category)}</strong><span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></div><p>${esc(r.details)}</p></li>`).join('')}</ul>` : ''}</section>
@@ -1142,6 +1153,7 @@ async function housekeeping(feedback='') {
 const addDays = (iso, count) => new Date(Date.parse(iso)+count*dayMs).toISOString().slice(0,10);
 const nightsBetween = (from, to) => Math.round((Date.parse(to)-Date.parse(from))/dayMs);
 const shortDate = new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});
+const dayMonth = new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
 const stayRange = b => `${shortDate.format(new Date(b.arrival))} – ${shortDate.format(new Date(b.departure))}`;
 const plural = (count, one, many=one+'s') => `${count} ${count===1?one:many}`;
 const ownedRooms = partnerRooms => [...rooms.filter(room=>!room.partner),...partnerRooms];
