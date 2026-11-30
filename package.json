@@ -1,1 +1,1 @@
-{"name":"me-luxury","private":true,"type":"module","scripts":{"build":"node build.mjs","start":"node local.mjs"}}
+{"name":"me-luxury","private":true,"type":"module","scripts":{"build":"node build.mjs","start":"node local.mjs"},"dependencies":{"@libsql/client":"^0.15.15"}}

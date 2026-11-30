@@ -2,43 +2,14 @@ import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import worker from './dist/server/index.js';
+import {migrations} from './migrations.mjs';
 
 const sqlite = new DatabaseSync(process.env.ME_DATABASE || 'me-luxury.sqlite');
 sqlite.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
 sqlite.exec('BEGIN IMMEDIATE');
 try {
-  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='accounts'").get()) {
-    sqlite.exec(readFileSync(new URL('./drizzle/0000_initial.sql',import.meta.url),'utf8'));
-  }
-  if (!sqlite.prepare("SELECT name FROM pragma_table_info('bookings') WHERE name='status'").get()) {
-    sqlite.exec(readFileSync(new URL('./drizzle/0001_booking_approval.sql',import.meta.url),'utf8'));
-  }
-  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='partner_businesses'").get()) {
-    sqlite.exec(readFileSync(new URL('./drizzle/0002_partner_catalog.sql',import.meta.url),'utf8'));
-  }
-  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='caution_fees'").get()) {
-    sqlite.exec(readFileSync(new URL('./drizzle/0003_caution_fees.sql',import.meta.url),'utf8'));
-  }
-  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='stay_transactions'").get()) {
-    sqlite.exec(readFileSync(new URL('./drizzle/0004_customer_finance.sql',import.meta.url),'utf8'));
-  }
-  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='booking_identity'").get()) {
-    sqlite.exec(readFileSync(new URL('./drizzle/0005_booking_identity.sql',import.meta.url),'utf8'));
-  }
-  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='additional_booking_guests'").get()) {
-    sqlite.exec(readFileSync(new URL('./drizzle/0006_booking_guests.sql',import.meta.url),'utf8'));
-  }
-  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='cleaning_assignments'").get()) {
-    sqlite.exec(readFileSync(new URL('./drizzle/0007_cleaning_schedule.sql',import.meta.url),'utf8'));
-  }
-  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='checkout_cleaning'").get()) {
-    sqlite.exec(readFileSync(new URL('./drizzle/0008_checkout_cleaning.sql',import.meta.url),'utf8'));
-  }
-  if (!sqlite.prepare("SELECT name FROM sqlite_master WHERE name='booking_prices'").get()) {
-    sqlite.exec(readFileSync(new URL('./drizzle/0009_booking_prices.sql',import.meta.url),'utf8'));
-  }
-  if (!sqlite.prepare("SELECT name FROM pragma_table_info('bookings') WHERE name='hold_until'").get()) {
-    sqlite.exec(readFileSync(new URL('./drizzle/0010_booking_hold.sql',import.meta.url),'utf8'));
+  for (const [file,check] of migrations) {
+    if (!sqlite.prepare(check).get()) sqlite.exec(readFileSync(new URL('./drizzle/'+file,import.meta.url),'utf8'));
   }
   sqlite.exec('CREATE TABLE IF NOT EXISTS local_identity_objects (id TEXT PRIMARY KEY, body BLOB NOT NULL)');
   sqlite.exec('COMMIT');
