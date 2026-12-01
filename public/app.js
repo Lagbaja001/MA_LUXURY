@@ -326,7 +326,6 @@ function wireStayScroll() {
     return {el, minutes:toMinutes(el.dataset.time,day), chapter:el.dataset.chapter};
   });
   const rail = main.querySelector('.stay-rail');
-  const header = document.querySelector('.site-header');
   const ruler = document.getElementById('rail-ruler');
   const railTime = document.getElementById('rail-time');
   const railDay = document.getElementById('rail-day');
@@ -386,8 +385,6 @@ function wireStayScroll() {
     railChapter.textContent = chapter;
     ruler.style.transform = `translate3d(0,${(-(minutes-600)/60*48).toFixed(1)}px,0)`;
     rail.classList.toggle('on-dark', darkRects.some(r=>r.top<marker && r.bottom>marker));
-    const headerLine = header.offsetHeight*0.5;
-    header.classList.toggle('on-dark', darkRects.some(r=>r.top<headerLine && r.bottom>headerLine));
 
     if (!still) {
       const heroProgress = clamp(-heroRect.top/(heroRect.height*0.9));
@@ -538,7 +535,6 @@ function wireWalk() {
   const scenes = [...walk.querySelectorAll('.walk-scene')];
   const label = document.getElementById('walk-label');
   const count = document.getElementById('walk-count');
-  const header = document.querySelector('.site-header');
   const clamp = value => Math.min(1,Math.max(0,value));
   const still = reducedMotion();
   let frame = 0;
@@ -560,7 +556,6 @@ function wireWalk() {
       label.textContent = scenes[now].dataset.label;
       count.textContent = `${now+1} of ${scenes.length}`;
     }
-    header?.classList.toggle('on-dark', rect.bottom > (header.offsetHeight || 68));
   };
   const loadRest = () => {
     for (const el of walk.querySelectorAll('[data-src],[data-srcset]')) {

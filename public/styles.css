@@ -102,16 +102,13 @@ h3 { font-size: 1.06rem; }
 .site-header {
   position: sticky; top: 0; z-index: 30;
   padding-top: env(safe-area-inset-top, 0px);
-  background: var(--glass);
+  background: rgb(255 255 255 / .84);              /* always white frosted, even over dark photos */
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   border-bottom: 1px solid rgb(28 20 24 / .07);
   box-shadow: var(--glass-shine);
 }
 .site-header { transition: background-color 300ms ease, border-color 300ms ease; }
-.site-header.on-dark { background: var(--glass-dark); border-bottom-color: var(--glass-edge-dark); box-shadow: var(--glass-shine-dark); }
-.site-header.on-dark :is(.brand .brand-name, .navlinks a) { color: rgb(255 255 255 / .88); }
-.site-header.on-dark .navlinks .account-link { background: transparent; border-color: rgb(255 255 255 / .25); color: var(--white); }
 .site-header :is(.brand-name, .navlinks a) { transition: color 300ms ease, background-color 150ms ease, border-color 300ms ease; }
 header nav { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: var(--header-h); }
 .navlinks { display: flex; align-items: center; gap: clamp(6px, 2vw, 14px); }
@@ -381,7 +378,7 @@ button.calendar-day.range-end { border-radius: 0 10px 10px 0; }
 .walk-img { object-fit: cover; }
 .walk-scene.ambient .walk-img { object-fit: contain; }
 .walk-fill { object-fit: cover; filter: blur(34px) brightness(.5) saturate(1.1); transform: scale(1.2); }
-.walk-stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to bottom, rgb(12 8 10 / .5), transparent 24%, transparent 72%, rgb(12 8 10 / .42)); }
+.walk-stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to bottom, transparent 72%, rgb(12 8 10 / .42)); }
 .walk-hud { position: absolute; z-index: 2; top: calc(var(--header-h) + env(safe-area-inset-top, 0px) + 18px); right: max(24px, calc((100vw - 1200px) / 2)); display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
 .walk-where { display: inline-flex; align-items: center; gap: 10px; min-height: 38px; margin: 0; padding: 8px 15px; border-radius: 999px; background: var(--glass-dark); border: 1px solid var(--glass-edge-dark); box-shadow: var(--glass-shine-dark); color: var(--white); font-size: .875rem; font-weight: 650; -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
 #walk-count { color: rgb(255 255 255 / .7); font-weight: 600; font-variant-numeric: tabular-nums; }
