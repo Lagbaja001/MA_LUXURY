@@ -8,6 +8,9 @@
   "functions": {
     "api/server.mjs": {"includeFiles": "drizzle/**", "maxDuration": 30}
   },
+  "redirects": [
+    {"source": "/(.*)", "has": [{"type": "host", "value": "maluxury.vercel.app"}], "destination": "https://www.maluxuryapartments.com/$1", "permanent": true}
+  ],
   "rewrites": [
     {"source": "/(.*)", "destination": "/api/server?__p=/$1"}
   ]

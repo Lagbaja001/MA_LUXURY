@@ -280,6 +280,8 @@ function serveMedia(request, [type, encoded]) {
   headers.set('Content-Length',String(end-start+1));
   return new Response(bytes.subarray(start,end+1),{status:206,headers});
 }
+// Public address printed on QR codes, whichever address the owner opened the dashboard from.
+const SITE = 'https://www.maluxuryapartments.com';
 const categories = {'guest':['Cleanliness','Amenities','Noise','Other'], 'staff':['Damage','Maintenance','Supplies','Environment','Other']};
 
 export default {
@@ -750,7 +752,7 @@ async function api(request, env, url) {
     if (user.role !== 'owner') fail('Owner access required.',403);
     // One central code for every room by default; a per-apartment code is still available with ?room=.
     const roomId = url.searchParams.get('room');
-    const link = roomId ? new URL('/room/'+(await operationalRoom(stmt,roomId)).id, url).href : new URL('/services', url).href;
+    const link = roomId ? new URL('/room/'+(await operationalRoom(stmt,roomId)).id, SITE).href : new URL('/services', SITE).href;
     const matrix = qrMatrix(link);
     const size = matrix.length+8;
     const pixels = matrix.flatMap((row,y) => row.map((black,x) => black ? `M${x+4} ${y+4}h1v1h-1z` : '')).join('');

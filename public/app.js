@@ -1492,7 +1492,7 @@ async function ownerRooms(feedback='') {
       </section>
       <section class="panel" id="owner-qr">${panelHead('Room services QR code')}
         <p class="panel-note">One code for every apartment. Guests who scan it see the apartment they booked; staff see their schedule and can report an issue in any apartment.</p>
-        <div id="qr-card" class="qr-card"><img src="/api/qr" alt="Room services QR code"><div><h3>Room services</h3><p><a href="${esc(location.origin)}/services">${esc(location.host)}/services</a></p>
+        <div id="qr-card" class="qr-card"><img src="/api/qr" alt="Room services QR code"><div><h3>Room services</h3><p><a href="https://www.maluxuryapartments.com/services">www.maluxuryapartments.com/services</a></p>
           <div class="qr-actions"><a class="outline button small" href="/api/qr" download="ma-luxury-room-services.svg">Download</a><button type="button" class="outline small" id="print">Print</button></div></div></div>
       </section>
     </div>
