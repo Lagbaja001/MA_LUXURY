@@ -37,6 +37,30 @@ function wire(id, handler) {
 const note = '<p class="notice" role="status" aria-live="polite"></p>';
 const input = (label,name,type='text',extra='') => `<label>${label}<input name="${name}" type="${type}" required ${extra}></label>`;
 const form = (id,content,action) => `<form id="${id}" class="form">${content}<button>${action}</button>${note}</form>`;
+// Every password field gets a Show/Hide button, wherever it is rendered.
+const eyeOpen = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const eyeShut = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 5.6A9.6 9.6 0 0112 5.5c6 0 9.5 6.5 9.5 6.5a16.6 16.6 0 01-3 3.7M6.6 6.7C4 8.4 2.5 12 2.5 12S6 18.5 12 18.5c1.8 0 3.4-.6 4.7-1.4M9.9 9.9a3 3 0 004.2 4.2"/></svg>';
+function addPasswordToggles() {
+  for (const field of document.querySelectorAll('input[type=password]:not([data-toggle])')) {
+    field.dataset.toggle = '';
+    const wrap = document.createElement('span');
+    wrap.className = 'password-field';
+    field.replaceWith(wrap);
+    const toggle = document.createElement('button');
+    toggle.type = 'button'; toggle.className = 'password-toggle';
+    const show = visible => {
+      field.type = visible ? 'text' : 'password';
+      toggle.setAttribute('aria-pressed', String(visible));
+      toggle.setAttribute('aria-label', visible ? 'Hide password' : 'Show password');
+      toggle.innerHTML = `${visible ? eyeShut : eyeOpen}<span aria-hidden="true">${visible ? 'Hide' : 'Show'}</span>`;
+    };
+    toggle.addEventListener('click', () => { show(field.type === 'password'); field.focus({preventScroll:true}); });
+    field.form?.addEventListener('submit', () => show(false));   // password managers save it as a password
+    show(false);
+    wrap.append(field, toggle);
+  }
+}
+new MutationObserver(addPasswordToggles).observe(main, {childList:true, subtree:true});
 const options = (partnerRooms=[]) => [...rooms.filter(room=>!room.partner),...partnerRooms].map(r => `<option value="${r.id}">${esc(r.name)} · ${esc(typeLabel(r.type))}</option>`).join('');
 const photo = (room, attributes = '') => room?.photo
   ? `<img src="${esc(room.photo)}" referrerpolicy="no-referrer" alt="${room.partner || room.gallery?.length ? esc(room.name)+' interior' : 'Interior from a temporarily assigned property video'}" ${attributes}>`
@@ -919,6 +943,7 @@ function auth(signup=false, title='Your guest account') {
       <div class="panel auth-panel">
         ${path==='/staff' && params.has('activated') ? '<p class="notice" role="status">Account activated. Sign in with your new password.</p>' : ''}
         ${form('auth',input('Email address','email','email','autocomplete="email"')+input('Password','password','password',`minlength="12" maxlength="128" autocomplete="${signup?'new-password':'current-password'}"`),signup?'Create account':'Sign in')}
+        ${!signup && path!=='/owner' && !path.startsWith('/owner/') ? `<a class="forgot-link" href="/forgot${path==='/staff'?'?from=staff':''}">Forgot password?</a>` : ''}
         ${portal?'':`<div class="auth-alternate"><span>${signup?'Already have an account?':'New to MA Luxury?'}</span><button type="button" id="switch-auth" class="text-button">${signup?'Sign in':'Create an account'}</button></div>`}
       </div>
     </div>
@@ -1056,6 +1081,7 @@ async function services(preferRoom='', feedback='') {
       <section class="panel svc-card"><h2>Sign in to continue</h2>
         <p class="svc-sub">Guests, use the account you booked with. Staff, use your work account.</p>
         ${form('svc-auth',input('Email address','email','email','autocomplete="email" inputmode="email" autocapitalize="off"')+input('Password','password','password','minlength="12" maxlength="128" autocomplete="current-password"'),'Sign in')}
+        <a class="forgot-link" href="/forgot?from=services">Forgot password?</a>
         <ul class="svc-roles">
           <li>${icon.key}<div><strong>Guests</strong><span>Extend your stay or report an issue in your apartment.</span></div></li>
           <li>${icon.clean}<div><strong>Staff</strong><span>Cleaning schedule, clock in and out, and damage reports.</span></div></li>
@@ -1600,6 +1626,48 @@ function activateStaff() {
   });
 }
 
+/* ── Forgotten password: email a one-time link, then choose a new password ── */
+const signInPages = {staff:'/staff', services:'/services'};
+function forgotPassword() {
+  const back = signInPages[params.get('from')] ?? '/account';
+  document.title = 'Reset your password | MA Luxury';
+  main.innerHTML = `<section class="frame auth-layout portal-auth reset-page"><div class="auth-content">
+    <h1>Reset your password</h1>
+    <p class="portal-sub">Type the email you sign in with. We’ll email you a link to choose a new password.</p>
+    <div class="panel auth-panel" id="forgot-panel">
+      ${form('forgot',input('Email address','email','email','autocomplete="email" inputmode="email" autocapitalize="off"'),'Email me a reset link')}
+      <div class="auth-alternate"><span>Remembered it?</span><a href="${back}">Sign in</a></div>
+    </div></div></section>`;
+  wire('forgot', async values => {
+    await api('password-forgot',values);
+    document.getElementById('forgot-panel').innerHTML = `<div class="reset-sent" role="status">
+      <h2>Check your email</h2>
+      <p>If <strong>${esc(values.email)}</strong> has an MA Luxury account, we’ve sent it a link to choose a new password. The link works for 1 hour.</p>
+      <p class="muted">Nothing after a few minutes? Check your spam or junk folder, or <a href="/forgot${location.search}">try again</a>.</p>
+      <a class="button outline" href="${back}">Back to sign in</a></div>`;
+  });
+}
+function resetPassword() {
+  const secret = new URLSearchParams(location.hash.slice(1)).get('token');
+  if (secret) history.replaceState(null,'','/reset');   // keep the link out of history and screenshots
+  document.title = 'Choose a new password | MA Luxury';
+  main.innerHTML = `<section class="frame auth-layout portal-auth reset-page"><div class="auth-content">
+    <h1>Choose a new password</h1>
+    <p class="portal-sub">Use at least 12 characters. A short sentence is easy to remember, like “blue door by the lagoon”.</p>
+    <div class="panel auth-panel">
+      ${secret ? form('reset',
+        input('New password','password','password','minlength="12" maxlength="128" autocomplete="new-password"')+
+        input('Type it again','confirm','password','minlength="12" maxlength="128" autocomplete="new-password"'),
+        'Save new password')
+        : '<p>This page opens from the link in your password reset email.</p><a class="button outline" href="/forgot">Email me a new link</a>'}
+    </div></div></section>`;
+  wire('reset', async ({password, confirm}) => {
+    if (password !== confirm) throw new Error('The two passwords don’t match. Type them again.');
+    const {user} = await api('password-reset',{token:secret,password});
+    location.replace(user.role==='staff' ? '/staff' : '/account');
+  });
+}
+
 function feeActions(booking) {
   const id = booking.id;
   if (!booking.feeStatus) return form('fee-collect-'+id,
@@ -1806,6 +1874,8 @@ async function init() {
   if (path==='/account') return account();
   if (path==='/services') return services();
   if (path==='/staff/activate') return activateStaff();
+  if (path==='/forgot') return forgotPassword();
+  if (path==='/reset') return resetPassword();
   if (path==='/owner' || path.startsWith('/owner/') || path==='/staff') {
     const role=path==='/staff' ? 'staff' : 'owner';
     if(!user) return auth(false,role==='owner'?'Owner dashboard':'Staff portal');

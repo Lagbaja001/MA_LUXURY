@@ -12,4 +12,5 @@ export const migrations = [
   ['0008_checkout_cleaning.sql', "SELECT name FROM sqlite_master WHERE name='checkout_cleaning'"],
   ['0009_booking_prices.sql', "SELECT name FROM sqlite_master WHERE name='booking_prices'"],
   ['0010_booking_hold.sql', "SELECT name FROM pragma_table_info('bookings') WHERE name='hold_until'"],
+  ['0011_password_resets.sql', "SELECT name FROM sqlite_master WHERE name='password_resets'"],
 ];

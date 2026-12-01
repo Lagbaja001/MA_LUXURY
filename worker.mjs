@@ -282,6 +282,26 @@ function serveMedia(request, [type, encoded]) {
 }
 // Public address printed on QR codes, whichever address the owner opened the dashboard from.
 const SITE = 'https://www.maluxuryapartments.com';
+
+// Emails go out through Resend (resend.com) when RESEND_API_KEY and EMAIL_FROM are set in Vercel.
+async function sendEmail(env, to, subject, text, html) {
+  const response = await fetch('https://api.resend.com/emails', {
+    method:'POST', headers:{Authorization:`Bearer ${env.RESEND_API_KEY}`,'Content-Type':'application/json'},
+    body:JSON.stringify({from:env.EMAIL_FROM, to:[to], subject, text, html})
+  });
+  if (!response.ok) throw new Error(`Resend ${response.status}: ${(await response.text()).slice(0,300)}`);
+}
+function resetEmail(link) {
+  const text = `Hello,\n\nSomeone asked to reset the password for your MA Luxury account. To choose a new password, open this link:\n\n${link}\n\nThe link works once and expires in 1 hour. If you didn't ask for this, you can ignore this email and your password stays the same.\n\nMA Luxury`;
+  const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1c1a1b">
+    <p style="margin:0 0 24px;font:italic 600 20px Georgia,serif;color:#721c3c">MA Luxury</p>
+    <h1 style="margin:0 0 12px;font:600 24px Georgia,serif">Reset your password</h1>
+    <p style="margin:0 0 24px;line-height:1.55;color:#4a4447">Someone asked to reset the password for your MA Luxury account. Tap the button to choose a new one.</p>
+    <p style="margin:0 0 24px"><a href="${link}" style="display:inline-block;padding:14px 26px;border-radius:12px;background:#721c3c;color:#fff;font-weight:600;text-decoration:none">Choose a new password</a></p>
+    <p style="margin:0 0 8px;font-size:14px;line-height:1.5;color:#6b6468">The link works once and expires in 1 hour. If you didn't ask for this, ignore this email and your password stays the same.</p>
+  </div>`;
+  return ['Reset your MA Luxury password', text, html];
+}
 const categories = {'guest':['Cleanliness','Amenities','Noise','Other'], 'staff':['Damage','Maintenance','Supplies','Environment','Other']};
 
 export default {
@@ -295,9 +315,9 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|reports|rooms))?|staff(?:\/activate)?|services|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
+      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|reports|rooms))?|staff(?:\/activate)?|services|forgot|reset|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
         return new Response(assets['/index.html'][1], {headers:{
-          'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':url.pathname.startsWith('/staff/activate') ? 'no-referrer' : 'same-origin',
+          'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':/^\/(staff\/activate|reset)/.test(url.pathname) ? 'no-referrer' : 'same-origin',
           ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
         }});
       }
@@ -396,6 +416,36 @@ async function api(request, env, url) {
       `${salt}:${await hash(password,salt)}`,email,existing.password).run();
     if (!result.meta.changes) fail('This invitation is invalid or expired.',400);
     return json({});
+  }
+  if (!get && path==='/api/password-forgot') {
+    const email = emailAddress(data.email);
+    if (!env.RESEND_API_KEY || !env.EMAIL_FROM) fail('Password reset by email isn’t available yet. Please contact MA Luxury.',503);
+    // Guests and invited staff only: the owner's password (and the shared staff login) are set in Vercel.
+    const account = await stmt("SELECT id FROM accounts WHERE email=? AND role IN ('guest','staff') AND password<>'' AND password NOT LIKE 'invite:%'",email).first();
+    const now = Date.now();
+    if (account && (await stmt('SELECT COUNT(*) AS n FROM password_resets WHERE account=? AND created>?',account.id,now-3600000).first()).n < 3) {
+      const secret = token();
+      await stmt('DELETE FROM password_resets WHERE expires<=?',now).run();
+      await stmt('INSERT INTO password_resets VALUES (?,?,?,?)',await digest(secret),account.id,now,now+3600000).run();
+      // The same answer whether or not the address has an account, so nobody can use this to find out who stays here.
+      try { await sendEmail(env,email,...resetEmail(`${SITE}/reset#token=${secret}`)); } catch (error) { console.error('Password reset email failed', error); }
+    }
+    return json({});
+  }
+  if (!get && path==='/api/password-reset') {
+    const password = passwordValue(data.password);
+    const expired = 'This reset link has expired or was already used. Ask for a new one.';
+    if (typeof data.token !== 'string' || !/^[a-f0-9]{64}$/.test(data.token)) fail(expired);
+    const id = await digest(data.token);
+    const reset = await stmt("SELECT r.account, a.email, a.role FROM password_resets r JOIN accounts a ON a.id=r.account WHERE r.id=? AND r.expires>? AND a.role IN ('guest','staff')",id,Date.now()).first();
+    if (!reset || !(await stmt('DELETE FROM password_resets WHERE id=?',id).run()).meta.changes) fail(expired);
+    const salt = token();
+    await stmt('UPDATE accounts SET password=? WHERE id=?',`${salt}:${await hash(password,salt)}`,reset.account).run();
+    await stmt('DELETE FROM password_resets WHERE account=?',reset.account).run();
+    await stmt('DELETE FROM sessions WHERE account=?',reset.account).run();   // sign out everywhere else
+    const newToken = token();
+    await stmt('INSERT INTO sessions VALUES (?,?,?)',await digest(newToken),reset.account,Date.now()+86400000).run();
+    return json({user:{id:reset.account,email:reset.email,role:reset.role}},200,cookie(newToken,86400));
   }
   if (!get && ['/api/signup','/api/login'].includes(path)) {
     const email = emailAddress(data.email);

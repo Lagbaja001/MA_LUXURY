@@ -1291,3 +1291,24 @@ body:has(.ready) .site-footer { margin-top: 0; }
   .qr-card button, .qr-card .button { display: none; }
   .site-header { position: static; }
 }
+
+/* ── Password fields: Show/Hide, and the forgotten-password pages ── */
+.password-field { position: relative; display: block; }
+.form .password-field input { padding-right: 92px; }
+.password-field > button.password-toggle {
+  position: absolute; top: 5px; right: 5px; bottom: 5px; min-height: 0; height: auto;
+  display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink-2); font-size: .88rem; font-weight: 650; box-shadow: none;
+  transition: background-color 150ms ease, color 150ms ease, transform 120ms ease-out;
+}
+.password-field > button.password-toggle:hover { background: var(--canvas-2); color: var(--ink); }
+.password-field > button.password-toggle:active { transform: scale(.97); }
+.password-field > button.password-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.forgot-link {
+  display: inline-block; margin-top: 12px; padding: 6px 0; color: var(--accent); font-weight: 650; font-size: .95rem;
+  text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px;
+}
+.reset-page { min-height: calc(100svh - var(--header-h)); }
+.reset-sent h2 { margin: 0 0 8px; font-size: 1.35rem; }
+.reset-sent p { margin: 0 0 12px; line-height: 1.55; }
+.reset-sent .button { margin-top: 8px; }
