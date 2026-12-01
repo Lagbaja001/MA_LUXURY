@@ -42,14 +42,14 @@
   --header-h: 68px;
 
   /* Frosted glass: translucent fill, strong blur, a fine light edge and a soft top highlight */
-  --glass: rgb(255 255 255 / .64);
-  --glass-strong: rgb(255 255 255 / .76);          /* behind body text */
-  --glass-dark: rgb(22 14 18 / .4);
+  --glass: rgb(255 255 255 / .74);
+  --glass-strong: rgb(255 255 255 / .84);          /* behind body text */
+  --glass-dark: rgb(22 14 18 / .52);
   --glass-edge: rgb(255 255 255 / .6);
   --glass-edge-dark: rgb(255 255 255 / .16);
   --glass-shine: inset 0 1px 0 rgb(255 255 255 / .75);
   --glass-shine-dark: inset 0 1px 0 rgb(255 255 255 / .12);
-  --glass-blur: saturate(1.8) blur(22px);
+  --glass-blur: saturate(2) blur(18px);
 
   font: 16px/1.5 var(--sans);
   color: var(--ink);
@@ -390,17 +390,17 @@ button.calendar-day.range-end { border-radius: 0 10px 10px 0; }
 .walk-track { position: relative; z-index: 1; margin-top: -100svh; pointer-events: none; }
 .walk-step { display: flex; align-items: center; min-height: 100svh; padding: calc(var(--header-h) + 32px) max(24px, calc((100vw - 1200px) / 2)) 110px; }
 .walk-card { pointer-events: auto; width: min(440px, 100%); padding: 30px; border-radius: 22px; background: var(--glass-strong); border: 1px solid var(--glass-edge); box-shadow: var(--glass-shine), 0 24px 70px rgb(10 6 8 / .28); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
-.walk-card .back { margin-bottom: 16px; }
-.walk-kicker { margin: 0; color: var(--muted); font-size: .9rem; font-weight: 600; }
+.walk-card .back { margin-bottom: 16px; color: var(--ink-2); }
+.walk-kicker { margin: 0; color: var(--ink-2); font-size: .9rem; font-weight: 600; }
 .walk-card h1 { margin: 6px 0 4px; font: 500 clamp(2.4rem, 4.2vw, 3.3rem)/1.02 var(--serif); letter-spacing: -.02em; }
 .walk-card h2 { margin: 6px 0 8px; font: 500 2rem/1.1 var(--serif); letter-spacing: -.01em; }
 .walk-card > p:not([class]) { margin: 0; color: var(--ink-2); font-size: 1.02rem; line-height: 1.55; }
-.walk-card .listing-rate { margin-top: 10px; font-size: 1rem; }
+.walk-card .listing-rate { margin-top: 10px; font-size: 1rem; color: var(--ink-2); }
 .walk-card .listing-rate strong { font-size: 1.35rem; letter-spacing: -.02em; }
 .walk-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
 .walk-actions .button { flex: 1 1 auto; }
 .button.big { min-height: 54px; padding: 14px 26px; border-radius: 12px; font-size: 1.05rem; }
-.walk-hint { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 16px 0 0; color: var(--muted); font-size: .9rem; }
+.walk-hint { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 16px 0 0; color: var(--ink-2); font-size: .9rem; }
 .walk-hint::after { content: "↓"; display: inline-block; font-weight: 700; }
 @media (prefers-reduced-motion: no-preference) { .walk-hint::after { animation: walk-nudge 1.8s var(--ease-in-out) infinite; } }
 @keyframes walk-nudge { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(4px); } }
