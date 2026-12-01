@@ -1,13 +1,41 @@
-// December is peak season every year; every other month uses the normal rate.
-const periodFor = date => date.slice(5,7)==='12'
-  ? {key:'december', label:'December rate'}
-  : {key:'normal', label:'Normal rate'};
+// Nightly prices. 16–31 December is the December (peak) rate every year; every other night uses the
+// standard rate in force that night (rooms.mjs lists when standard rates change).
 const dayMs = 86400000;
+export const shiftDate = (date, days) => new Date(Date.parse(date)+days*dayMs).toISOString().slice(0,10);
+const isDecemberPeak = date => date.slice(5) >= '12-16';
 
 export function nightlyRate(room, date) {
-  const period = periodFor(date);
-  const rate = room.rates?.[period.key];
-  return rate ? {label:period.label, rateKobo:rate*100} : null;
+  const rates = room.rates;
+  if (!rates) return null;
+  if (isDecemberPeak(date) && rates.december) return {label:'December rate', rateKobo:rates.december*100};
+  const standard = rates.standard?.filter(entry=>entry.from<=date).at(-1)?.rate;
+  return standard ? {label:'Standard rate', rateKobo:standard*100} : null;
+}
+
+// Price periods from `from`, merged where the nightly price stays the same: [{from, to, label, rateKobo}].
+export function ratePeriods(room, from, days=400) {
+  const periods = [];
+  for (let i=0; i<days; i++) {
+    const date = shiftDate(from,i), rate = nightlyRate(room,date);
+    if (!rate) break;
+    const last = periods.at(-1);
+    if (last && last.rateKobo===rate.rateKobo && last.label===rate.label) last.to = date;
+    else periods.push({...rate, from:date, to:date});
+  }
+  return periods;
+}
+
+// The price before the latest change (if it changed in the last `lookBack` days) and the next change (within `lookAhead`).
+export function rateChanges(room, today, lookBack=21, lookAhead=60) {
+  const current = nightlyRate(room,today);
+  if (!current) return {};
+  let previous = null;
+  for (let i=1; i<=lookBack; i++) {
+    const rate = nightlyRate(room,shiftDate(today,-i));
+    if (rate && rate.rateKobo!==current.rateKobo) { previous = {...rate, since:shiftDate(today,1-i)}; break; }
+  }
+  const next = ratePeriods(room,today,lookAhead+1).slice(1).find(period=>period.rateKobo!==current.rateKobo) ?? null;
+  return {current, previous, next};
 }
 
 export function quoteStay(room, arrival, departure) {
@@ -22,7 +50,7 @@ export function quoteStay(room, arrival, departure) {
     const rate = nightlyRate(room,iso);
     if (!rate) return null;
     const previous = lines.at(-1);
-    if (previous?.label===rate.label) previous.nights++;
+    if (previous?.label===rate.label && previous.rateKobo===rate.rateKobo) previous.nights++;
     else lines.push({...rate,nights:1});
     totalKobo += rate.rateKobo;
   }

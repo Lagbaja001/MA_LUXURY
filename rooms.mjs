@@ -23,18 +23,23 @@ function convertible(id, name) {
   ].map(room => ({...room, group:id}));
 }
 
-const prices = {
-  'countryside-max': [180000,250000],
-  'westmont-max': [150000,230000],
-  'streamwood-max': [130000,210000],
-  'derry-max': [130000,210000],
-  westmont: [120000,180000],
-  streamwood: [100000,150000],
-  derry: [100000,150000],
-  'westmont-studio': [70000,100000],
-  'streamwood-studio': [60000,80000],
-  'derry-studio': [50000,70000],
-  'plydon-hills': [50000,70000]
+// Nightly rates in naira.
+// Standard rates apply on every night outside 16–31 December. Each entry applies from its date until the next.
+const standardRates = [
+  {from:'2000-01-01', rates:{
+    'countryside-max':180000, 'westmont-max':150000, 'streamwood-max':130000, 'derry-max':130000,
+    westmont:120000, streamwood:100000, derry:100000,
+    'westmont-studio':70000, 'streamwood-studio':60000, 'derry-studio':50000, 'plydon-hills':50000}},
+  {from:'2027-01-01', rates:{
+    'countryside-max':180000, 'westmont-max':150000, 'streamwood-max':140000, 'derry-max':130000,
+    westmont:120000, streamwood:110000, derry:100000,
+    'westmont-studio':70000, 'streamwood-studio':60000, 'derry-studio':55000, 'plydon-hills':45000}}
+];
+// December peak rates: the nights of 16–31 December, every year.
+const decemberRates = {
+  'countryside-max':250000, 'westmont-max':230000, 'streamwood-max':220000, 'derry-max':210000,
+  westmont:180000, streamwood:160000, derry:150000,
+  'westmont-studio':100000, 'streamwood-studio':80000, 'derry-studio':70000, 'plydon-hills':60000
 };
 
 export const rooms = [
@@ -46,8 +51,8 @@ export const rooms = [
   {id:'plydon-hills', name:'Clarendon Hills Studio', type:'studio', resources:['plydon-hills'],
     description:'A standalone studio apartment.'}
 ].map(room => {
-  const [normal,december] = prices[room.id];
-  return {...layouts[room.type],...room,rates:{normal,december}};
+  const rates = {standard:standardRates.map(({from,rates})=>({from,rate:rates[room.id]})), december:decemberRates[room.id]};
+  return {...layouts[room.type],...room,rates};
 });
 
 // Keep historic preview reservations and printed QR links readable.

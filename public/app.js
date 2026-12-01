@@ -1,4 +1,4 @@
-import {nightlyRate, quoteStay} from '/pricing.js';
+import {nightlyRate, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
 
 const main = document.querySelector('main');
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
@@ -200,11 +200,37 @@ function wirePhotoRotation(stage, photos, label, step=1) {
   reducedMotion.addEventListener('change',event=>setPlaying(!event.matches));
   setPlaying(!reducedMotion.matches);
 }
-function listingRate(room) {
-  const current = nightlyRate(room,today);
-  const december = today.slice(5,7)!=='12' && nightlyRate(room,today.slice(0,4)+'-12-01');
-  return `<div class="listing-rate">${current ? `<strong>${esc(naira(current.rateKobo))}</strong> <span>night</span>` : '<span>Rates on request</span>'}
-    ${december ? `<small>${esc(naira(december.rateKobo))} in December</small>` : ''}</div>`;
+/* ── Prices: today's price, the old price after a change, and the next change before it happens ── */
+const rateDay = iso => dayMonth.format(new Date(iso));
+const rateRange = (from,to) => from.slice(0,7)===to.slice(0,7)
+  ? `${Number(from.slice(8))}–${rateDay(to)}` : `${rateDay(from)} – ${rateDay(to)}`;
+const priceNow = (current, previous) => `${previous ? `<s class="rate-was"><span class="visually-hidden">Was </span>${esc(naira(previous.rateKobo))}</s> ` : ''}<strong>${previous ? '<span class="visually-hidden">now </span>' : ''}${esc(naira(current.rateKobo))}</strong> <span>night</span>`;
+const upcomingChip = next => next ? `<span class="rate-chip">${icon.calendar}<span>From ${esc(rateDay(next.from))}</span><strong>${esc(naira(next.rateKobo))}</strong></span>` : '';
+function listingRate(room, showNext=true) {
+  const {current, previous, next} = rateChanges(room,today);
+  if (!current) return '<div class="listing-rate"><span>Rates on request</span></div>';
+  return `<div class="listing-rate">
+    <p class="rate-now">${priceNow(current,previous)}</p>
+    ${previous ? `<small class="rate-note">${previous.rateKobo<current.rateKobo ? 'December price' : 'New price'} since ${esc(rateDay(previous.since))}</small>` : ''}
+    ${showNext ? upcomingChip(next) : ''}</div>`;
+}
+// Frosted label on the card photo, so an upcoming price change is seen before the card is opened.
+function priceFlag(room) {
+  const {current, next} = rateChanges(room,today);
+  return current && next ? `<span class="price-flag" aria-hidden="true">From ${esc(rateDay(next.from))} · ${esc(naira(next.rateKobo))}</span>` : '';
+}
+// The next few price periods, for the apartment page.
+function rateCalendar(room) {
+  const periods = ratePeriods(room,today,400).slice(0,3);
+  if (periods.length<2) return '';
+  const when = (period,i) => i===0 ? `Now – ${rateDay(period.to)}`
+    : i===periods.length-1 && period.to!==period.from ? `From ${dateLabel.format(new Date(period.from))}` : rateRange(period.from,period.to);
+  return `<section class="rate-calendar" aria-labelledby="rates-heading"><h3 id="rates-heading">Prices by date</h3>
+    <ol>${periods.map((period,i)=>`<li${i===0?' data-now':''}>
+      <span class="rate-when">${esc(when(period,i))}</span>
+      <strong>${esc(naira(period.rateKobo))}</strong>
+      <span class="rate-kind">${i===0 ? 'Today’s price' : period.label==='December rate' ? 'December price' : 'per night'}</span></li>`).join('')}</ol>
+    <p class="rate-foot">Prices are per night. A stay across dates is priced night by night.</p></section>`;
 }
 function stayQuote(room,arrival,departure) {
   const quote = quoteStay(room,arrival,departure);
@@ -221,11 +247,11 @@ function bookedQuote(booking) {
 }
 const listing = (room, eager, heading, order=0) => `<article class="apartment-card" data-reveal style="--d:${order%4}">
   <a class="listing-link" href="/apartment/${room.id}">
-    <div class="card-image">${photo(room,eager?'':'loading="lazy"') || '<span class="photo-pending">Photo coming soon</span>'}</div>
+    <div class="card-image">${photo(room,eager?'':'loading="lazy"') || '<span class="photo-pending">Photo coming soon</span>'}${priceFlag(room)}</div>
     <div class="listing-caption">
       <${heading}>${esc(room.name)}</${heading}>
       <p>${room.partner ? esc(room.location) : room.capacity ? 'Up to '+guestLabel(room.capacity) : ''}</p>
-      ${listingRate(room)}
+      ${listingRate(room,false)}
     </div>
   </a>
 </article>`;
@@ -891,6 +917,7 @@ function apartment(room) {
       <div class="apartment-description">
         <h2>About this apartment</h2><p>${esc(room.description ?? 'A listing from the earlier preview.')}</p>
         ${apartmentFacts(room)}
+        ${room.retired ? '' : rateCalendar(room)}
         ${photos.length>1 || room.video ? `<div class="detail-media">${mediaButtons.replaceAll('class="glass"','class="outline"')}</div>` : ''}
         ${related.length ? `<div class="related-layouts"><h3>Other configurations</h3><ul>${related.map(other=>`<li><a href="/apartment/${other.id}"><strong>${esc(other.name)}</strong><span>${esc(typeLabel(other.type))}</span></a></li>`).join('')}</ul></div>` : ''}
         ${room.partner ? '' : '<p class="catalog-note">Some photos and videos are temporarily assigned.</p>'}
@@ -899,7 +926,7 @@ function apartment(room) {
       <aside id="reserve" class="panel booking-panel" aria-labelledby="reserve-heading"><h2 id="reserve-heading" class="visually-hidden">Reserve your stay</h2>${panelRate(room)}${reservationSection(room)}</aside>
     </div>
   </section>
-  ${bookable ? `<div class="mobile-book-bar book-bar" id="mobile-book-bar"><div class="book-bar-info"><strong>${esc(room.name)}</strong>${panelRate(room)}</div><a class="button big" href="#dates">Book now</a></div>` : ''}`;
+  ${bookable ? `<div class="mobile-book-bar book-bar" id="mobile-book-bar"><div class="book-bar-info"><strong>${esc(room.name)}</strong>${panelRate(room,true)}</div><a class="button big" href="#dates">Book now</a></div>` : ''}`;
   if (scenes.length) wireWalk();
   wireMediaDialogs(room);
   wireBookBar();
@@ -914,9 +941,11 @@ function apartmentFacts(room) {
   ].filter(Boolean);
   return `<dl class="apartment-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
 }
-function panelRate(room) {
-  const current = !room.retired && nightlyRate(room,today);
-  return current ? `<p class="panel-rate"><strong>${esc(naira(current.rateKobo))}</strong> <span>night</span></p>` : '';
+function panelRate(room, compact=false) {
+  if (room.retired) return '';
+  const {current, previous, next} = rateChanges(room,today);
+  if (!current) return '';
+  return `<div class="panel-rate"><p>${priceNow(current,previous)}</p>${compact ? '' : upcomingChip(next)}</div>`;
 }
 function wireBookBar() {
   const bar = document.getElementById('mobile-book-bar');

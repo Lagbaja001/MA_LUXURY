@@ -1318,3 +1318,59 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .pay-actions .pay-button { min-height: 48px; padding: 0 22px; font-size: 1rem; }
 .pay-actions small { color: var(--muted); }
 .pay-actions .notice { margin: 4px 0 0; }
+
+/* ── Prices: old → new, upcoming change, price calendar (frosted glass) ── */
+.listing-rate .rate-now, .panel-rate p { margin: 0; }
+.rate-was { margin-right: 3px; color: var(--faint); font-weight: 500; text-decoration-thickness: 1.5px; text-decoration-color: rgb(114 28 60 / .55); }
+.panel-rate .rate-was { font-size: 1.05rem; }
+.listing-rate .rate-note { display: block; margin-top: 2px; color: var(--accent); font-size: .8rem; font-weight: 600; }
+.rate-chip {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 9px; padding: 5px 12px 5px 9px; border-radius: 999px;
+  background: linear-gradient(135deg, rgb(255 255 255 / .86), rgb(246 236 239 / .74));
+  border: 1px solid rgb(255 255 255 / .8);
+  box-shadow: var(--glass-shine), 0 0 0 1px rgb(114 28 60 / .09), 0 8px 20px -8px rgb(114 28 60 / .32);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  color: var(--ink-2); font-size: .82rem; font-weight: 600; line-height: 1.2; white-space: nowrap;
+}
+.rate-chip svg { width: 15px; height: 15px; color: var(--accent); flex: none; }
+.listing-rate .rate-chip strong, .panel-rate .rate-chip strong { color: var(--accent); font-size: inherit; font-weight: 700; letter-spacing: 0; }
+.panel-rate .rate-chip { margin-top: 10px; }
+.mobile-book-bar .rate-was, .book-bar .rate-was { font-size: .85rem; }
+
+.card-image { position: relative; }
+.price-flag {
+  position: absolute; z-index: 1; top: 10px; left: 10px; padding: 6px 12px; border-radius: 999px;
+  background: var(--glass-strong); border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shine), 0 6px 18px rgb(20 12 16 / .18);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  color: var(--ink); font-size: .78rem; font-weight: 650; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+
+.rate-calendar {
+  position: relative; isolation: isolate; overflow: hidden; margin-top: 30px; padding: 22px; border-radius: 24px;
+  background:
+    radial-gradient(60% 90% at 8% 0%, rgb(234 215 222 / .95), transparent 70%),
+    radial-gradient(55% 80% at 100% 100%, rgb(240 214 170 / .75), transparent 70%),
+    linear-gradient(135deg, #f7eef0, #faf4ec);
+}
+.rate-calendar h3 { margin: 0 0 14px; font-size: 1.05rem; }
+.rate-calendar ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.rate-calendar li {
+  display: grid; gap: 3px; align-content: start; padding: 14px 16px; border-radius: 16px;
+  background: var(--glass); border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shine), 0 10px 26px -12px rgb(60 20 36 / .28);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  font-variant-numeric: tabular-nums;
+}
+.rate-calendar li[data-now] { background: var(--glass-strong); box-shadow: var(--glass-shine), 0 0 0 1.5px rgb(114 28 60 / .35), 0 10px 26px -12px rgb(60 20 36 / .3); }
+.rate-calendar .rate-when { color: var(--ink-2); font-size: .84rem; font-weight: 650; }
+.rate-calendar li strong { color: var(--ink); font-size: 1.3rem; letter-spacing: -.02em; }
+.rate-calendar .rate-kind { color: var(--muted); font-size: .8rem; }
+.rate-calendar li[data-now] .rate-kind { color: var(--accent); font-weight: 650; }
+.rate-calendar .rate-foot { margin: 12px 0 0; color: var(--ink-2); font-size: .82rem; }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .rate-chip, .price-flag, .rate-calendar li { background: rgb(255 255 255 / .95); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .rate-chip, .price-flag, .rate-calendar li { background: var(--white); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
