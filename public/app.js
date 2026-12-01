@@ -457,21 +457,25 @@ function signInLink(label='Sign in') { return `<a class="button" href="/account?
 /* ── Apartment walk-through: the room fills the screen and moves forward as you scroll ── */
 const walkScenes = {
   'countryside-max': [
-    {label:'Living room', wide:'/previews/countryside-max-hero-1.jpg', tall:'/previews/countryside-max-story-1.jpg'},
-    {label:'Kitchen', wide:'/previews/countryside-max-hero-3.jpg', tall:'/previews/countryside-max-story-2.jpg',
+    {label:'Living room', wide:'/previews/countryside-max-wide-1.jpg', tall:'/previews/countryside-max-story-1.jpg'},
+    {label:'Kitchen', wide:'/previews/countryside-max-wide-2.jpg', tall:'/previews/countryside-max-story-2.jpg',
       text:'A fitted kitchen with a marble splashback, a hob and a built-in oven.'},
-    {label:'Bedrooms', wide:'/previews/countryside-max-hero-4.jpg', tall:'/previews/countryside-max-story-3.jpg',
+    {label:'Bedrooms', wide:'/previews/countryside-max-wide-3.jpg', tall:'/previews/countryside-max-story-3.jpg',
       text:'Three bedrooms with comfortable beds, warm lighting and room to unpack.'},
-    {label:'Bathrooms', tall:'/previews/countryside-max-story-4.jpg',
+    {label:'Bathrooms', wide:'/previews/countryside-max-wide-4.jpg', tall:'/previews/countryside-max-story-4.jpg',
       text:'Marble-finish bathrooms with walk-in showers and lit mirrors.'}
   ]
 };
 const scenesFor = room => walkScenes[room.id] ?? (room.photo ? [{label:'Inside', tall:room.photo}] : []);
 // Portrait-only photos fill a wide screen with a soft blurred copy behind the sharp photo.
-const walkScene = (scene, index, room) => `<figure class="walk-scene${scene.wide ? '' : ' ambient'}" data-label="${esc(scene.label)}">
-  ${scene.wide ? '' : `<img class="walk-fill" src="${esc(scene.tall)}" alt="" aria-hidden="true" decoding="async">`}
-  <picture>${scene.wide ? `<source media="(max-width: 899px)" srcset="${esc(scene.tall)}">` : ''}<img class="walk-img" src="${esc(scene.wide ?? scene.tall)}" alt="${esc(room.name+', '+scene.label.toLowerCase())}" decoding="async" ${index ? '' : 'fetchpriority="high"'}></picture>
+const walkScene = (scene, index, room) => {
+  // The first room loads straight away; the others wait until it has arrived (see wireWalk).
+  const src = (url, attribute='src') => `${index ? 'data-'+attribute : attribute}="${esc(url)}"`;
+  return `<figure class="walk-scene${scene.wide ? '' : ' ambient'}" data-label="${esc(scene.label)}">
+  ${scene.wide ? '' : `<img class="walk-fill" ${src(scene.tall)} alt="" aria-hidden="true" decoding="async">`}
+  <picture>${scene.wide ? `<source media="(max-width: 899px)" ${src(scene.tall,'srcset')}>` : ''}<img class="walk-img" ${src(scene.wide ?? scene.tall)} alt="${esc(room.name+', '+scene.label.toLowerCase())}" decoding="async" ${index ? '' : 'fetchpriority="high"'}></picture>
 </figure>`;
+};
 function mediaDialogs(room) {
   const name = esc(room.name);
   const photos = roomPhotos(room);
@@ -539,7 +543,7 @@ function wireWalk() {
       // Each room fades in over the last part of the one before it.
       scene.style.opacity = i ? clamp((position-(i-1)-.5)/.5) : 1;
       // Push in slowly, like stepping forward into the room.
-      if (!still) scene.style.transform = `scale(${1.02 + .09*(scenes.length>1 ? clamp((position-i+1)/2) : progress)})`;
+      if (!still) scene.style.transform = `scale(${1 + .05*(scenes.length>1 ? clamp((position-i+1)/2) : progress)})`;
     });
     const now = Math.round(position);
     if (now!==active && label) {
@@ -549,6 +553,15 @@ function wireWalk() {
     }
     header?.classList.toggle('on-dark', rect.bottom > (header.offsetHeight || 68));
   };
+  const loadRest = () => {
+    for (const el of walk.querySelectorAll('[data-src],[data-srcset]')) {
+      if (el.dataset.srcset) { el.srcset = el.dataset.srcset; delete el.dataset.srcset; }
+      if (el.dataset.src) { el.src = el.dataset.src; delete el.dataset.src; }
+    }
+  };
+  const first = scenes[0]?.querySelector('.walk-img');
+  if (!first || first.complete) loadRest();
+  else { first.addEventListener('load',loadRest,{once:true}); first.addEventListener('error',loadRest,{once:true}); setTimeout(loadRest,3000); }
   const request = () => { if (!frame) frame = requestAnimationFrame(update); };
   addEventListener('scroll', request, {passive:true});
   addEventListener('resize', request);
