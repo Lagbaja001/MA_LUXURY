@@ -4,7 +4,7 @@ const out = new URL('./dist/server/',import.meta.url);
 const assetFiles = {'index.html':'text/html; charset=utf-8','styles.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8','pricing.js':'text/javascript; charset=utf-8'};
 const assets = Object.fromEntries(await Promise.all(Object.entries(assetFiles).map(async ([file,type])=>['/'+file,[type,await readFile(new URL('./public/'+file,import.meta.url),'utf8')]])));
 const previews = new URL('./public/previews/',import.meta.url);
-const mediaTypes = {mp4:'video/mp4',jpg:'image/jpeg'};
+const mediaTypes = {mp4:'video/mp4',jpg:'image/jpeg',webp:'image/webp'};
 const media = Object.fromEntries(await Promise.all((await readdir(previews)).filter(file=>Object.hasOwn(mediaTypes,file.split('.').at(-1))).map(async file => {
   const type = mediaTypes[file.split('.').at(-1)];
   return ['/previews/'+file,[type,(await readFile(new URL(file,previews))).toString('base64')]];
