@@ -1,6 +1,7 @@
 import {nightlyRate, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
 
 const main = document.querySelector('main');
+const emailHtml = value => esc(value).replace('@','<wbr>@');   // long addresses wrap at the @, not mid-word
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
 const path = location.pathname.replace(/\/$/,'') || '/';
 const params = new URLSearchParams(location.search);
@@ -168,8 +169,8 @@ function appShell({nav, role, title, detail='', actions='', content}) {
       <nav class="app-nav" aria-label="${role} navigation">${links}</nav>
       <div class="app-account">
         <a class="app-site" href="/" target="_blank" rel="noopener">${icon.site}<span>View website</span></a>
-        <div class="app-user"><span class="avatar" aria-hidden="true">${esc((user?.email ?? role)[0].toUpperCase())}</span><span class="app-email">${esc(user?.email ?? '')}</span>
-          <form id="logout"><button type="submit" class="icon-button" aria-label="Sign out" title="Sign out">${icon.out}</button><p class="notice" hidden></p></form></div>
+        <form id="logout" class="app-logout"><button type="submit" class="app-site" aria-label="Sign out" title="Sign out">${icon.out}<span>Sign out</span></button><p class="notice" hidden></p></form>
+        <div class="app-user"><span class="avatar" aria-hidden="true">${esc((user?.email ?? role)[0].toUpperCase())}</span><span class="app-email" title="${esc(user?.email ?? '')}">${emailHtml(user?.email ?? '')}</span></div>
       </div>
     </aside>
     <div class="app-main">
@@ -702,7 +703,7 @@ function reservationSection(room) {
     <div id="booking-dates" class="booking-step">
       <dl class="reservation-dates"><div><dt>Check-in</dt><dd id="summary-arrival">Select a date</dd><small>From 11 a.m.</small></div>
         <div><dt>Checkout</dt><dd id="summary-departure">Select a date</dd><small>By 2 p.m.</small></div></dl>
-      <a class="date-link" href="#dates">Choose dates</a>
+      <a class="date-link" id="dates-link" href="#dates">Choose dates</a>
       <p class="muted" id="stay-length" aria-live="polite"></p>
       <label>Guests<select name="guestCount">${Array.from({length:room.capacity ?? maximumGuests},(_,index)=>`<option value="${index+1}">${guestLabel(index+1)}</option>`).join('')}</select></label>
       <div id="date-quote" aria-live="polite"></div>
@@ -713,7 +714,7 @@ function reservationSection(room) {
       <label>ID type<select name="idType" required><option value="">Choose an ID</option>${Object.entries(documentLabels).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label>
       <label class="booking-nin" hidden>NIN<input name="idNumber" inputmode="numeric" pattern="[0-9]{11}" maxlength="11" disabled></label>
       <label><span id="booking-upload-label">Upload your ID</span><input name="identityDocument" type="file" accept="image/jpeg,image/png,application/pdf" required aria-describedby="booking-id-help"></label>
-      <p class="muted" id="booking-id-help">One ID per booking. Use JPG, PNG or PDF, up to 4 MB.</p>
+      <p class="muted" id="booking-id-help">One ID per booking. Use JPG, PNG or PDF, up to 4 MB.</p>
     </fieldset>
     <div id="booking-review" class="booking-step" hidden>
       <dl class="review-details"><div><dt>Check-in</dt><dd id="review-arrival"></dd></div><div><dt>Checkout</dt><dd id="review-departure"></dd></div>
@@ -821,6 +822,7 @@ async function wireAvailability(room) {
     clear.disabled = !arrival;
     document.getElementById('summary-arrival').textContent = arrival ? dateLabel.format(new Date(arrival)) : 'Select a date';
     document.getElementById('summary-departure').textContent = departure ? dateLabel.format(new Date(departure)) : 'Select a date';
+    const datesLink = document.getElementById('dates-link'); if (datesLink) datesLink.textContent = arrival ? 'Change dates' : 'Choose dates';
     const length = nights(departure);
     document.getElementById('stay-length').textContent = departure ? nightLabel(length) : '';
     document.getElementById('date-quote').innerHTML = departure ? stayQuote(room,arrival,departure) : '';
@@ -1159,7 +1161,7 @@ async function account() {
     }
   }
   main.innerHTML = `<section class="frame guest-page">
-    <div class="guest-head"><div><h1>My stays</h1><p>${esc(user.email)}</p></div>${form('logout','','Sign out')}</div>
+    <div class="guest-head"><div><h1>My stays</h1><p class="guest-email">${emailHtml(user.email)}</p></div>${form('logout','','Sign out')}</div>
     ${paymentConfirmed ? '<div class="banner" role="status">'+icon.check+'<div><strong>Payment received. Your booking is confirmed.</strong><p>Thank you. You’ll find the details below.</p></div></div>' : paymentBanner}
     ${request ? `<div class="banner" role="status">${icon.check}<div><strong>Booking request received</strong><p>Reference ${esc(bookingReference(request.id))}. ${request.status==='pending' && request.hold_until ? `Your dates are held until ${esc(holdLabel(request.hold_until))}. Pay below before then to confirm.` : 'Full payment confirms your booking.'}</p></div></div>` : ''}
     ${statStrip([['Total spent',naira(spend.summary.net_kobo)],['Completed stays',spend.summary.completed],['Loyalty tier',spend.summary.tier]])}
@@ -1178,7 +1180,7 @@ let servicesStay = '';
 const serviceHero = (room, eyebrow, title, subtitle='') => `<div class="room-hero${room?.photo?'':' no-photo'}">${photo(room,'fetchpriority="high"','(max-width: 1100px) 100vw, 1260px')}<div class="room-hero-copy"><p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div></div>`;
 // Focused bar for QR visitors: brand on the left, the signed-in person or a way back on the right.
 const servicesBar = () => `<header class="svc-bar"><a class="portal-mark" href="/" aria-label="MA Luxury home"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></a>
-  ${user ? `<div class="svc-user"><span class="avatar" aria-hidden="true">${esc(user.email[0].toUpperCase())}</span><span class="svc-email">${esc(user.email)}</span>${form('logout','','Sign out')}</div>`
+  ${user ? `<div class="svc-user"><span class="avatar" aria-hidden="true">${esc(user.email[0].toUpperCase())}</span><span class="svc-email" title="${esc(user.email)}">${emailHtml(user.email)}</span>${form('logout','','Sign out')}</div>`
     : '<a class="svc-link" href="/stays">Apartments</a>'}</header>`;
 async function services(preferRoom='', feedback='') {
   // Staff and the owner already have a home built for this: send them there.
@@ -1358,7 +1360,8 @@ const addDays = (iso, count) => new Date(Date.parse(iso)+count*dayMs).toISOStrin
 const nightsBetween = (from, to) => Math.round((Date.parse(to)-Date.parse(from))/dayMs);
 const shortDate = new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});
 const dayMonth = new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
-const stayRange = b => `${shortDate.format(new Date(b.arrival))} – ${shortDate.format(new Date(b.departure))}`;
+const keepTogether = text => text.replaceAll(' ','\u00a0');   // a date never splits across lines; the range may break at the dash
+const stayRange = b => `${keepTogether(shortDate.format(new Date(b.arrival)))} – ${keepTogether(shortDate.format(new Date(b.departure)))}`;
 const plural = (count, one, many=one+'s') => `${count} ${count===1?one:many}`;
 const ownedRooms = partnerRooms => [...rooms.filter(room=>!room.partner),...partnerRooms];
 
@@ -1723,7 +1726,7 @@ async function staffDirectory(invitation, feedback='') {
         const [tone,label,hint] = staffStatus(account);
         return `<li>
           <span class="avatar" aria-hidden="true">${esc(account.email[0].toUpperCase())}</span>
-          <div class="person"><strong title="${esc(account.email)}">${esc(account.email)}</strong>
+          <div class="person"><strong title="${esc(account.email)}">${emailHtml(account.email)}</strong>
             <span class="person-status"><span class="booking-status" data-status="${tone}">${label}</span></span>
             <small>${esc(hint)}</small></div>
           <div class="person-actions">
