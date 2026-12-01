@@ -41,6 +41,16 @@
 
   --header-h: 68px;
 
+  /* Frosted glass: translucent fill, strong blur, a fine light edge and a soft top highlight */
+  --glass: rgb(255 255 255 / .64);
+  --glass-strong: rgb(255 255 255 / .76);          /* behind body text */
+  --glass-dark: rgb(22 14 18 / .4);
+  --glass-edge: rgb(255 255 255 / .6);
+  --glass-edge-dark: rgb(255 255 255 / .16);
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / .75);
+  --glass-shine-dark: inset 0 1px 0 rgb(255 255 255 / .12);
+  --glass-blur: saturate(1.8) blur(22px);
+
   font: 16px/1.5 var(--sans);
   color: var(--ink);
   background: var(--paper);
@@ -92,13 +102,14 @@ h3 { font-size: 1.06rem; }
 .site-header {
   position: sticky; top: 0; z-index: 30;
   padding-top: env(safe-area-inset-top, 0px);
-  background: rgb(255 255 255 / .82);
-  -webkit-backdrop-filter: saturate(1.6) blur(18px);
-  backdrop-filter: saturate(1.6) blur(18px);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   border-bottom: 1px solid rgb(28 20 24 / .07);
+  box-shadow: var(--glass-shine);
 }
 .site-header { transition: background-color 300ms ease, border-color 300ms ease; }
-.site-header.on-dark { background: rgb(20 16 18 / .78); border-bottom-color: rgb(255 255 255 / .08); }
+.site-header.on-dark { background: var(--glass-dark); border-bottom-color: var(--glass-edge-dark); box-shadow: var(--glass-shine-dark); }
 .site-header.on-dark :is(.brand .brand-name, .navlinks a) { color: rgb(255 255 255 / .88); }
 .site-header.on-dark .navlinks .account-link { background: transparent; border-color: rgb(255 255 255 / .25); color: var(--white); }
 .site-header :is(.brand-name, .navlinks a) { transition: color 300ms ease, background-color 150ms ease, border-color 300ms ease; }
@@ -156,9 +167,9 @@ button.icon-button {
 button.icon-button:disabled { background: transparent; border-color: var(--line); color: var(--line-strong); }
 button.glass {
   min-height: 38px; padding: 8px 13px; font-size: .875rem; font-weight: 650;
-  color: var(--ink); background: rgb(255 255 255 / .9); border-color: rgb(255 255 255 / .6);
-  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
-  box-shadow: 0 2px 10px rgb(20 12 16 / .16);
+  color: var(--ink); background: var(--glass-strong); border-color: var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shine), 0 4px 16px rgb(20 12 16 / .16);
 }
 
 /* ── Home hero ──────────────────────────────────────────────── */
@@ -186,8 +197,8 @@ button.glass {
 .hero-property {
   position: absolute; top: 20px; right: 20px; display: flex; align-items: center; gap: 14px;
   padding: 10px 12px 10px 15px; border-radius: 14px; text-decoration: none; color: var(--white);
-  background: rgb(20 12 16 / .28); border: 1px solid rgb(255 255 255 / .2);
-  -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4);
+  background: var(--glass-dark); border: 1px solid var(--glass-edge-dark); box-shadow: var(--glass-shine-dark);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
   transition: background-color 200ms ease, transform 160ms var(--ease-out);
 }
 .hero-property:active { transform: scale(.98); }
@@ -372,13 +383,13 @@ button.calendar-day.range-end { border-radius: 0 10px 10px 0; }
 .walk-fill { object-fit: cover; filter: blur(34px) brightness(.5) saturate(1.1); transform: scale(1.2); }
 .walk-stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to bottom, rgb(12 8 10 / .5), transparent 24%, transparent 72%, rgb(12 8 10 / .42)); }
 .walk-hud { position: absolute; z-index: 2; top: calc(var(--header-h) + env(safe-area-inset-top, 0px) + 18px); right: max(24px, calc((100vw - 1200px) / 2)); display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
-.walk-where { display: inline-flex; align-items: center; gap: 10px; min-height: 38px; margin: 0; padding: 8px 15px; border-radius: 999px; background: rgb(18 12 15 / .58); color: var(--white); font-size: .875rem; font-weight: 650; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.walk-where { display: inline-flex; align-items: center; gap: 10px; min-height: 38px; margin: 0; padding: 8px 15px; border-radius: 999px; background: var(--glass-dark); border: 1px solid var(--glass-edge-dark); box-shadow: var(--glass-shine-dark); color: var(--white); font-size: .875rem; font-weight: 650; -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
 #walk-count { color: rgb(255 255 255 / .7); font-weight: 600; font-variant-numeric: tabular-nums; }
 .walk-media { display: flex; gap: 8px; }
 .walk-media svg, .detail-media svg { width: 16px; height: 16px; }
 .walk-track { position: relative; z-index: 1; margin-top: -100svh; pointer-events: none; }
 .walk-step { display: flex; align-items: center; min-height: 100svh; padding: calc(var(--header-h) + 32px) max(24px, calc((100vw - 1200px) / 2)) 110px; }
-.walk-card { pointer-events: auto; width: min(440px, 100%); padding: 30px; border-radius: 22px; background: var(--white); box-shadow: 0 24px 70px rgb(10 6 8 / .3); }
+.walk-card { pointer-events: auto; width: min(440px, 100%); padding: 30px; border-radius: 22px; background: var(--glass-strong); border: 1px solid var(--glass-edge); box-shadow: var(--glass-shine), 0 24px 70px rgb(10 6 8 / .28); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
 .walk-card .back { margin-bottom: 16px; }
 .walk-kicker { margin: 0; color: var(--muted); font-size: .9rem; font-weight: 600; }
 .walk-card h1 { margin: 6px 0 4px; font: 500 clamp(2.4rem, 4.2vw, 3.3rem)/1.02 var(--serif); letter-spacing: -.02em; }
@@ -426,8 +437,9 @@ body:has(.book-bar) .site-footer { padding-bottom: calc(96px + env(safe-area-ins
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; display: none;
   align-items: center; justify-content: space-between; gap: 12px;
   padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
-  background: rgb(255 255 255 / .88); border-top: 1px solid rgb(28 20 24 / .08);
-  -webkit-backdrop-filter: saturate(1.6) blur(18px); backdrop-filter: saturate(1.6) blur(18px);
+  background: var(--glass); border-top: 1px solid var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shine), 0 -8px 30px rgb(20 12 16 / .08);
   transition: transform 320ms var(--ease-drawer);
 }
 .mobile-book-bar[data-hidden] { transform: translateY(110%); transition-duration: 220ms; }
@@ -808,7 +820,7 @@ button.danger { color: var(--danger); }
 .room-hero p:not(.eyebrow) { margin: 6px 0 0; color: rgb(255 255 255 / .8); }
 
 /* Focused bar replaces the website header for QR visitors. */
-.svc-bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: max(10px, env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px)) 10px max(20px, env(safe-area-inset-left, 0px)); background: rgb(255 255 255 / .9); border-bottom: 1px solid var(--line); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); }
+.svc-bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: max(10px, env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px)) 10px max(20px, env(safe-area-inset-left, 0px)); background: var(--glass); border-bottom: 1px solid rgb(28 20 24 / .07); box-shadow: var(--glass-shine); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); }
 .svc-bar .portal-mark { margin: 0; color: var(--ink); text-decoration: none; }
 .svc-bar .portal-mark .monogram { width: 32px; height: 32px; border-radius: 9px; font-size: .92rem; }
 .svc-bar .portal-mark .brand-name { font-size: 1.22rem; }
@@ -820,7 +832,7 @@ button.danger { color: var(--danger); }
 .svc-user #logout button { min-height: 34px; padding: 5px 12px; font-size: .84rem; background: var(--white); color: var(--ink); border-color: var(--line-strong); white-space: nowrap; }
 
 .svc-signin { max-width: 520px; }
-.svc-card { position: relative; box-shadow: var(--shadow); }
+.svc-card { position: relative; background: rgb(255 255 255 / .82); border-color: var(--glass-edge); box-shadow: var(--glass-shine), 0 18px 50px rgb(20 12 16 / .14); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
 .room-hero + .svc-card { margin-top: -44px; }
 .room-hero:has(+ .svc-card) .room-hero-copy { padding-bottom: 68px; }
 .svc-card h2 { margin: 0 0 6px; font-size: 1.35rem; letter-spacing: -.01em; }
@@ -869,7 +881,7 @@ button.danger { color: var(--danger); }
 .auth-photo img { display: block; width: 100%; height: 480px; object-fit: cover; }
 .auth-photo figcaption {
   position: absolute; left: 16px; bottom: 16px; padding: 7px 12px; border-radius: 10px; color: var(--white); font-weight: 650; font-size: .88rem;
-  background: rgb(20 12 16 / .3); border: 1px solid rgb(255 255 255 / .2); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  background: var(--glass-dark); border: 1px solid var(--glass-edge-dark); box-shadow: var(--glass-shine-dark); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
 }
 
 .partner-listings, .partner-business-list { margin-top: 16px; }
@@ -961,6 +973,14 @@ button.danger { color: var(--danger); }
   .svc-link:hover, .svc-foot a:hover { color: var(--ink); }
   .stay-body h3 a:hover { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
   :is(.partner-listing, .fee-decisions, .cleaning-history, .stay-nights) summary:hover { color: var(--accent-hover); }
+}
+
+/* ── Frosted glass fallbacks ────────────────────────────────── */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --glass: rgb(255 255 255 / .96); --glass-strong: #fff; --glass-dark: rgb(22 14 18 / .82); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root { --glass: rgb(255 255 255 / .97); --glass-strong: #fff; --glass-dark: rgb(22 14 18 / .88); }
 }
 
 /* ── Responsive ─────────────────────────────────────────────── */
