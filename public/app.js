@@ -454,68 +454,105 @@ function renderCatalog(home) {
   </section>`;
 }
 function signInLink(label='Sign in') { return `<a class="button" href="/account?next=${encodeURIComponent(path)}">${label}</a>`; }
-function propertyMedia(room) {
+/* ── Apartment walk-through: the room fills the screen and moves forward as you scroll ── */
+const walkScenes = {
+  'countryside-max': [
+    {label:'Living room', wide:'/previews/countryside-max-hero-1.jpg', tall:'/previews/countryside-max-story-1.jpg'},
+    {label:'Kitchen', wide:'/previews/countryside-max-hero-3.jpg', tall:'/previews/countryside-max-story-2.jpg',
+      text:'A fitted kitchen with a marble splashback, a hob and a built-in oven.'},
+    {label:'Bedrooms', wide:'/previews/countryside-max-hero-4.jpg', tall:'/previews/countryside-max-story-3.jpg',
+      text:'Three bedrooms with comfortable beds, warm lighting and room to unpack.'},
+    {label:'Bathrooms', tall:'/previews/countryside-max-story-4.jpg',
+      text:'Marble-finish bathrooms with walk-in showers and lit mirrors.'}
+  ]
+};
+const scenesFor = room => walkScenes[room.id] ?? (room.photo ? [{label:'Inside', tall:room.photo}] : []);
+// Portrait-only photos fill a wide screen with a soft blurred copy behind the sharp photo.
+const walkScene = (scene, index, room) => `<figure class="walk-scene${scene.wide ? '' : ' ambient'}" data-label="${esc(scene.label)}">
+  ${scene.wide ? '' : `<img class="walk-fill" src="${esc(scene.tall)}" alt="" aria-hidden="true" decoding="async">`}
+  <picture>${scene.wide ? `<source media="(max-width: 899px)" srcset="${esc(scene.tall)}">` : ''}<img class="walk-img" src="${esc(scene.wide ?? scene.tall)}" alt="${esc(room.name+', '+scene.label.toLowerCase())}" decoding="async" ${index ? '' : 'fetchpriority="high"'}></picture>
+</figure>`;
+function mediaDialogs(room) {
   const name = esc(room.name);
   const photos = roomPhotos(room);
-  const gallery = photos.map((src,index) => `<button type="button" class="gallery-thumb" data-photo="${index}" aria-label="View photo ${index+1}"><img src="${esc(src)}" alt="" loading="lazy"></button>`).join('');
-  return `<section class="apartment-media property-media" aria-label="${name} photos and video">
-    <div class="mosaic-wrap">
-      <div class="property-mosaic">${photos.slice(0,3).map((_,index)=>`<button type="button" class="photo-tile" data-open-photo="${index}" aria-label="Open ${name} photo ${index+1}">${rotatingPhoto(photos,index,room.name+' interior',index===0)}</button>`).join('')}</div>
-      <div class="media-actions"><button type="button" class="glass" data-open-photo="0">${gridIcon}<span>${photos.length} photos</span></button>${room.video ? `<button type="button" class="glass" id="open-tour">${playIcon}<span>Video tour</span></button>` : ''}</div>
-    </div>
-    <dialog id="property-gallery" class="property-dialog" aria-labelledby="gallery-heading">
+  return `${photos.length>1 ? `<dialog id="property-gallery" class="property-dialog" aria-labelledby="gallery-heading">
       <div class="dialog-bar"><h2 id="gallery-heading">${name}</h2><span id="photo-count" aria-live="polite"></span>${closeButton}</div>
       <div class="gallery-stage"><img id="gallery-image" class="gallery-image" alt="">
         <button type="button" class="icon-button gallery-nav" id="previous-photo" aria-label="Previous photo">${chevron('left')}</button>
         <button type="button" class="icon-button gallery-nav" id="next-photo" aria-label="Next photo">${chevron('right')}</button></div>
-      <div class="gallery-thumbs">${gallery}</div>
-    </dialog>
-    ${room.video ? `<dialog id="property-tour" class="property-dialog" aria-labelledby="tour-heading">
-      <div class="dialog-bar"><h2 id="tour-heading">${name} video tour</h2>${closeButton}</div>
-      <video id="tour-video" class="tour-video" src="${esc(room.video)}" poster="${esc(room.photo ?? '')}" controls playsinline muted preload="none" aria-label="${name} silent video tour"></video>
+      <div class="gallery-thumbs">${photos.map((src,index) => `<button type="button" class="gallery-thumb" data-photo="${index}" aria-label="View photo ${index+1}"><img src="${esc(src)}" alt="" loading="lazy"></button>`).join('')}</div>
     </dialog>` : ''}
-  </section>`;
+    ${room.video ? `<dialog id="property-tour" class="property-dialog" aria-labelledby="tour-heading">
+      <div class="dialog-bar"><h2 id="tour-heading">${name} video</h2>${closeButton}</div>
+      <video id="tour-video" class="tour-video" src="${esc(room.video)}" poster="${esc(room.photo ?? '')}" controls playsinline muted preload="none" aria-label="${name} silent video"></video>
+    </dialog>` : ''}`;
 }
-function wirePropertyMedia(room) {
+function wireMediaDialogs(room) {
   const photos = roomPhotos(room);
-  wirePhotoRotation(main.querySelector('.property-media'),photos,room.name+' interior',Math.min(3,photos.length-1));
   const dialog = document.getElementById('property-gallery');
-  const image = document.getElementById('gallery-image');
-  const count = document.getElementById('photo-count');
-  const thumbs = [...dialog.querySelectorAll('[data-photo]')];
-  let index = 0;
-  function show(next) {
-    index = (next+photos.length)%photos.length;
-    image.src = photos[index];
-    image.alt = `${room.name} photo ${index+1}`;
-    count.textContent = `${index+1} of ${photos.length}`;
-    thumbs.forEach((item,i)=>item.setAttribute('aria-current',String(i===index)));
-    thumbs[index]?.scrollIntoView({block:'nearest',inline:'nearest'});
-  }
-  for (const button of main.querySelectorAll('[data-open-photo]')) {
-    button.addEventListener('click',()=>{
-      show(Number(button.dataset.openPhoto));
-      dialog.showModal();
-    });
-  }
-  thumbs.forEach((button,i)=>button.addEventListener('click',()=>show(i)));
-  document.getElementById('previous-photo').onclick=()=>show(index-1);
-  document.getElementById('next-photo').onclick=()=>show(index+1);
-  dialog.addEventListener('keydown',event=>{
-    if (event.key==='ArrowLeft' || event.key==='ArrowRight') {
+  if (dialog) {
+    const image = document.getElementById('gallery-image');
+    const count = document.getElementById('photo-count');
+    const thumbs = [...dialog.querySelectorAll('[data-photo]')];
+    let index = 0;
+    const show = next => {
+      index = (next+photos.length)%photos.length;
+      image.src = photos[index];
+      image.alt = `${room.name} photo ${index+1}`;
+      count.textContent = `${index+1} of ${photos.length}`;
+      thumbs.forEach((item,i)=>item.setAttribute('aria-current',String(i===index)));
+      thumbs[index]?.scrollIntoView({block:'nearest',inline:'nearest'});
+    };
+    for (const button of main.querySelectorAll('[data-open-photo]')) button.addEventListener('click',()=>{ show(Number(button.dataset.openPhoto)); dialog.showModal(); });
+    thumbs.forEach((button,i)=>button.addEventListener('click',()=>show(i)));
+    document.getElementById('previous-photo').onclick=()=>show(index-1);
+    document.getElementById('next-photo').onclick=()=>show(index+1);
+    dialog.addEventListener('keydown',event=>{
+      if (event.key!=='ArrowLeft' && event.key!=='ArrowRight') return;
       event.preventDefault();
       show(index+(event.key==='ArrowRight'?1:-1));
-    }
-  });
+    });
+  }
   const tour = document.getElementById('property-tour');
   if (tour) {
     const video = document.getElementById('tour-video');
-    document.getElementById('open-tour').onclick=()=>{
-      tour.showModal();
-      video.play().catch(()=>{});
-    };
+    for (const button of main.querySelectorAll('[data-open-tour]')) button.onclick=()=>{ tour.showModal(); video.play().catch(()=>{}); };
     tour.addEventListener('close',()=>video.pause());
   }
+}
+function wireWalk() {
+  const walk = main.querySelector('.walk');
+  const scenes = [...walk.querySelectorAll('.walk-scene')];
+  const label = document.getElementById('walk-label');
+  const count = document.getElementById('walk-count');
+  const header = document.querySelector('.site-header');
+  const clamp = value => Math.min(1,Math.max(0,value));
+  const still = reducedMotion();
+  let frame = 0;
+  let active = -1;
+  const update = () => {
+    frame = 0;
+    const rect = walk.getBoundingClientRect();
+    const progress = clamp(-rect.top / Math.max(1, rect.height - innerHeight));
+    const position = progress * (scenes.length-1);
+    scenes.forEach((scene,i) => {
+      // Each room fades in over the last part of the one before it.
+      scene.style.opacity = i ? clamp((position-(i-1)-.5)/.5) : 1;
+      // Push in slowly, like stepping forward into the room.
+      if (!still) scene.style.transform = `scale(${1.02 + .09*(scenes.length>1 ? clamp((position-i+1)/2) : progress)})`;
+    });
+    const now = Math.round(position);
+    if (now!==active && label) {
+      active = now;
+      label.textContent = scenes[now].dataset.label;
+      count.textContent = `${now+1} of ${scenes.length}`;
+    }
+    header?.classList.toggle('on-dark', rect.bottom > (header.offsetHeight || 68));
+  };
+  const request = () => { if (!frame) frame = requestAnimationFrame(update); };
+  addEventListener('scroll', request, {passive:true});
+  addEventListener('resize', request);
+  update();
 }
 const dayMs = 86400000;
 const dateLabel = new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
@@ -776,42 +813,56 @@ async function wireAvailability(room) {
 
 function apartment(room) {
   const related = room.group ? rooms.filter(other => other.group === room.group && other.id !== room.id) : [];
-  main.innerHTML = `<section class="frame apartment-page">
-    <a class="back" href="/stays">All apartments</a>
-    <div class="apartment-heading"><div><h1>${esc(room.name)}</h1><p>${esc(typeLabel(room.type))}${room.capacity ? ' · Up to '+guestLabel(room.capacity) : ''}${room.location ? ' · '+esc(room.location) : ''}</p>${room.operator ? `<p class="listing-operator">Hosted by ${esc(room.operator)}</p>` : ''}</div></div>
+  const scenes = scenesFor(room);
+  const photos = roomPhotos(room);
+  const bookable = !room.retired;
+  const facts = [typeLabel(room.type), room.capacity && 'Up to '+guestLabel(room.capacity), room.location].filter(Boolean).map(esc).join(' · ');
+  const book = label => bookable ? `<a class="button big" href="#dates">${label}</a>` : '';
+  const mediaButtons = (photos.length>1 ? `<button type="button" class="glass" data-open-photo="0">${gridIcon}<span>All ${photos.length} photos</span></button>` : '')
+    + (room.video ? `<button type="button" class="glass" data-open-tour>${playIcon}<span>Video</span></button>` : '');
+  main.innerHTML = `<section class="walk" style="--steps:${Math.max(1,scenes.length)}" aria-label="Look around ${esc(room.name)}">
+    <div class="walk-stage">
+      ${scenes.map((scene,i)=>walkScene(scene,i,room)).join('')}
+      <div class="walk-hud">
+        ${scenes.length>1 ? `<p class="walk-where"><span id="walk-label">${esc(scenes[0].label)}</span><span id="walk-count">1 of ${scenes.length}</span></p>` : ''}
+        ${mediaButtons ? `<div class="walk-media">${mediaButtons}</div>` : ''}
+      </div>
+    </div>
+    <div class="walk-track">
+      <div class="walk-step"><article class="walk-card walk-intro" id="walk-intro">
+        <a class="back" href="/stays">All apartments</a>
+        <p class="walk-kicker">${facts}</p>
+        <h1>${esc(room.name)}</h1>
+        ${room.operator ? `<p class="listing-operator">Hosted by ${esc(room.operator)}</p>` : ''}
+        ${bookable ? listingRate(room) : '<p>This preview apartment has been retired.</p>'}
+        ${bookable ? `<div class="walk-actions">${book('Book now')}</div>` : ''}
+        ${scenes.length>1 ? '<p class="walk-hint">Scroll down to look around</p>' : ''}
+      </article></div>
+      ${scenes.slice(1).map((scene,i)=>`<div class="walk-step"><article class="walk-card"${i===scenes.length-2 ? ' id="walk-last"' : ''}>
+        <p class="walk-kicker">${i+2} of ${scenes.length}</p><h2>${esc(scene.label)}</h2><p>${esc(scene.text ?? '')}</p>
+        ${i===scenes.length-2 && bookable ? `<div class="walk-actions">${book('Book this apartment')}</div>` : ''}
+      </article></div>`).join('')}
+    </div>
+  </section>
+  ${mediaDialogs(room)}
+  <section class="frame apartment-page after-walk">
     <div class="apartment-layout">
-        ${room.gallery?.length ? propertyMedia(room) : room.photo || room.video ? `<figure class="apartment-media">
-          <div class="media-stage">
-            ${room.photo ? `<div class="still" id="apartment-still">${photo(room,'fetchpriority="high"')}</div>` : ''}
-            ${room.video ? `<video id="apartment-video" ${room.photo ? 'hidden' : ''} controls playsinline preload="none" ${room.photo ? `poster="${esc(room.photo)}"` : ''} aria-label="Sample apartment video" src="${esc(room.video)}"></video>` : ''}
-          </div>
-          <figcaption><span>${room.partner ? esc(room.name) : 'Preview media is temporarily assigned.'}</span>${room.photo && room.video ? '<button type="button" id="media-toggle" class="outline" aria-controls="apartment-video" aria-expanded="false">Watch sample video</button>' : ''}</figcaption>
-        </figure>` : ''}
-        ${room.retired ? '' : availabilitySection()}
-        <div class="apartment-description">
-          <h2>About this apartment</h2><p>${esc(room.description ?? 'A listing from the earlier preview.')}</p>
-          ${apartmentFacts(room)}
-          ${related.length ? `<div class="related-layouts"><h3>Other configurations</h3><ul>${related.map(other=>`<li><a href="/apartment/${other.id}"><strong>${esc(other.name)}</strong><span>${esc(typeLabel(other.type))}</span></a></li>`).join('')}</ul></div>` : ''}
-        </div>
+      <div class="apartment-description">
+        <h2>About this apartment</h2><p>${esc(room.description ?? 'A listing from the earlier preview.')}</p>
+        ${apartmentFacts(room)}
+        ${photos.length>1 || room.video ? `<div class="detail-media">${mediaButtons.replaceAll('class="glass"','class="outline"')}</div>` : ''}
+        ${related.length ? `<div class="related-layouts"><h3>Other configurations</h3><ul>${related.map(other=>`<li><a href="/apartment/${other.id}"><strong>${esc(other.name)}</strong><span>${esc(typeLabel(other.type))}</span></a></li>`).join('')}</ul></div>` : ''}
+        ${room.partner ? '' : '<p class="catalog-note">Some photos and videos are temporarily assigned.</p>'}
+      </div>
+      ${bookable ? availabilitySection() : ''}
       <aside id="reserve" class="panel booking-panel" aria-labelledby="reserve-heading"><h2 id="reserve-heading" class="visually-hidden">Reserve your stay</h2>${panelRate(room)}${reservationSection(room)}</aside>
     </div>
   </section>
-  ${room.retired ? '' : `<div class="mobile-book-bar" id="mobile-book-bar">${panelRate(room)}<a class="button" href="#dates">Check availability</a></div>`}`;
-  if (room.gallery?.length) wirePropertyMedia(room);
-  const toggle = document.getElementById('media-toggle');
-  toggle?.addEventListener('click', () => {
-    const video = document.getElementById('apartment-video');
-    const still = document.getElementById('apartment-still');
-    const showVideo = video.hidden;
-    video.hidden = !showVideo;
-    still.hidden = showVideo;
-    toggle.textContent = showVideo ? 'Show photo' : 'Watch sample video';
-    toggle.setAttribute('aria-expanded',String(showVideo));
-    if (showVideo) video.play().catch(()=>{});
-    else video.pause();
-  });
+  ${bookable ? `<div class="mobile-book-bar book-bar" id="mobile-book-bar"><div class="book-bar-info"><strong>${esc(room.name)}</strong>${panelRate(room)}</div><a class="button big" href="#dates">Book now</a></div>` : ''}`;
+  if (scenes.length) wireWalk();
+  wireMediaDialogs(room);
   wireBookBar();
-  if (!room.retired) return wireAvailability(room);
+  if (bookable) return wireAvailability(room);
 }
 function apartmentFacts(room) {
   const facts = [
@@ -834,7 +885,7 @@ function wireBookBar() {
     for (const entry of entries) entry.isIntersecting ? visible.add(entry.target) : visible.delete(entry.target);
     bar.toggleAttribute('data-hidden', visible.size>0);
   }, {rootMargin:'0px 0px -12% 0px'});
-  for (const id of ['dates','reserve']) {
+  for (const id of ['walk-intro','walk-last','dates','reserve']) {
     const target = document.getElementById(id);
     if (target) observer.observe(target);
   }
