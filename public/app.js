@@ -464,6 +464,15 @@ const walkScenes = {
       text:'Three bedrooms with comfortable beds, warm lighting and room to unpack.'},
     {label:'Bathrooms', wide:'/previews/countryside-max-wide-4.jpg', tall:'/previews/countryside-max-story-4.jpg',
       text:'Marble-finish bathrooms with walk-in showers and lit mirrors.'}
+  ],
+  'derry-studio': [
+    {label:'Bedroom', wide:'/previews/derry-studio-wide-1.jpg', tall:'/previews/derry-studio-tall-1.jpg'},
+    {label:'TV wall', wide:'/previews/derry-studio-wide-2.jpg', tall:'/previews/derry-studio-tall-2.jpg',
+      text:'A wall-mounted TV with warm accent lighting, a shelf and air conditioning.'},
+    {label:'Kitchenette', wide:'/previews/derry-studio-wide-3.jpg', tall:'/previews/derry-studio-tall-3.jpg',
+      text:'A kitchenette with a sink, a hob and storage cupboards.'},
+    {label:'Bathroom', wide:'/previews/derry-studio-wide-4.jpg', tall:'/previews/derry-studio-tall-4.jpg',
+      text:'A marble-tiled bathroom with a shower.'}
   ]
 };
 const scenesFor = room => walkScenes[room.id] ?? (room.photo ? [{label:'Inside', tall:room.photo}] : []);
