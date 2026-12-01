@@ -373,6 +373,20 @@ async function settleBachsCheckout(env, stmt, checkoutId) {
   const booking = await stmt('SELECT status FROM bookings WHERE id=?', row.booking).first();
   return {paid:true, confirmed:booking?.status==='confirmed', booking:row.booking};
 }
+const emailPage = (heading, body, button, link, footer) => `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1c1a1b">
+    <p style="margin:0 0 24px;font:italic 600 20px Georgia,serif;color:#721c3c">MA Luxury</p>
+    <h1 style="margin:0 0 12px;font:600 24px Georgia,serif">${heading}</h1>
+    <p style="margin:0 0 24px;line-height:1.55;color:#4a4447">${body}</p>
+    <p style="margin:0 0 24px"><a href="${link}" style="display:inline-block;padding:14px 26px;border-radius:12px;background:#721c3c;color:#fff;font-weight:600;text-decoration:none">${button}</a></p>
+    <p style="margin:0 0 8px;font-size:14px;line-height:1.5;color:#6b6468">${footer}</p>
+  </div>`;
+function inviteEmail(link) {
+  const text = `Hello,\n\nMA Luxury has invited you to join the housekeeping team. Open this link to choose your password and see your cleaning schedule:\n\n${link}\n\nThe link expires in 48 hours. After that, ask MA Luxury to send a new one.\n\nNext time, sign in at ${SITE}/staff\n\nMA Luxury`;
+  return ['You’re invited to the MA Luxury staff portal', text, emailPage('Join the MA Luxury team',
+    'You’ve been invited to the MA Luxury staff portal, where you’ll see your cleaning schedule, clock in and out, and report issues. Tap the button to choose your password.',
+    'Set up my account', link,
+    `The link expires in 48 hours. After that, ask MA Luxury to send a new one. Next time, sign in at <a href="${SITE}/staff" style="color:#721c3c">maluxuryapartments.com/staff</a>.`)];
+}
 function resetEmail(link) {
   const text = `Hello,\n\nSomeone asked to reset the password for your MA Luxury account. To choose a new password, open this link:\n\n${link}\n\nThe link works once and expires in 1 hour. If you didn't ask for this, you can ignore this email and your password stays the same.\n\nMA Luxury`;
   const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1c1a1b">
@@ -512,7 +526,11 @@ async function api(request, env, url) {
     const result = await stmt("UPDATE accounts SET password=? WHERE email=? AND role='staff' AND password=?",
       `${salt}:${await hash(password,salt)}`,email,existing.password).run();
     if (!result.meta.changes) fail('This invitation is invalid or expired.',400);
-    return json({});
+    // Signed in straight away: the staff member lands on their schedule.
+    const account = await stmt("SELECT id,email,role FROM accounts WHERE email=? AND role='staff'",email).first();
+    const newToken = token();
+    await stmt('INSERT INTO sessions VALUES (?,?,?)',await digest(newToken),account.id,Date.now()+86400000).run();
+    return json({user:account},200,cookie(newToken,86400));
   }
   if (!get && path==='/api/password-forgot') {
     const email = emailAddress(data.email);
@@ -712,17 +730,38 @@ async function api(request, env, url) {
   if (!get && path==='/api/staff-invite') {
     if (user.role !== 'owner') fail('Owner access required.',403);
     const email = emailAddress(data.email);
-    if ([env.OWNER_EMAIL,env.STAFF_EMAIL].some(value=>value?.toLowerCase()===email)) fail('This address is reserved.',409);
+    if ([env.OWNER_EMAIL,env.STAFF_EMAIL].some(value=>value?.toLowerCase()===email)) fail('This address is reserved for your own sign-in. Use a different email.',409);
     const inviteToken = token();
     const expires = Date.now()+48*60*60*1000;
+    // New address, a pending invitation (sent again) or a removed staff member (invited back).
     const result = await stmt(`INSERT INTO accounts (id,email,password,role) VALUES (?,?,?,'staff')
       ON CONFLICT(email) DO UPDATE SET password=excluded.password
-      WHERE accounts.role='staff' AND accounts.password LIKE 'invite:%'`,
+      WHERE accounts.role='staff' AND (accounts.password LIKE 'invite:%' OR accounts.password='')`,
       crypto.randomUUID(),email,`invite:${await digest(inviteToken)}:${expires}`).run();
-    if (!result.meta.changes) fail('An account already uses this email address.',409);
-    const link = new URL('/staff/activate',url);
+    if (!result.meta.changes) {
+      const existing = await stmt('SELECT role FROM accounts WHERE email=?',email).first();
+      fail(existing?.role==='staff' ? 'This staff member has already activated their account.' : 'A guest account already uses this email address. Ask them for a different email.',409);
+    }
+    const link = new URL('/staff/activate',SITE);
     link.hash = new URLSearchParams({email,token:inviteToken}).toString();
-    return json({email,link:link.href,expires},201);
+    let emailed = false;
+    if (env.RESEND_API_KEY && env.EMAIL_FROM) {
+      try { await sendEmail(env,email,...inviteEmail(link.href)); emailed = true; }
+      catch (error) { console.error('Staff invitation email failed', error); }
+    }
+    return json({email,link:link.href,expires,emailed},201);
+  }
+  if (!get && path==='/api/staff-remove') {
+    if (user.role !== 'owner') fail('Owner access required.',403);
+    const staff = typeof data.id==='string' && await stmt("SELECT id,email FROM accounts WHERE id=? AND role='staff' AND password<>''",data.id).first();
+    if (!staff) fail('This staff member was already removed.',404);
+    await env.DB.batch([
+      stmt("UPDATE accounts SET password='' WHERE id=? AND role='staff'",staff.id),
+      stmt('DELETE FROM sessions WHERE account=?',staff.id),
+      stmt('DELETE FROM password_resets WHERE account=?',staff.id),
+      stmt("UPDATE cleaning_assignments SET status='cancelled' WHERE staff=? AND status='scheduled'",staff.id)
+    ]);
+    return json({email:staff.email});
   }
   if (get && path==='/api/my-spend') {
     if (user.role!=='guest') fail('Guest account required.',403);

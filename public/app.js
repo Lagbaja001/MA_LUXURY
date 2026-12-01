@@ -61,6 +61,24 @@ function addPasswordToggles() {
   }
 }
 new MutationObserver(addPasswordToggles).observe(main, {childList:true, subtree:true});
+// Dashboard tabs on phones: bring the current page's tab into view and fade only the side with more tabs.
+function syncAppNav() {
+  const nav = main.querySelector('.app-nav');
+  if (!nav || nav.dataset.ready) return;
+  nav.dataset.ready = 'yes';
+  const update = () => {
+    nav.dataset.atStart = nav.scrollLeft <= 2 ? 'yes' : 'no';
+    nav.dataset.atEnd = nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 2 ? 'yes' : 'no';
+  };
+  const current = nav.querySelector('[aria-current="page"]');
+  if (current && nav.scrollWidth > nav.clientWidth) {
+    const box = nav.getBoundingClientRect(), tab = current.getBoundingClientRect();
+    nav.scrollLeft += tab.left - box.left - (box.width - tab.width) / 2;
+  }
+  update();
+  nav.addEventListener('scroll', update, {passive:true});
+}
+new MutationObserver(syncAppNav).observe(main, {childList:true});
 const options = (partnerRooms=[]) => [...rooms.filter(room=>!room.partner),...partnerRooms].map(r => `<option value="${r.id}">${esc(r.name)} · ${esc(typeLabel(r.type))}</option>`).join('');
 /* ── Photos: right size for each screen, cached by fingerprint, tiny blurred preview while loading ──
    /media.json (made by tools/media.py) lists each photo's fingerprint, width, smaller copies and preview. */
@@ -1243,7 +1261,7 @@ function cleaningList(assignments,owner=false,empty='No cleaning assignments.') 
       ${linkedFinish ? form('clean-'+shift.id,
         '<label>Room condition<select name="outcome" required><option value="">Choose the outcome</option><option value="ready">Ready</option><option value="damage">Damage found</option></select></label>'+
         '<label class="cleaning-damage" hidden>Describe the damage<textarea name="details" maxlength="2000" disabled></textarea></label>',
-        'Clock out and finish') : action ? form('clean-'+shift.id,'',action[1]) : ''}
+        'Clock out and finish') : action ? form('clean-'+shift.id,'',action[1]).replace('<form ',`<form data-action="${action[0]}" `) : ''}
     </li>`;
   }).join('')}</ul>`;
 }
@@ -1383,7 +1401,7 @@ function bookingRow(b, groups='') {
   return `<li class="row" data-groups="${groups}" data-search="${esc(search)}">
     <div class="row-main"><strong>${esc(name)}</strong><span class="row-sub">${block ? esc(b.reason) : esc(b.guest_name ?? b.email)}</span></div>
     <div class="row-dates"><span>${stayRange(b)}</span><small>${nightLabel(nightsBetween(b.arrival,b.departure))}${b.guest_count?' · '+guestLabel(b.guest_count):''}</small></div>
-    <div class="row-amount">${b.quoted_kobo ? `<span>${esc(naira(b.quoted_kobo))}</span><small>${b.priced_through===b.departure?'Stay total':'Partly priced'}</small>` : `<small>${block?'Repair':'No quote'}</small>`}</div>
+    <div class="row-amount">${b.quoted_kobo ? `<span>${esc(naira(b.quoted_kobo))}</span><small>${b.priced_through===b.departure?'Stay total':'Partly priced'}</small>` : (block ? '' : '<small>No quote</small>')}</div>
     <div class="row-status"><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span>${b.status==='pending' && b.hold_until ? `<small>Held until ${esc(holdLabel(b.hold_until))}</small>` : ''}</div>
     <div class="row-actions">${ownerPrimary(b)}${more ? `<button type="button" class="icon-button row-toggle" aria-expanded="false" aria-label="Details for ${esc(name)}, ${esc(stayRange(b))}">${icon.down}</button>` : ''}</div>
     ${more ? `<div class="row-more" hidden>${more}</div>` : ''}
@@ -1491,7 +1509,7 @@ function occupancyChart(all, roomList, days=14) {
       const href = b.status==='blocked' ? '/owner/rooms' : '/owner/bookings?view=all&q='+encodeURIComponent(bookingReference(b.id).toLowerCase());
       return `<a class="tape-bar${a<0?' cut':''}" data-status="${esc(b.status)}" style="grid-column:${from}/${to}" href="${href}" title="${esc(title)}"><span>${esc(label)}</span></a>`;
     }).join('');
-    return `<div class="tape-row"><span class="tape-room">${esc(room.name)}</span>${dayCells}${bars}</div>`;
+    return `<div class="tape-row"><span class="tape-room" title="${esc(room.name)}"><span>${esc(room.name)}</span></span>${dayCells}${bars}</div>`;
   }).join('');
   return `<div class="tape-scroll" tabindex="0" role="region" aria-label="Occupancy for the next ${days} days"><div class="tape" style="--cols:repeat(${days*2},minmax(0,1fr))">
     <div class="tape-row tape-dates" aria-hidden="true"><span class="tape-room"></span>${dates.map((d,i)=>{
@@ -1677,27 +1695,62 @@ async function partnerCatalog(feedback='') {
   }
 }
 
-async function staffDirectory(invitation) {
+const inviteExpiry = new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Africa/Lagos'});
+function staffStatus(account) {
+  if (account.status==='active') return ['confirmed','Active','Can sign in and see their schedule'];
+  if (account.expires<=Date.now()) return ['cancelled','Invitation expired','Send a new invitation so they can set up their account'];
+  return ['pending','Invited','Waiting for them to set a password · link expires '+inviteExpiry.format(new Date(account.expires))];
+}
+async function staffDirectory(invitation, feedback='') {
   const {staff:accounts} = await api('staff-directory');
+  const active = accounts.filter(account=>account.status==='active').length;
   main.innerHTML = ownerShell('Staff',`
-    <div class="split"><section class="panel">${panelHead('Invite a staff member')}
-      <p class="muted">Create an invitation link so the staff member can set their own password. A new link replaces any pending invitation for that email.</p>
-      ${form('staff-invite',input('Staff email','email','email','autocomplete="off" maxlength="254"'),'Create invitation')}
-      ${invitation ? `<div class="invitation-result"><p role="status">Invitation ready for <strong>${esc(invitation.email)}</strong>. It expires in 48 hours.</p>
-        <label for="staff-invite-link">Activation link</label><input id="staff-invite-link" readonly value="${esc(invitation.link)}">
-        <button id="copy-staff-invite" type="button" class="outline">Copy invitation link</button><p id="copy-invite-status" role="status"></p>
+    <div class="split staff-page"><section class="panel">${panelHead('Invite a staff member')}
+      <p class="muted">We’ll email them a link to choose their own password. The link works for 48 hours.</p>
+      ${form('staff-invite',input('Staff member’s email','email','email','autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" maxlength="254" placeholder="name@example.com"'),'Send invitation')}
+      ${invitation ? `<div class="invitation-result" data-emailed="${invitation.emailed?'yes':'no'}">
+        <p class="invitation-title">${icon.check}<span>${invitation.emailed
+          ? `Invitation emailed to <strong>${esc(invitation.email)}</strong>`
+          : `Invitation ready for <strong>${esc(invitation.email)}</strong>`}</span></p>
+        <p class="muted">${invitation.emailed
+          ? 'Ask them to check their inbox (and spam folder). You can also send the link yourself, for example on WhatsApp.'
+          : 'We couldn’t email it, so copy the link and send it to them yourself, for example on WhatsApp.'}
+          It expires ${esc(inviteExpiry.format(new Date(invitation.expires)))}.</p>
+        <button id="copy-staff-invite" type="button" class="outline" data-link="${esc(invitation.link)}">Copy invitation link</button>
       </div>` : ''}
-    </section><section class="panel">${panelHead('Staff directory',`<span class="panel-count">${accounts.length}</span>`)}
-      ${accounts.length ? `<ul class="list people-list">${accounts.map(account=>`<li><span class="avatar" aria-hidden="true">${esc(account.email[0].toUpperCase())}</span><strong>${esc(account.email)}</strong>
-        <span class="booking-status" data-status="${account.status==='active'?'confirmed':account.expires<=Date.now()?'cancelled':'pending'}">${account.status==='active'?'Active':account.expires<=Date.now()?'Invitation expired':'Invited'}</span></li>`).join('')}</ul>` : emptyState('No staff accounts yet. Invite your first cleaner.')}
-    </section></div>`,{detail:'Staff sign in at /staff to see their cleaning schedule.'});
+    </section><section class="panel">${panelHead('Your team',`<span class="panel-count">${accounts.length}</span>`)}
+      ${accounts.length ? `<ul class="list people-list">${accounts.map(account=>{
+        const [tone,label,hint] = staffStatus(account);
+        return `<li>
+          <span class="avatar" aria-hidden="true">${esc(account.email[0].toUpperCase())}</span>
+          <div class="person"><strong title="${esc(account.email)}">${esc(account.email)}</strong>
+            <span class="person-status"><span class="booking-status" data-status="${tone}">${label}</span></span>
+            <small>${esc(hint)}</small></div>
+          <div class="person-actions">
+            ${account.status==='active' ? '' : `<button type="button" class="outline small" data-staff-resend="${esc(account.email)}">${account.expires<=Date.now()?'Send new invitation':'Resend'}</button>`}
+            <button type="button" class="outline small danger" data-staff-remove="${esc(account.id)}" data-email="${esc(account.email)}">Remove</button>
+          </div></li>`;}).join('')}</ul>`
+        : emptyState('No staff yet. Invite your first cleaner and they’ll get an email to set up their account.')}
+      <p class="muted staff-foot">${active ? `Staff sign in at <strong>maluxuryapartments.com/staff</strong>. Forgotten passwords can be reset from that page.` : 'Once a staff member sets their password, you can assign them cleanings.'}</p>
+    </section></div>`,{detail:'Invite cleaners, see who has joined and remove access.'});
   wireLogout();
+  toast(feedback);
   wire('staff-invite',async values=>staffDirectory(await api('staff-invite',values)));
-  document.getElementById('copy-staff-invite')?.addEventListener('click',async()=>{
-    const field = document.getElementById('staff-invite-link');
-    const feedback = document.getElementById('copy-invite-status');
-    try { await navigator.clipboard.writeText(field.value); feedback.textContent='Invitation link copied.'; }
-    catch { field.focus(); field.select(); feedback.textContent='Copy the selected link to share it.'; }
+  document.getElementById('copy-staff-invite')?.addEventListener('click',async event=>{
+    const link = event.currentTarget.dataset.link;
+    try { await navigator.clipboard.writeText(link); toast('Invitation link copied. Paste it into WhatsApp or a text message.'); }
+    catch { prompt('Copy this invitation link:', link); }
+  });
+  for (const button of main.querySelectorAll('[data-staff-resend]')) button.addEventListener('click',async()=>{
+    button.disabled = true;
+    try { await staffDirectory(await api('staff-invite',{email:button.dataset.staffResend})); }
+    catch (error) { button.disabled = false; toast(error.message,true); }
+  });
+  for (const button of main.querySelectorAll('[data-staff-remove]')) button.addEventListener('click',async()=>{
+    if (!confirm(`Remove ${button.dataset.email}? They’ll be signed out at once and their upcoming cleanings will be cancelled. You can invite them again later.`)) return;
+    button.disabled = true;
+    try { const {email} = await api('staff-remove',{id:button.dataset.staffRemove}); await staffDirectory(undefined,`${email} removed.`); }
+    catch (error) { button.disabled = false; toast(error.message,true); }
   });
 }
 
@@ -1705,16 +1758,22 @@ function activateStaff() {
   const invitation = new URLSearchParams(location.hash.slice(1));
   const token = invitation.get('token');
   const email = invitation.get('email') ?? '';
+  if (token) history.replaceState(null,'','/staff/activate');   // keep the invitation out of history
+  document.title = 'Set up your staff account | MA Luxury';
   document.body.classList.add('in-app');
-  main.innerHTML = `<section class="frame auth-layout portal-auth"><div class="auth-content"><span class="portal-mark"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></span><h1>Set your staff password</h1><p class="portal-sub">Choose a password of at least 12 characters.</p><div class="panel auth-panel">
+  main.innerHTML = `<section class="frame auth-layout portal-auth"><div class="auth-content"><span class="portal-mark"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></span>
+    <h1>${token ? 'Welcome to the team' : 'Set up your staff account'}</h1>
+    <p class="portal-sub">${token ? 'Choose a password to see your cleaning schedule. Use at least 12 characters — a short sentence is easy to remember.' : 'This page opens from the invitation email MA Luxury sent you.'}</p><div class="panel auth-panel">
     ${token ? form('activate-staff',
-      input('Staff email','email','email',`value="${esc(email)}" autocomplete="email"`)+
-      input('New password','password','password','minlength="12" maxlength="128" autocomplete="new-password"'),
-      'Activate account') : '<p>Open your staff invitation link to activate your account.</p><a class="button outline" href="/staff">Go to staff sign-in</a>'}
+      `<label>Email<input name="email" type="email" value="${esc(email)}" readonly class="readonly-field"></label>`+
+      input('New password','password','password','minlength="12" maxlength="128" autocomplete="new-password"')+
+      input('Type it again','confirm','password','minlength="12" maxlength="128" autocomplete="new-password"'),
+      'Activate my account') : '<p class="muted">Invitation links expire after 48 hours. If yours has expired, ask MA Luxury to send a new one.</p><a class="button outline" href="/staff">Go to staff sign-in</a>'}
   </div></div></section>`;
-  wire('activate-staff',async values=>{
-    await api('staff-activate',{...values,token});
-    location.replace('/staff?activated=1');
+  wire('activate-staff',async ({email,password,confirm})=>{
+    if (password !== confirm) throw new Error('The two passwords don’t match. Type them again.');
+    await api('staff-activate',{email,password,token});
+    location.replace('/staff');
   });
 }
 
@@ -1833,7 +1892,7 @@ function dayTable(rows) {
   if (!rows.length) return '<p class="muted">No stay payments or refunds in this period.</p>';
   return `<div class="table-scroll" tabindex="0" role="region" aria-label="Stay payments by day"><table class="finance-table">
     <thead><tr><th scope="col">Transaction date</th><th scope="col">Paid</th><th scope="col">Refunded</th><th scope="col">Net spend</th></tr></thead>
-    <tbody>${rows.map(row=>`<tr><th scope="row">${dateLabel.format(new Date(row.paid_on))}</th><td>${esc(naira(row.paid_kobo))}</td><td>${esc(naira(row.refunded_kobo))}</td><td>${esc(naira(row.net_kobo))}</td></tr>`).join('')}</tbody>
+    <tbody>${rows.map(row=>`<tr><th scope="row">${dateLabel.format(new Date(row.paid_on))}</th><td data-label="Paid">${esc(naira(row.paid_kobo))}</td><td data-label="Refunded">${esc(naira(row.refunded_kobo))}</td><td data-label="Net">${esc(naira(row.net_kobo))}</td></tr>`).join('')}</tbody>
   </table></div>`;
 }
 function loyaltyForm(rules) {
@@ -1852,7 +1911,7 @@ function customerDirectory(customers,start,end) {
     <div class="table-scroll" tabindex="0" role="region" aria-label="Customer spending"><table class="finance-table">
       <thead><tr><th scope="col">Customer</th><th scope="col">Net spend</th><th scope="col">Completed stays</th><th scope="col">Nights stayed</th><th scope="col">Tier</th></tr></thead>
       <tbody>${customers.map(customer=>`<tr data-customer-email="${esc(customer.email)}"><th scope="row"><a href="${esc(financeLink({customer:customer.id,from:start,to:end}))}">${esc(customer.email)}</a></th>
-        <td>${esc(naira(customer.net_kobo))}</td><td>${customer.completed}</td><td>${customer.nights}</td><td>${tierBadge(customer.tier)}</td></tr>`).join('')}</tbody>
+        <td data-label="Net spend">${esc(naira(customer.net_kobo))}</td><td data-label="Stays">${customer.completed}</td><td data-label="Nights">${customer.nights}</td><td data-label="Tier">${tierBadge(customer.tier)}</td></tr>`).join('')}</tbody>
     </table></div><p id="finance-search-empty" class="muted" hidden>No customers match this email.</p>`;
 }
 function stayHistory(bookings) {

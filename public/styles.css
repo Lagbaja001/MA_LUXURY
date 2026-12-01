@@ -1376,3 +1376,52 @@ body:has(.ready) .site-footer { margin-top: 0; }
 @media (prefers-reduced-transparency: reduce) {
   .rate-chip, .price-flag, .rate-calendar li { background: var(--white); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
+
+/* ── Owner on phones: staff, tables, tabs ─────────────────────── */
+.people-list li { align-items: flex-start; }
+.people-list .avatar { margin-top: 2px; }
+.person { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.person strong { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.person small { line-height: 1.4; }
+.person-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex: none; }
+.staff-foot { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: .88rem; }
+.staff-foot strong { color: var(--ink-2); font-weight: 650; }
+.invitation-result { display: grid; gap: 8px; justify-items: start; border: 1px solid var(--line); }
+.invitation-result[data-emailed="no"] { background: var(--warning-soft); border-color: transparent; }
+.invitation-result p { margin: 0; }
+.invitation-title { display: flex; align-items: flex-start; gap: 8px; line-height: 1.4; overflow-wrap: anywhere; }
+.invitation-title svg { flex: none; margin-top: 2px; color: var(--success); }
+.invitation-result[data-emailed="no"] .invitation-title svg { color: var(--warning); }
+.invitation-result button { margin-top: 4px; }
+.readonly-field { background: var(--canvas) !important; color: var(--muted) !important; }
+.list.cleaning-list form[data-action="cancel"] button { background: var(--white); color: var(--danger); border-color: var(--line-strong); }
+.tape-room { white-space: normal; line-height: 1.2; }
+.tape-room > span { min-width: 0; padding-block: 3px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+
+@media (max-width: 900px) {
+  /* The tab row scrolls: fade the edge that has more tabs behind it. */
+  .app-nav { --fade-start: 0px; --fade-end: 28px; scroll-padding-inline: 32px;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+            mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent); }
+  .app-nav[data-at-start="no"] { --fade-start: 28px; }
+  .app-nav[data-at-end="yes"] { --fade-end: 0px; }
+  .app-nav a { padding-inline: 10px; }
+}
+@media (max-width: 560px) {
+  .people-list li { flex-wrap: wrap; }
+  .person-actions { width: 100%; justify-content: flex-start; padding-left: 48px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats > div:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+  .stats dd { overflow-wrap: normal; white-space: nowrap; }
+
+  /* Tables become one card per row, every value labelled. */
+  .table-scroll { overflow: visible; border: 0; border-radius: 0; }
+  .finance-table { min-width: 0; }
+  .finance-table thead { display: none; }
+  .finance-table, .finance-table tbody { display: block; }
+  .finance-table tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 8px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .finance-table tbody tr:last-child { border-bottom: 0; }
+  .finance-table :is(th, td) { padding: 0; border: 0; }
+  .finance-table tbody th { grid-column: 1 / -1; overflow-wrap: anywhere; }
+  .finance-table td::before { content: attr(data-label); display: block; margin-bottom: 1px; color: var(--muted); font-size: .74rem; font-weight: 650; }
+}
