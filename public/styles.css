@@ -1312,3 +1312,9 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .reset-sent h2 { margin: 0 0 8px; font-size: 1.35rem; }
 .reset-sent p { margin: 0 0 12px; line-height: 1.55; }
 .reset-sent .button { margin-top: 8px; }
+
+/* ── Pay now (Bachs) ── */
+.pay-actions { display: grid; gap: 6px; justify-items: start; margin-top: 4px; }
+.pay-actions .pay-button { min-height: 48px; padding: 0 22px; font-size: 1rem; }
+.pay-actions small { color: var(--muted); }
+.pay-actions .notice { margin: 4px 0 0; }

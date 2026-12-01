@@ -1032,15 +1032,34 @@ function stayCard(b) {
       ${money.length ? `<dl class="stay-money">${money.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''}
       ${b.feeReason ? `<p class="stay-note">${esc(b.feeReason)}</p>` : ''}
       ${b.status==='pending' ? `<p class="stay-hold">${b.hold_until ? `Pay by <strong>${esc(holdLabel(b.hold_until))}</strong> to keep these dates.` : 'Full payment confirms this booking.'} Unpaid requests are released after 2 hours.</p>` : ''}
+      ${payButton(b)}
       ${active ? `<div class="stay-actions"><a class="button small" href="/room/${esc(b.room)}">Room services</a></div>` : ''}
     </div>
   </article>`;
+}
+// Amount still to pay on a held booking, in kobo (0 when nothing can be paid online).
+const amountDue = b => b.status==='pending' && b.quoted_kobo && b.departure>today ? Math.max(0, b.quoted_kobo - (b.net_kobo ?? 0)) : 0;
+const payButton = b => amountDue(b) >= 10000
+  ? `<div class="stay-actions pay-actions"><button type="button" class="pay-button" data-pay="${esc(b.id)}">Pay ${esc(naira(amountDue(b)))} now</button>
+      <small>Card or bank transfer, on our secure payment page.</small></div>` : '';
+function wirePayButtons() {
+  for (const button of document.querySelectorAll('[data-pay]')) button.addEventListener('click', async () => {
+    const holder = button.closest('.pay-actions');
+    holder.querySelector('.notice')?.remove();
+    button.disabled = true; button.textContent = 'Opening secure payment…';
+    try { location.href = (await api('pay',{booking:button.dataset.pay})).url; }
+    catch (error) {
+      button.disabled = false; button.textContent = 'Try again';
+      holder.insertAdjacentHTML('beforeend', `<p class="notice" data-error role="alert">${esc(error.message)}</p>`);
+    }
+  });
 }
 function pastStays(list) {
   return `<ul class="list past-list">${list.map(b=>`<li><a href="/apartment/${esc(b.room)}"><strong>${esc(b.roomName ?? roomName(b.room))}</strong></a>
     <span>${stayRange(b)}</span><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span>
     ${b.feeStatus ? `<small>Caution fee ${esc(naira(b.amount_kobo))} · ${esc(feeLabels[b.feeStatus])}${b.feeReason?' · '+esc(b.feeReason):''}</small>` : ''}</li>`).join('')}</ul>`;
 }
+let paymentConfirmed = false;
 async function account() {
   if (!user) return auth();
   if (user.role !== 'guest') {location.replace('/'+user.role);return;}
@@ -1050,9 +1069,26 @@ async function account() {
   const current = stays.filter(b=>['pending','confirmed','checked_in'].includes(b.status) && b.departure>=today).reverse();
   const past = stays.filter(b=>!current.includes(b));
   const request = data.bookings.find(booking=>booking.id===params.get('request'));
+  // Back from the Bachs payment page: ask the server to check the payment with Bachs.
+  let paymentBanner = '';
+  const checkout = params.get('checkout_id');
+  if (checkout) {
+    history.replaceState(null,'','/account');
+    params.delete('checkout_id');
+    try {
+      const result = await api('pay-check',{checkout});
+      if (result.confirmed) { paymentConfirmed = true; return account(); }   // reload with the confirmed booking
+      paymentBanner = result.paid
+        ? '<div class="banner" role="status">'+icon.check+'<div><strong>Payment received</strong><p>Thank you. We’ve recorded your payment and will confirm your booking shortly.</p></div></div>'
+        : '<div class="banner" role="status">'+icon.check+'<div><strong>We’re waiting for your payment to arrive</strong><p>Bank transfers can take a few minutes. Your booking confirms automatically once the money arrives, so you can close this page.</p></div></div>';
+    } catch (error) {
+      paymentBanner = `<div class="banner" role="status"><div><strong>We couldn’t check your payment yet</strong><p>${esc(error.message)} If you paid, your booking will confirm automatically.</p></div></div>`;
+    }
+  }
   main.innerHTML = `<section class="frame guest-page">
     <div class="guest-head"><div><h1>My stays</h1><p>${esc(user.email)}</p></div>${form('logout','','Sign out')}</div>
-    ${request ? `<div class="banner" role="status">${icon.check}<div><strong>Booking request received</strong><p>Reference ${esc(bookingReference(request.id))}. ${request.status==='pending' && request.hold_until ? `Your dates are held until ${esc(holdLabel(request.hold_until))}. Pay in full before then to confirm.` : 'Full payment confirms your booking.'}</p></div></div>` : ''}
+    ${paymentConfirmed ? '<div class="banner" role="status">'+icon.check+'<div><strong>Payment received. Your booking is confirmed.</strong><p>Thank you. You’ll find the details below.</p></div></div>' : paymentBanner}
+    ${request ? `<div class="banner" role="status">${icon.check}<div><strong>Booking request received</strong><p>Reference ${esc(bookingReference(request.id))}. ${request.status==='pending' && request.hold_until ? `Your dates are held until ${esc(holdLabel(request.hold_until))}. Pay below before then to confirm.` : 'Full payment confirms your booking.'}</p></div></div>` : ''}
     ${statStrip([['Total spent',naira(spend.summary.net_kobo)],['Completed stays',spend.summary.completed],['Loyalty tier',spend.summary.tier]])}
     <section class="guest-section" aria-labelledby="current-heading"><h2 id="current-heading">Upcoming</h2>
       ${current.length ? `<div class="stay-cards">${current.map(stayCard).join('')}</div>`
@@ -1062,6 +1098,7 @@ async function account() {
       ${data.reports.length ? reports(data.reports) : '<p class="muted">Scan the QR code in your apartment to report an issue during your stay.</p>'}</section>
   </section>`;
   wireLogout();
+  wirePayButtons();
 }
 /* ── Room services: one central QR code in every apartment ── */
 let servicesStay = '';

@@ -291,6 +291,88 @@ async function sendEmail(env, to, subject, text, html) {
   });
   if (!response.ok) throw new Error(`Resend ${response.status}: ${(await response.text()).slice(0,300)}`);
 }
+/* ── Online payment with Bachs (docs.bachs.io) ──
+   BACHS_SECRET_KEY (sk_live_… or sk_sandbox_…) and BACHS_WEBHOOK_SECRET are set in Vercel.
+   A guest pays on Bachs' hosted checkout; the booking is confirmed only after the server asks Bachs
+   for the checkout (from the webhook, or when the guest returns), never on the browser's word. */
+const bachsBase = env => env.BACHS_SECRET_KEY?.startsWith('sk_sandbox_') ? 'https://sandbox-api.bachs.io' : 'https://api.bachs.io';
+async function bachs(env, method, path, body, idempotencyKey) {
+  const response = await fetch(bachsBase(env)+path, {method, body:body ? JSON.stringify(body) : undefined, headers:{
+    Authorization:`Bearer ${env.BACHS_SECRET_KEY}`, ...(body ? {'Content-Type':'application/json'} : {}),
+    ...(idempotencyKey ? {'Idempotency-Key':idempotencyKey} : {})}});
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    console.error('Bachs', method, path, response.status, JSON.stringify(result).slice(0,500));
+    fail(result.error_code==='ACCOUNT_NOT_ACTIVATED' ? 'Online payment isn’t switched on yet. Please contact MA Luxury to pay.'
+      : 'We couldn’t reach the payment service. Please try again in a moment.', 502);
+  }
+  return result;
+}
+const nairaString = kobo => `${Math.floor(kobo/100)}.${String(kobo%100).padStart(2,'0')}`;
+function koboFromString(value) {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value ?? '').trim());
+  return match ? Number(match[1])*100 + Number((match[2] ?? '0').padEnd(2,'0')) : null;
+}
+async function hmacHex(secret, message) {
+  const key = await crypto.subtle.importKey('raw', encode(secret), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, encode(message)));
+}
+// X-Bachs-Signature-V2: "t=<unix seconds>,v1=<hex HMAC-SHA256 of `${t}.${raw body}`>" (several v1 during secret rotation).
+async function bachsSignatureValid(request, raw, secret) {
+  let timestamp = request.headers.get('X-Bachs-Timestamp'); const signatures = [];
+  const v2 = request.headers.get('X-Bachs-Signature-V2');
+  if (v2) for (const part of v2.split(',')) {
+    const [name, value] = part.trim().split('=');
+    if (name==='t') timestamp = value; else if (name==='v1' && value) signatures.push(value);
+  }
+  if (!signatures.length && request.headers.get('X-Bachs-Signature')) signatures.push(request.headers.get('X-Bachs-Signature'));
+  if (!/^\d+$/.test(timestamp ?? '') || Math.abs(Date.now()/1000 - Number(timestamp)) > 300 || !signatures.length) return false;
+  const expected = await hmacHex(secret, `${timestamp}.${raw}`);
+  for (const signature of signatures) if (await matches(signature.trim().toLowerCase(), expected)) return true;
+  return false;
+}
+async function settleBachsCheckout(env, stmt, checkoutId) {
+  const row = await stmt(`SELECT c.booking, c.status, b.room, b.arrival, b.departure, b.status AS booking_status, b.expired_at
+    FROM bachs_checkouts c JOIN bookings b ON b.id=c.booking WHERE c.checkout_id=?`, checkoutId).first();
+  if (!row) return {paid:false, known:false};
+  const session = await bachs(env, 'GET', '/v1/checkout-sessions/'+encodeURIComponent(checkoutId));
+  const charge = session.charge ?? null;
+  const paid = session.status==='completed' && (['succeeded','paid'].includes(session.payment_status)
+    || ['succeeded','accepted','overpaid'].includes(String(charge?.status ?? '').toLowerCase()));
+  if (!paid) {
+    await stmt("UPDATE bachs_checkouts SET status=? WHERE checkout_id=? AND status<>'paid'", String(session.status ?? 'open'), checkoutId).run();
+    return {paid:false, status:session.status};
+  }
+  const amount = koboFromString(charge?.amount_paid) ?? koboFromString(charge?.amount) ?? koboFromString(session.amount);
+  if (String(session.currency ?? charge?.currency ?? '').toUpperCase()!=='NGN' || !amount) {
+    console.error('Bachs checkout paid in an unexpected currency or amount', checkoutId, session.currency, session.amount);
+    fail('Payment needs a manual check.', 500);
+  }
+  // A bank transfer can land after the 2-hour hold ran out: take the dates back if nobody else has them.
+  if (row.booking_status==='cancelled' && row.expired_at) {
+    const room = await roomFor(stmt, row.room).catch(() => null);
+    if (room) {
+      const conflicts = conflictingRooms(room);
+      await stmt(`UPDATE bookings SET status='pending', expired_at=NULL, hold_until=? WHERE id=? AND status='cancelled' AND expired_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM bookings o WHERE o.id<>? AND o.room IN (${placeholders(conflicts)})
+          AND o.status IN ('pending','confirmed','checked_in','blocked') AND o.arrival<=?
+          AND (o.departure>? OR (o.departure=? AND o.status<>'blocked')))`,
+        new Date(Date.now()+holdMs).toISOString(), row.booking, row.booking, ...conflicts, row.departure, row.arrival, row.arrival).run();
+    }
+  }
+  const paymentId = String(charge?.payment_id ?? charge?.id ?? checkoutId);
+  await env.DB.batch([
+    stmt(`INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created)
+      SELECT ?,b.id,'payment',?,?,?,b.account,? FROM bookings b WHERE b.id=? ON CONFLICT(kind,reference) DO NOTHING`,
+      crypto.randomUUID(), amount, today(), 'Bachs '+paymentId, new Date().toISOString(), row.booking),
+    stmt(`UPDATE bookings SET status='confirmed' WHERE id=? AND status='pending'
+      AND COALESCE((SELECT total_kobo FROM booking_prices WHERE booking=?),0)
+        <= COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=?),0)`, row.booking, row.booking, row.booking),
+    stmt("UPDATE bachs_checkouts SET status='paid', payment_id=? WHERE checkout_id=?", paymentId, checkoutId)
+  ]);
+  const booking = await stmt('SELECT status FROM bookings WHERE id=?', row.booking).first();
+  return {paid:true, confirmed:booking?.status==='confirmed', booking:row.booking};
+}
 function resetEmail(link) {
   const text = `Hello,\n\nSomeone asked to reset the password for your MA Luxury account. To choose a new password, open this link:\n\n${link}\n\nThe link works once and expires in 1 hour. If you didn't ask for this, you can ignore this email and your password stays the same.\n\nMA Luxury`;
   const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1c1a1b">
@@ -335,6 +417,20 @@ async function api(request, env, url) {
   const get = request.method === 'GET';
   const stmt = (sql, ...args) => env.DB.prepare(sql).bind(...args);
   const all = async (sql, ...args) => (await stmt(sql, ...args).all()).results;
+  if (path==='/api/bachs/webhook') {
+    if (request.method!=='POST') fail('Method not allowed.',405);
+    if (!env.BACHS_SECRET_KEY || !env.BACHS_WEBHOOK_SECRET) fail('Payments are not configured.',503);
+    const raw = await request.text();
+    if (raw.length > 262144) fail('Request too large.',413);
+    if (!await bachsSignatureValid(request, raw, env.BACHS_WEBHOOK_SECRET)) fail('Invalid signature.',401);
+    let event; try { event = JSON.parse(raw); } catch { fail('Invalid request format.'); }
+    const checkoutId = event?.data?.checkout_id;
+    if (typeof checkoutId==='string' && ['checkout.completed','collection.succeeded'].includes(event.type)) await settleBachsCheckout(env, stmt, checkoutId);
+    else if (typeof checkoutId==='string' && event.type==='checkout.expired') {
+      await stmt("UPDATE bachs_checkouts SET status='expired' WHERE checkout_id=? AND status='open'", checkoutId).run();
+    }
+    return json({received:true});
+  }
   const operationalRooms = async () => (await all(partnerSelect+` WHERE p.published=1 OR EXISTS
     (SELECT 1 FROM bookings WHERE room=p.id) ORDER BY p.name`)).map(partnerRoom);
   if (get && path === '/api/rooms') return json({
@@ -431,6 +527,52 @@ async function api(request, env, url) {
       try { await sendEmail(env,email,...resetEmail(`${SITE}/reset#token=${secret}`)); } catch (error) { console.error('Password reset email failed', error); }
     }
     return json({});
+  }
+  if (!get && path==='/api/pay') {
+    if (!user) fail('Sign in to pay for your booking.',401);
+    if (user.role!=='guest') fail('Guest account required.',403);
+    if (!env.BACHS_SECRET_KEY) fail('Online payment isn’t switched on yet. Please contact MA Luxury to pay.',503);
+    await expireHolds(stmt);
+    const booking = typeof data.booking==='string' ? await stmt(`SELECT b.id,b.room,b.arrival,b.departure,q.total_kobo,
+        COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
+      FROM bookings b LEFT JOIN booking_prices q ON q.booking=b.id
+      WHERE b.id=? AND b.account=? AND b.status='pending' AND b.departure>?`, data.booking, user.id, today()).first() : null;
+    if (!booking) fail('This booking can’t be paid online now. It may already be paid, or its 2-hour hold has ended.',409);
+    const due = (booking.total_kobo ?? 0) - booking.paid_kobo;
+    if (!booking.total_kobo || due < 10000) fail('Please contact MA Luxury to pay for this booking.',409);
+    // Send the guest back to a checkout that is still open instead of starting another one.
+    const open = await stmt("SELECT url FROM bachs_checkouts WHERE booking=? AND status='open' AND amount_kobo=? AND expires_at>? ORDER BY created DESC",
+      booking.id, due, new Date(Date.now()+10*60000).toISOString()).first();
+    if (open) return json({url:open.url});
+    const room = await roomFor(stmt, booking.room).catch(() => null);
+    const reference = `MA-${booking.id.replaceAll('-','').slice(0,12).toUpperCase()}-${token().slice(0,6).toUpperCase()}`;
+    const session = await bachs(env, 'POST', '/v1/checkout-sessions', {
+      pricing:{currency:'NGN', amount:nairaString(due), price_type:'fixed'},
+      customer:{email:user.email},
+      success_url:`${SITE}/account`, cancel_url:`${SITE}/account`,
+      reference, expires_in_minutes:60, payment_method_types:['NGN_CARD','NGN_BANK_TRANSFER'],
+      metadata:{booking:booking.id, apartment:room?.name ?? booking.room, arrival:booking.arrival, departure:booking.departure}
+    }, reference);
+    if (typeof session.checkout_url!=='string' || !/^https:\/\//.test(session.checkout_url) || typeof session.checkout_id!=='string') {
+      console.error('Bachs checkout response without a URL', JSON.stringify(session).slice(0,500));
+      fail('We couldn’t start the payment. Please try again in a moment.',502);
+    }
+    const expires = session.expires_at ?? new Date(Date.now()+60*60000).toISOString();
+    await stmt('INSERT INTO bachs_checkouts (checkout_id,booking,reference,amount_kobo,url,status,expires_at,created) VALUES (?,?,?,?,?,?,?,?)',
+      session.checkout_id, booking.id, reference, due, session.checkout_url, 'open', expires, new Date().toISOString()).run();
+    // Keep the dates while the guest pays: a bank transfer can take a while to arrive.
+    const holdTo = new Date(Math.max(Date.now()+90*60000, Date.parse(expires)+30*60000 || 0)).toISOString();
+    await stmt("UPDATE bookings SET hold_until=? WHERE id=? AND status='pending' AND hold_until<?", holdTo, booking.id, holdTo).run();
+    return json({url:session.checkout_url});
+  }
+  if (!get && path==='/api/pay-check') {
+    if (!user) fail('Sign in to see your payment.',401);
+    if (!env.BACHS_SECRET_KEY) fail('Online payment isn’t switched on yet.',503);
+    const mine = typeof data.checkout==='string' && await stmt(
+      'SELECT c.checkout_id FROM bachs_checkouts c JOIN bookings b ON b.id=c.booking WHERE c.checkout_id=? AND b.account=?', data.checkout, user.id).first();
+    if (!mine) fail('Payment not found.',404);
+    const result = await settleBachsCheckout(env, stmt, data.checkout);
+    return json({paid:result.paid, confirmed:Boolean(result.confirmed), status:result.status ?? null});
   }
   if (!get && path==='/api/password-reset') {
     const password = passwordValue(data.password);
