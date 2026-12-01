@@ -462,13 +462,13 @@ const walkScenes = {
     {label:'Bathrooms', wide:'/previews/countryside-max-wide-4.jpg', tall:'/previews/countryside-max-story-4.jpg',
       text:'Marble-finish bathrooms with walk-in showers and lit mirrors.'}
   ],
-  'derry-studio': [
-    {label:'Bedroom', wide:'/previews/derry-studio-wide-1.webp', tall:'/previews/derry-studio-tall-1.webp'},
-    {label:'TV wall', wide:'/previews/derry-studio-wide-2.webp', tall:'/previews/derry-studio-tall-2.webp',
+  'plydon-hills': [
+    {label:'Bedroom', wide:'/previews/plydon-hills-wide-1.webp', tall:'/previews/plydon-hills-tall-1.webp'},
+    {label:'TV wall', wide:'/previews/plydon-hills-wide-2.webp', tall:'/previews/plydon-hills-tall-2.webp',
       text:'A wall-mounted TV with warm accent lighting, a shelf and air conditioning.'},
-    {label:'Kitchenette', wide:'/previews/derry-studio-wide-3.webp', tall:'/previews/derry-studio-tall-3.webp',
+    {label:'Kitchenette', wide:'/previews/plydon-hills-wide-3.webp', tall:'/previews/plydon-hills-tall-3.webp',
       text:'A kitchenette with a sink, a hob and storage cupboards.'},
-    {label:'Bathroom', wide:'/previews/derry-studio-wide-4.webp', tall:'/previews/derry-studio-tall-4.webp',
+    {label:'Bathroom', wide:'/previews/plydon-hills-wide-4.webp', tall:'/previews/plydon-hills-tall-4.webp',
       text:'A marble-tiled bathroom with a shower.'}
   ]
 };
