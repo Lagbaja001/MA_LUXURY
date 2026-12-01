@@ -212,7 +212,7 @@ function catalog() {
   const featuredPhotos = [0,1,2,8,15,11].map(index=>sourcePhotos[index]).filter(Boolean);
   // Wide screens get 2000px landscape crops cut from the original photos; phones keep the portrait shots.
   const heroPhotos = featuredPhotos.length===6 && matchMedia('(min-width: 700px)').matches
-    ? featuredPhotos.map((_,index)=>`/previews/countryside-max-hero-${index+1}.jpg`) : featuredPhotos;
+    ? featuredPhotos.map((_,index)=>`/previews/countryside-max-hero-${index+1}.webp`) : featuredPhotos;
   main.classList.toggle('home',home);
   main.innerHTML = (home ? `<section class="frame home-intro" data-chapter="Arrive" data-time="10:00">
     <div class="home-photos" id="home-photos">
@@ -237,7 +237,7 @@ const storyRooms = [
   {time:'13:00', label:'Kitchen', text:'Gas hob, oven and microwave.'},
   {time:'22:00', label:'Bedrooms', text:'Three bedrooms, beds made, towels laid out.'},
   {time:'07:30', label:'Bathrooms', text:'Walk-in showers and lit mirrors.'}
-].map((room,index)=>({...room, src:`/previews/countryside-max-story-${index+1}.jpg`}));
+].map((room,index)=>({...room, src:`/previews/countryside-max-story-${index+1}.webp`}));
 const bookingSteps = [
   ['Pick your dates','Choose check-in and checkout on the calendar.'],
   ['Add the guest','The staying guest’s name and one ID.'],
@@ -454,12 +454,12 @@ function signInLink(label='Sign in') { return `<a class="button" href="/account?
 /* ── Apartment walk-through: the room fills the screen and moves forward as you scroll ── */
 const walkScenes = {
   'countryside-max': [
-    {label:'Living room', wide:'/previews/countryside-max-wide-1.jpg', tall:'/previews/countryside-max-story-1.jpg'},
-    {label:'Kitchen', wide:'/previews/countryside-max-wide-2.jpg', tall:'/previews/countryside-max-story-2.jpg',
+    {label:'Living room', wide:'/previews/countryside-max-wide-1.webp', tall:'/previews/countryside-max-story-1.webp'},
+    {label:'Kitchen', wide:'/previews/countryside-max-wide-2.webp', tall:'/previews/countryside-max-story-2.webp',
       text:'A fitted kitchen with a marble splashback, a hob and a built-in oven.'},
-    {label:'Bedrooms', wide:'/previews/countryside-max-wide-3.jpg', tall:'/previews/countryside-max-story-3.jpg',
+    {label:'Bedrooms', wide:'/previews/countryside-max-wide-3.webp', tall:'/previews/countryside-max-story-3.webp',
       text:'Three bedrooms with comfortable beds, warm lighting and room to unpack.'},
-    {label:'Bathrooms', wide:'/previews/countryside-max-wide-4.jpg', tall:'/previews/countryside-max-story-4.jpg',
+    {label:'Bathrooms', wide:'/previews/countryside-max-wide-4.webp', tall:'/previews/countryside-max-story-4.webp',
       text:'Marble-finish bathrooms with walk-in showers and lit mirrors.'}
   ],
   'plydon-hills': [

@@ -10,7 +10,8 @@ The first photo becomes the listing photo (<room-id>.jpg). Every photo becomes a
 scene (<room-id>-wide-N.webp for desktop, <room-id>-tall-N.webp for phones), and photos 2+
 become gallery photos (<room-id>-photo-0N.webp). Then add the scenes to `walkScenes` in public/app.js.
 
-Each image is resized to its display size, then deblurred on brightness only (Richardson-Lucy)
+Each photo is first straightened (tools/straighten.py: walls, door frames and wardrobes made truly
+vertical, then cropped back to the original shape). Each image is then resized to its display size and deblurred on brightness only (Richardson-Lucy)
 with three safeguards: a halo guard, an edge mask that leaves smooth walls and porcelain
 untouched (no grain or banding), and stronger settings for softer originals. It is saved as
 WebP, about half the size of an equivalent JPEG.
@@ -20,6 +21,7 @@ Needs: pip install opencv-python-headless pillow numpy
 import os, subprocess, sys, tempfile
 import cv2, numpy as np
 from PIL import Image, ImageOps
+sys.path.insert(0, os.path.dirname(__file__))
 
 OUT = os.path.join(os.path.dirname(__file__), '..', 'public', 'previews')
 WIDE, TALL, GALLERY = (2400, 1600), (1800, 2400), (1200, 1600)
@@ -78,18 +80,22 @@ def save(bgr, name, quality):
 
 
 def main(room, specs):
+    from straighten import measure, straighten
     for i, spec in enumerate(specs, 1):
         path, _, centre = spec.partition(':')
-        im = load(path); h, w = im.shape[:2]
-        s = sharpness(im)
+        im = load(path); h, w = im.shape[:2]; name = os.path.basename(path)
+        m = measure(im)
+        straight = lambda aspect, cy=None: straighten(im, aspect, cy, m=m)
+        tall, info = straight(TALL[0] / TALL[1])
+        if 'skipped' in info: print(f"{name}: not straightened ({info['skipped']})")
+        else: print(f"{name}: straightened (tilt {info['roll']:+.1f} deg, walls leaning {info['lean']:.1f} deg; keeps {100 * info['kept']:.0f}% of the frame)")
+        s = sharpness(tall)
         params = dict(sigma=1.2, iters=12, amount=.4) if s < 350 else dict(sigma=1.0, iters=8, amount=.3)
-        print(f'{os.path.basename(path)}: source sharpness {s:.0f} -> {"strong" if s < 350 else "gentle"} deblur')
-        crop_h = round(w * 2 / 3)
-        cy = int(centre) if centre else h // 2
-        y = max(0, min(h - crop_h, cy - crop_h // 2))
-        save(enhance(im[y:y + crop_h], WIDE, **params), f'{room}-wide-{i}.webp', 84)
-        save(enhance(im, TALL, **params), f'{room}-tall-{i}.webp', 84)
-        gallery = enhance(im, GALLERY, **params)
+        print(f'{name}: sharpness {s:.0f} -> {"strong" if s < 350 else "gentle"} deblur')
+        wide, _ = straight(WIDE[0] / WIDE[1], int(centre) if centre else h // 2)
+        save(enhance(wide, WIDE, **params), f'{room}-wide-{i}.webp', 84)
+        save(enhance(tall, TALL, **params), f'{room}-tall-{i}.webp', 84)
+        gallery = enhance(tall, GALLERY, **params)
         save(gallery, f'{room}.jpg' if i == 1 else f'{room}-photo-{i:02d}.webp', 80 if i == 1 else 84)
 
 
