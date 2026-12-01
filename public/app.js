@@ -1933,17 +1933,30 @@ function transactionForm(bookings) {
   return form('stay-transaction',`<label>Booking<select name="booking" required>${bookings.map(booking=>`<option value="${esc(booking.id)}" data-status="${esc(booking.status)}" data-balance="${booking.priced_through===booking.departure ? Math.max(0,booking.quoted_kobo-booking.net_kobo) : ''}" ${params.get('booking')===booking.id?'selected':''}>${esc(booking.roomName ?? roomName(booking.room))} · ${esc(bookingReference(booking.id))}</option>`).join('')}</select></label>
     <div class="fields"><label>Transaction type<select name="kind"><option value="payment">Payment received</option><option value="refund">Refund sent</option></select></label>
     ${input('Amount (₦)','amount','text','inputmode="decimal" placeholder="50000.00"')}</div>
+    <label id="payment-method-field">Paid by<select name="method" required><option value="bank_transfer">Bank transfer</option><option value="pos">POS</option><option value="card">Card</option><option value="cash">Cash</option></select></label>
     <div class="fields">${input('Transaction date','paidOn','date',`max="${today}" value="${today}"`)}
     ${input('Transaction reference','reference','text','maxlength="120"')}</div>
     <p class="muted" id="booking-balance" hidden></p>
-    <label id="confirm-paid-field" class="payment-checkbox" hidden><input type="checkbox" name="completePayment" value="yes" disabled> This payment settles the booking in full and confirms the stay.</label>`,'Record transaction');
+    <label id="confirm-paid-field" class="payment-checkbox" hidden><input type="checkbox" name="completePayment" value="yes" disabled> This payment settles the booking in full and confirms the stay.</label>
+    <p class="muted receipt-hint" id="receipt-hint">The guest is emailed a receipt for every payment.</p>`,'Record transaction');
+}
+const paymentMethodLabels = {bank_transfer:'Bank transfer', pos:'POS', card:'Card', cash:'Cash', online:'Paid online'};
+function receiptPanel() {
+  return `<section class="panel receipt-panel">${panelHead('Guest receipts')}
+    <p class="muted">Every payment — online or recorded here — emails the guest a receipt. Send yourself a sample to see it: a two-bedroom apartment for 3 nights.</p>
+    ${form('receipt-sample',`${input('Send to (separate addresses with commas)','email','text','inputmode="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" maxlength="400"')}
+      <label><span>Guest name <span class="muted">(optional)</span></span><input name="name" maxlength="80" placeholder="Sample Guest"></label>`,'Send sample receipt')}
+  </section>`;
 }
 function customerLedger(transactions,bookings) {
   if (!transactions.length) return '<p class="muted">No transactions in this period.</p>';
   return `<ul class="list">${transactions.map(item=>{
     const booking = bookings.find(b=>b.id===item.booking);
-    return `<li><div class="reservation-row"><strong>${item.kind==='payment'?'Payment received':'Refund sent'}</strong><strong>${esc(naira(item.amount_kobo))}</strong></div>
-      <p>${dateLabel.format(new Date(item.paid_on))} · ${esc(booking?.roomName ?? roomName(booking?.room))}</p><small>${esc(item.reference)}</small></li>`;
+    const payment = item.kind==='payment';
+    return `<li><div class="reservation-row"><strong>${payment?'Payment received':'Refund sent'}</strong><strong>${esc(naira(item.amount_kobo))}</strong></div>
+      <p>${dateLabel.format(new Date(item.paid_on))} · ${esc(booking?.roomName ?? roomName(booking?.room))}${payment && paymentMethodLabels[item.method] ? ' · '+paymentMethodLabels[item.method] : ''}</p><small>${esc(item.reference)}</small>
+      ${payment ? `<div class="receipt-row"><small>${item.receipt_sent ? `${icon.check} Receipt emailed ${dateLabel.format(new Date(item.receipt_sent))}` : 'No receipt sent yet'}</small>
+        <button type="button" class="outline small" data-receipt="${esc(item.id)}">${item.receipt_sent ? 'Send again' : 'Email receipt'}</button></div>` : ''}</li>`;
   }).join('')}</ul>`;
 }
 
@@ -1968,7 +1981,7 @@ async function finance(feedback='') {
         ${input('To','to','date',`max="${today}" value="${end}"`)}</div>`,'Apply dates')}
       ${dayTable(days)}</section>
     ${customer ? `<section class="panel">${panelHead('Transactions in this period')}${customerLedger(transactions,stays)}</section>`
-      : `<section class="panel">${panelHead('Loyalty rules')}${loyaltyForm(rules)}</section>`}`,{detail:customer?'Customer finances':'Stay payments, refunds and loyalty tiers.'});
+      : `<section class="panel">${panelHead('Loyalty rules')}${loyaltyForm(rules)}</section>${receiptPanel()}`}`,{detail:customer?'Customer finances':'Stay payments, refunds and loyalty tiers.'});
   wireLogout();
   toast(feedback);
   wire('finance-period',async values=>{
@@ -1987,13 +2000,26 @@ async function finance(feedback='') {
       completePayment.closest('label').hidden = !available;
       completePayment.disabled = !available;
       if (!available) completePayment.checked = false;
+      const isPayment = kind.value==='payment';
+      document.getElementById('payment-method-field').hidden = !isPayment;
+      paymentForm.elements.method.disabled = !isPayment;
+      document.getElementById('receipt-hint').hidden = !isPayment;
     };
     booking.onchange = kind.onchange = syncPayment;
     syncPayment();
   }
   wire('stay-transaction',async values=>{
     const result = await api('stay-transaction',values);
-    await finance(result.confirmed ? 'Payment recorded. Booking confirmed.' : 'Transaction recorded.');
+    await finance([result.confirmed ? 'Payment recorded. Booking confirmed.' : 'Transaction recorded.', result.receipt ? `Receipt emailed to ${result.receipt}.` : ''].filter(Boolean).join(' '));
+  });
+  wire('receipt-sample',async (values,note)=>{
+    const {email} = await api('receipt-sample',values);
+    note.textContent = `Sample receipt sent to ${email}. It can take a minute to arrive.`;
+  });
+  for (const button of main.querySelectorAll('[data-receipt]')) button.addEventListener('click',async()=>{
+    button.disabled = true;
+    try { const {email} = await api('receipt-send',{transaction:button.dataset.receipt}); await finance(`Receipt emailed to ${email}.`); }
+    catch (error) { button.disabled = false; toast(error.message,true); }
   });
   wire('loyalty-rules',async values=>{
     await api('loyalty-rules',values);

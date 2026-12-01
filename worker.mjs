@@ -284,10 +284,10 @@ function serveMedia(request, [type, encoded]) {
 const SITE = 'https://www.maluxuryapartments.com';
 
 // Emails go out through Resend (resend.com) when RESEND_API_KEY and EMAIL_FROM are set in Vercel.
-async function sendEmail(env, to, subject, text, html) {
+async function sendEmail(env, to, subject, text, html, replyTo) {
   const response = await fetch('https://api.resend.com/emails', {
     method:'POST', headers:{Authorization:`Bearer ${env.RESEND_API_KEY}`,'Content-Type':'application/json'},
-    body:JSON.stringify({from:env.EMAIL_FROM, to:[to], subject, text, html})
+    body:JSON.stringify({from:env.EMAIL_FROM, to:Array.isArray(to) ? to : [to], subject, text, html, ...(replyTo ? {reply_to:replyTo} : {})})
   });
   if (!response.ok) throw new Error(`Resend ${response.status}: ${(await response.text()).slice(0,300)}`);
 }
@@ -361,17 +361,154 @@ async function settleBachsCheckout(env, stmt, checkoutId) {
     }
   }
   const paymentId = String(charge?.payment_id ?? charge?.id ?? checkoutId);
-  await env.DB.batch([
-    stmt(`INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created)
-      SELECT ?,b.id,'payment',?,?,?,b.account,? FROM bookings b WHERE b.id=? ON CONFLICT(kind,reference) DO NOTHING`,
-      crypto.randomUUID(), amount, today(), 'Bachs '+paymentId, new Date().toISOString(), row.booking),
+  const transaction = crypto.randomUUID();
+  const [recorded] = await env.DB.batch([
+    stmt(`INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method)
+      SELECT ?,b.id,'payment',?,?,?,b.account,?,? FROM bookings b WHERE b.id=? ON CONFLICT(kind,reference) DO NOTHING`,
+      transaction, amount, today(), 'Bachs '+paymentId, new Date().toISOString(), bachsMethod(charge, session), row.booking),
     stmt(`UPDATE bookings SET status='confirmed' WHERE id=? AND status='pending'
       AND COALESCE((SELECT total_kobo FROM booking_prices WHERE booking=?),0)
         <= COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=?),0)`, row.booking, row.booking, row.booking),
     stmt("UPDATE bachs_checkouts SET status='paid', payment_id=? WHERE checkout_id=?", paymentId, checkoutId)
   ]);
+  // Only the first time this payment is recorded (the webhook and the guest's return can both arrive).
+  if (recorded.meta.changes) {
+    try { await emailReceipt(env, stmt, transaction); } catch (error) { console.error('Receipt email failed', error); }
+  }
   const booking = await stmt('SELECT status FROM bookings WHERE id=?', row.booking).first();
   return {paid:true, confirmed:booking?.status==='confirmed', booking:row.booking};
+}
+/* ── Payment receipts: emailed to the guest whenever a stay payment is recorded (online or by the owner) ── */
+const BUSINESS = {name:'M.A Luxury Apartments', email:'maluxuryapartment@gmail.com', phone:'+234 816 129 8750', address:'11, Asenuga Street Opebi Ikeja, Lagos, Nigeria.'};
+const paymentMethods = {bank_transfer:'Bank Transfer', card:'Card', pos:'POS', cash:'Cash', online:'Online payment'};
+const receiptMoney = kobo => '₦'+(kobo/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const receiptDay = iso => new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(iso));
+const receiptNumber = (paidOn, id) => `RCT-${paidOn.replaceAll('-','')}-${parseInt(id.replace(/-/g,'').slice(0,8),16)%9000+1000}`;
+const bachsMethod = (charge, session) => {
+  const value = String(charge?.payment_method_type ?? charge?.payment_method ?? charge?.channel ?? charge?.method ?? session?.payment_method_type ?? session?.payment_method ?? '');
+  return /transfer|bank/i.test(value) ? 'bank_transfer' : /card/i.test(value) ? 'card' : 'online';
+};
+async function receiptFor(stmt, transactionId) {
+  const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,i.guest_name,p.total_kobo,p.priced_through,
+      COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,
+      (SELECT amount_kobo FROM caution_fees WHERE booking=b.id) AS caution_kobo
+    FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account
+    LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices p ON p.booking=b.id
+    WHERE t.id=? AND t.kind='payment'`, transactionId).first();
+  if (!t) return null;
+  const room = await roomFor(stmt, t.room).catch(() => null);
+  const name = room?.name ?? t.room;
+  const nights = Math.round((Date.parse(t.departure)-Date.parse(t.arrival))/86400000);
+  const subtotal = t.total_kobo ?? t.paid_kobo;
+  const quote = room && t.priced_through ? quoteStay(room, t.arrival, t.priced_through) : null;
+  const lines = quote && quote.totalKobo===subtotal
+    ? quote.lines.map(line => ({description:quote.lines.length>1 ? `${name} · ${line.label}` : name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}))
+    : [{description:name, nights, rate:Math.round(subtotal/nights), total:subtotal}];
+  const caution = t.caution_kobo ?? 0;
+  return {number:receiptNumber(t.paid_on,t.id), paidOn:t.paid_on, method:paymentMethods[t.method] ?? 'Bank Transfer',
+    guestName:t.guest_name || t.email.split('@')[0], guestEmail:t.email, arrival:t.arrival, departure:t.departure, nights, lines,
+    subtotal, discount:0, tax:0, caution, total:subtotal+caution, paid:t.paid_kobo+caution, balance:Math.max(0,subtotal-t.paid_kobo)};
+}
+function receiptEmail(r) {
+  const sans = "Roboto,'Helvetica Neue',Helvetica,Arial,sans-serif", serif = "'Noto Serif','Droid Serif',Georgia,'Times New Roman',serif";
+  const e = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+  const paid = r.balance<=0, stamp = paid ? '#3da25e' : '#edb12d';
+  const label = text => `<div style="font:700 13px/1.3 ${sans};letter-spacing:1.6px;color:#8c8b89;text-transform:uppercase">${text}</div>`;
+  const small = text => `<div style="font:400 11px/1.7 ${sans};color:#676662">${text}</div>`;
+  const total = (name, amount) => `<tr><td style="padding:9px 0;font:400 12px/1.4 ${sans};color:#77756f">${name}</td><td align="right" style="padding:9px 0;font:700 12px/1.4 ${sans};color:#222">${amount}</td></tr>`;
+  const rule = (height, color) => `<tr><td colspan="2" style="padding:0"><div style="height:${height}px;background:${color};font-size:0;line-height:0">&nbsp;</div></td></tr>`;
+  const big = (name, amount) => `<tr><td style="padding:16px 0;font:400 15px/1.3 ${serif};letter-spacing:1.5px;color:#222">${name}</td><td align="right" style="padding:16px 0;font:700 19px/1.3 ${sans};color:#8c6d1b">${amount}</td></tr>`;
+  const th = (text, align, first) => `<th align="${align}" class="cell" style="padding:12px 10px;background:#111;font:700 10px/1.3 ${sans};letter-spacing:1px;color:#ddc474;text-transform:${text==='Days'?'none':'uppercase'};${first?'':'border-left:1px solid #262626;'}">${text}</th>`;
+  const td = (text, align) => `<td align="${align}" class="cell" style="padding:16px 10px;border-bottom:1px solid #d5d3cd;font:700 12px/1.4 ${sans};color:#111">${text}</td>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif:wght@400;700&family=Roboto:wght@400;700&display=swap" rel="stylesheet">
+<style>@media (max-width:540px){.hpad{padding:34px 26px 34px!important}.bpad{padding-left:24px!important;padding-right:24px!important}.title{font-size:20px!important;letter-spacing:.5px!important}.col{display:block!important;width:100%!important;padding:0 0 22px!important}.stay td{display:block!important;width:100%!important;text-align:left!important}.stay td.dates{padding-top:10px!important}.cell{padding-left:6px!important;padding-right:6px!important}}</style>
+</head><body style="margin:0;padding:0;background:#f6f5f0;-webkit-text-size-adjust:100%">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">Receipt ${e(r.number)} · ${e(receiptMoney(r.paid))} received · Balance ${e(receiptMoney(r.balance))}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f5f0"><tr><td align="center" style="padding:14px 0 0">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%">
+<tr><td style="padding:0 12px">
+  <div style="background:#ffb001;border-radius:3px 3px 60px 60px;padding-bottom:11px">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" background="${SITE}/email/receipt-header.jpg" bgcolor="#363636" style="background:#363636 url('${SITE}/email/receipt-header.jpg') center/cover no-repeat;border-radius:3px 3px 58px 58px">
+  <tr><td class="hpad" style="padding:44px 44px 42px">
+    <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+      <td valign="middle" width="48"><img src="${SITE}/email/receipt-logo.png" width="48" height="48" alt="MA Luxury" style="display:block;border:0;border-radius:6px"></td>
+      <td valign="middle" style="padding-left:13px"><div class="title" style="font:700 25px/1.15 ${serif};letter-spacing:1.2px;color:#f1f1f1">M.A Luxury Apartments</div>
+        <div style="font:400 11px/1.4 ${sans};color:#8a8a8a;padding-top:3px">Where Luxury Meets Comfort</div></td>
+    </tr></table>
+    <div style="font:700 21px/1.2 ${sans};color:#ffffff;padding-top:30px">RECEIPT</div>
+    <div style="font:700 12px/1.4 ${sans};color:#edb12d;padding-top:3px">#${e(r.number)}</div>
+    <div style="padding-top:9px"><span style="display:inline-block;border:2px solid ${stamp};border-radius:5px;padding:3px 12px;font:700 11px/1.3 ${sans};letter-spacing:2px;color:${stamp};transform:rotate(-4deg)">${paid ? 'PAID' : 'PART PAID'}</span></div>
+  </td></tr></table>
+  </div>
+</td></tr>
+<tr><td style="padding:26px 12px 0"><div style="height:2px;background:#9a8035;background-image:linear-gradient(90deg,#131210 0%,#8b7633 30%,#c9aa48 50%,#8b7633 70%,#131210 100%);font-size:0;line-height:0">&nbsp;</div></td></tr>
+<tr><td class="bpad" style="padding:42px 57px 0">
+  <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+    <td valign="top" style="padding-right:30px">${label('Date paid')}<div style="font:700 13px/1.4 ${sans};color:#222;padding-top:12px">${e(receiptDay(r.paidOn))}</div></td>
+    <td valign="top">${label('Payment method')}<div style="font:700 13px/1.4 ${sans};color:#222;padding-top:12px">${e(r.method)}</div></td>
+  </tr></table>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:42px"><tr>
+    <td valign="top" width="50%" class="col" style="padding-right:12px">${label('From')}<div style="font:700 15px/1.4 ${sans};color:#111;padding:7px 0 8px">${BUSINESS.name}</div>
+      ${small(BUSINESS.email)}${small(BUSINESS.phone)}${small(BUSINESS.address)}</td>
+    <td valign="top" width="50%" class="col">${label('Bill to')}<div style="font:700 15px/1.4 ${sans};color:#111;padding:7px 0 8px">${e(r.guestName)}</div>
+      ${small(e(r.guestEmail))}</td>
+  </tr></table>
+  <div style="height:1px;background:#e2e0da;margin:38px 0 30px;font-size:0;line-height:0">&nbsp;</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="stay"><tr>
+    <td valign="top">${label('Stay duration')}</td>
+    <td valign="top" align="right" class="dates" style="font:400 12px/1.75 ${sans};color:#77756f;white-space:nowrap">
+      Check-in: <b style="color:#55534e">${e(receiptDay(r.arrival))}</b><br>Check-out: <b style="color:#55534e">${e(receiptDay(r.departure))}</b><br>Duration: <b style="color:#55534e">${r.nights} ${r.nights===1?'night':'nights'}</b></td>
+  </tr></table>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:38px;border-collapse:collapse">
+    <tr>${th('Description','left',true)}${th('Days','right')}${th('Price','right')}${th('Total','right')}</tr>
+    ${r.lines.map(line => `<tr>${td(e(line.description),'left')}${td(line.nights,'right')}${td(receiptMoney(line.rate),'right')}${td(receiptMoney(line.total),'right')}</tr>`).join('')}
+  </table>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:26px">
+    ${total('Subtotal',receiptMoney(r.subtotal))}${total('Discount',receiptMoney(r.discount))}${total('Tax',receiptMoney(r.tax))}${total('Caution Fee',receiptMoney(r.caution))}
+    ${rule(1,'#77756f')}${big('TOTAL',receiptMoney(r.total))}${rule(2,'#c7a230')}
+    ${total('Deposit Paid',receiptMoney(r.paid))}
+    ${rule(1,'#77756f')}${big('BALANCE DUE',receiptMoney(r.balance))}${rule(2,'#c7a230')}
+  </table>
+  <div style="height:1px;background:#e2e0da;margin:44px 0 30px;font-size:0;line-height:0">&nbsp;</div>
+  ${label('Payment received via')}<div style="font:400 12px/1.5 ${sans};color:#676662;padding-top:8px">${e(r.method)}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:22px"><tr><td align="right">
+    <table role="presentation" cellpadding="0" cellspacing="0"><tr><td align="center">
+      <img src="${SITE}/email/receipt-signature.png" width="86" height="37" alt="" style="display:block;border:0;margin:0 auto">
+      <div style="font:700 19px/1.2 ${serif};color:#111;padding-top:1px">Management</div>
+    </td></tr></table>
+  </td></tr></table>
+</td></tr>
+<tr><td style="padding:40px 12px 0"><div style="height:2px;background:#a3831c;font-size:0;line-height:0">&nbsp;</div></td></tr>
+<tr><td align="center" style="padding:40px 24px 56px;font:700 13px/1.5 ${serif};color:#f4b11a">Thank you for choosing M.A Luxury Apartments.</td></tr>
+</table></td></tr></table></body></html>`;
+  const text = [`M.A Luxury Apartments — Receipt #${r.number}`, paid ? 'PAID' : 'PART PAID', '',
+    `Date paid: ${receiptDay(r.paidOn)}`, `Payment method: ${r.method}`, '', `Bill to: ${r.guestName} (${r.guestEmail})`,
+    `Check-in: ${receiptDay(r.arrival)}  Check-out: ${receiptDay(r.departure)}  Duration: ${r.nights} ${r.nights===1?'night':'nights'}`, '',
+    ...r.lines.map(line => `${line.description}: ${line.nights} × ${receiptMoney(line.rate)} = ${receiptMoney(line.total)}`), '',
+    `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount: ${receiptMoney(r.discount)}`, `Tax: ${receiptMoney(r.tax)}`, `Caution Fee: ${receiptMoney(r.caution)}`,
+    `TOTAL: ${receiptMoney(r.total)}`, `Deposit Paid: ${receiptMoney(r.paid)}`, `BALANCE DUE: ${receiptMoney(r.balance)}`, '',
+    `${BUSINESS.name} · ${BUSINESS.email} · ${BUSINESS.phone}`, BUSINESS.address, '', 'Thank you for choosing M.A Luxury Apartments.'].join('\n');
+  return [`Your M.A Luxury receipt #${r.number}`, text, html];
+}
+async function emailReceipt(env, stmt, transactionId) {
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return null;
+  const receipt = await receiptFor(stmt, transactionId);
+  if (!receipt) return null;
+  await sendEmail(env, receipt.guestEmail, ...receiptEmail(receipt), BUSINESS.email);
+  await stmt('UPDATE stay_transactions SET receipt_sent=? WHERE id=?', new Date().toISOString(), transactionId).run();
+  return receipt.guestEmail;
+}
+// A made-up stay (a two-bedroom apartment for 3 nights from today) so the owner can see what guests receive.
+function sampleReceipt() {
+  const room = rooms.find(room => room.type==='two-bedroom');
+  const arrival = today(), departure = new Date(Date.parse(arrival)+3*86400000).toISOString().slice(0,10);
+  const quote = quoteStay(room, arrival, departure);
+  const lines = quote.lines.map(line => ({description:quote.lines.length>1 ? `${room.name} · ${line.label}` : room.name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}));
+  const caution = 5000000, subtotal = quote.totalKobo;
+  return {number:receiptNumber(arrival, crypto.randomUUID()), paidOn:arrival, method:'Bank Transfer', nights:3, arrival, departure, lines,
+    subtotal, discount:0, tax:0, caution, total:subtotal+caution, paid:subtotal+caution, balance:0};
 }
 const emailPage = (heading, body, button, link, footer) => `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1c1a1b">
     <p style="margin:0 0 24px;font:italic 600 20px Georgia,serif;color:#721c3c">MA Luxury</p>
@@ -795,7 +932,7 @@ async function api(request, env, url) {
       q.total_kobo AS quoted_kobo,q.priced_through
       FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN booking_prices q ON q.booking=b.id
       WHERE b.account=? AND b.reason='' ORDER BY b.arrival DESC`,customer.id) : [];
-    const transactions = customer ? await all(`SELECT t.booking,t.kind,t.amount_kobo,t.paid_on,t.reference
+    const transactions = customer ? await all(`SELECT t.id,t.booking,t.kind,t.amount_kobo,t.paid_on,t.reference,t.method,t.receipt_sent
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking
       WHERE b.account=? AND t.paid_on BETWEEN ? AND ? ORDER BY t.paid_on DESC,t.created DESC`,customer.id,start,end) : [];
     return json({customers:customer?[]:summaries,customer,rules,days,bookings,transactions,start,end});
@@ -803,6 +940,7 @@ async function api(request, env, url) {
   if (!get && path==='/api/stay-transaction') {
     if (user.role!=='owner') fail('Owner access required.',403);
     if (typeof data.booking!=='string' || !['payment','refund'].includes(data.kind)) fail('Select a booking and transaction type.');
+    const method = data.kind==='payment' ? (Object.hasOwn(paymentMethods,data.method) && data.method!=='online' ? data.method : fail('Choose how the guest paid.')) : '';
     const amount = amountInKobo(data.amount);
     const reference = requiredText(data.reference,'a transaction reference',120);
     date(data.paidOn);
@@ -814,15 +952,15 @@ async function api(request, env, url) {
     }
     const transaction = crypto.randomUUID();
     const insert = stmt(`INSERT INTO stay_transactions
-      (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created)
-      SELECT ?,b.id,?,?,?,?,?,? FROM bookings b JOIN accounts a ON a.id=b.account
+      (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method)
+      SELECT ?,b.id,?,?,?,?,?,?,? FROM bookings b JOIN accounts a ON a.id=b.account
       WHERE b.id=? AND a.role='guest' AND b.reason=''
         AND (?='payment' OR ?<=COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0))
         ${settlesBooking?`AND b.status='pending' AND b.departure>?
           AND COALESCE((SELECT total_kobo FROM booking_prices WHERE booking=b.id),0)
           <= ?+COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0)`:''}
       ON CONFLICT(kind,reference) DO NOTHING`,
-      transaction,data.kind,amount,data.paidOn,reference,user.id,new Date().toISOString(),
+      transaction,data.kind,amount,data.paidOn,reference,user.id,new Date().toISOString(),method,
       data.booking,data.kind,amount,...(settlesBooking?[today(),amount]:[]));
     let confirmed = false;
     let result;
@@ -834,7 +972,29 @@ async function api(request, env, url) {
       confirmed = Boolean(booking.meta.changes);
     } else result = await insert.run();
     if (!result.meta.changes) fail(settlesBooking ? 'Check the full amount due and use a new payment reference.' : 'Check the booking, refund amount, or duplicate transaction reference.',409);
-    return json({confirmed},201);
+    let receipt = null;
+    if (data.kind==='payment') {
+      try { receipt = await emailReceipt(env, stmt, transaction); } catch (error) { console.error('Receipt email failed', error); }
+    }
+    return json({confirmed, receipt},201);
+  }
+  if (!get && path==='/api/receipt-send') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    if (!env.RESEND_API_KEY || !env.EMAIL_FROM) fail('Email isn’t set up yet.',503);
+    const email = typeof data.transaction==='string' ? await emailReceipt(env, stmt, data.transaction) : null;
+    if (!email) fail('Receipts can be sent for payments only.',404);
+    return json({email});
+  }
+  if (!get && path==='/api/receipt-sample') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    if (!env.RESEND_API_KEY || !env.EMAIL_FROM) fail('Email isn’t set up yet.',503);
+    const list = String(data.email ?? '').split(/[,\s]+/).filter(Boolean);
+    if (!list.length || list.length>3) fail('Enter one to three email addresses.');
+    const to = list.map(emailAddress);
+    const name = typeof data.name==='string' && data.name.trim() ? data.name.trim().slice(0,80) : 'Sample Guest';
+    const [subject, text, html] = receiptEmail({...sampleReceipt(), guestName:name, guestEmail:to[0]});
+    await sendEmail(env, to, 'Sample: '+subject, text, html, BUSINESS.email);
+    return json({email:to.join(', ')});
   }
   if (!get && path==='/api/loyalty-rules') {
     if (user.role!=='owner') fail('Owner access required.',403);

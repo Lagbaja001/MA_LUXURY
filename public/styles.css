@@ -1425,3 +1425,7 @@ body:has(.ready) .site-footer { margin-top: 0; }
   .finance-table tbody th { grid-column: 1 / -1; overflow-wrap: anywhere; }
   .finance-table td::before { content: attr(data-label); display: block; margin-bottom: 1px; color: var(--muted); font-size: .74rem; font-weight: 650; }
 }
+.receipt-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.receipt-row small { display: inline-flex; align-items: center; gap: 6px; }
+.receipt-row small svg { width: 14px; height: 14px; color: var(--success); }
+.receipt-hint { margin: 0; font-size: .86rem; }
