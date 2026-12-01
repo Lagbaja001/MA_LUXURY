@@ -379,6 +379,8 @@ button.calendar-day.range-end { border-radius: 0 10px 10px 0; }
 .walk-stage { position: sticky; top: 0; height: 100svh; overflow: hidden; background: #120d10; }
 .walk-scene { position: absolute; inset: 0; margin: 0; opacity: 0; transform-origin: 50% 55%; will-change: transform, opacity; }
 .walk-scene:first-child { opacity: 1; }
+.walk-scene { background: #1a1416 var(--preview-tall, none) center / cover no-repeat; }
+@media (min-width: 900px) { .walk-scene { background-image: var(--preview-wide, var(--preview-tall, none)); } }
 .walk-scene picture, .walk-img, .walk-fill { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .walk-img { object-fit: cover; }
 .walk-scene.ambient .walk-img { object-fit: contain; }

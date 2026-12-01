@@ -62,8 +62,30 @@ function addPasswordToggles() {
 }
 new MutationObserver(addPasswordToggles).observe(main, {childList:true, subtree:true});
 const options = (partnerRooms=[]) => [...rooms.filter(room=>!room.partner),...partnerRooms].map(r => `<option value="${r.id}">${esc(r.name)} · ${esc(typeLabel(r.type))}</option>`).join('');
-const photo = (room, attributes = '') => room?.photo
-  ? `<img src="${esc(room.photo)}" referrerpolicy="no-referrer" alt="${room.partner || room.gallery?.length ? esc(room.name)+' interior' : 'Interior from a temporarily assigned property video'}" ${attributes}>`
+/* ── Photos: right size for each screen, cached by fingerprint, tiny blurred preview while loading ──
+   /media.json (made by tools/media.py) lists each photo's fingerprint, width, smaller copies and preview. */
+let mediaInfo = {};
+const mediaUrl = path => mediaInfo[path]?.v ? `${path}?v=${mediaInfo[path].v}` : path;
+const sizedUrl = (path, width) => `/previews/${width}/${path.split('/').pop().replace(/\.\w+$/,'.webp')}?v=${mediaInfo[path].v}`;
+const srcsetFor = path => {
+  const info = mediaInfo[path];
+  return info?.sizes?.length ? [...info.sizes.map(width=>`${sizedUrl(path,width)} ${width}w`), `${mediaUrl(path)} ${info.w}w`].join(', ') : '';
+};
+const smallUrl = path => mediaInfo[path]?.sizes?.length ? sizedUrl(path, mediaInfo[path].sizes[0]) : mediaUrl(path);
+const previewStyle = path => mediaInfo[path]?.lqip ? `style="background:#ddd5d0 url(${mediaInfo[path].lqip}) center/cover no-repeat"` : '';
+// src, srcset and sizes for an <img>; `prefix` 'data-' defers loading (see wireWalk).
+function imageAttrs(path, sizes, {prefix='', preview=true}={}) {
+  const srcset = srcsetFor(path);
+  return `${prefix}src="${esc(mediaUrl(path))}"${srcset ? ` ${prefix}srcset="${esc(srcset)}" sizes="${sizes}"` : ''}${preview ? ' '+previewStyle(path) : ''} decoding="async"`;
+}
+function setImage(img, path, sizes) {
+  const srcset = srcsetFor(path);
+  if (srcset) { img.sizes = sizes; img.srcset = srcset; } else img.removeAttribute('srcset');
+  img.src = mediaUrl(path);
+}
+const cardSizes = '(max-width: 560px) 72vw, (max-width: 1100px) 46vw, 400px';
+const photo = (room, attributes = '', sizes = cardSizes) => room?.photo
+  ? `<img ${imageAttrs(room.photo,sizes)} referrerpolicy="no-referrer" alt="${room.partner || room.gallery?.length ? esc(room.name)+' interior' : 'Interior from a temporarily assigned property video'}" ${attributes}>`
   : '';
 const svg = (body, extra='') => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${body}</svg>`;
 const chevron = direction => svg(direction==='left' ? '<path d="M15 18l-6-6 6-6"/>' : '<path d="M9 18l6-6-6-6"/>');
@@ -142,9 +164,10 @@ const ownerShell = (title, content, options={}) => appShell({nav:ownerNav, role:
 const panelHead = (title, extra='') => `<div class="panel-head"><h2>${title}</h2>${extra}</div>`;
 const statStrip = items => `<dl class="stats">${items.map(([label,value,hint])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd>${hint?`<small>${esc(hint)}</small>`:''}</div>`).join('')}</dl>`;
 const emptyState = (text, action='') => `<div class="empty">${icon.check}<p>${text}</p>${action}</div>`;
+const heroSizes = '(max-width: 1100px) 100vw, 1260px';
 function rotatingPhoto(photos, index, label, priority=false) {
   return `<span class="rotating-frame" data-rotation-index="${index}">
-    <img class="rotation-visible" src="${esc(photos[index])}" alt="${esc(label)}" ${priority ? 'fetchpriority="high"' : ''}>
+    <img class="rotation-visible" ${imageAttrs(photos[index],heroSizes)} alt="${esc(label)}" ${priority ? 'fetchpriority="high"' : ''}>
     <img alt="">
   </span>`;
 }
@@ -167,7 +190,7 @@ function wirePhotoRotation(stage, photos, label, step=1) {
         const index = (Number(frame.dataset.rotationIndex)+step)%photos.length;
         const previous = frame.querySelector('.rotation-visible');
         const next = frame.querySelector('img:not(.rotation-visible)');
-        next.src = photos[index];
+        setImage(next, photos[index], heroSizes);
         await next.decode();
         return {frame,index,previous,next};
       }));
@@ -266,7 +289,7 @@ function catalog() {
   main.classList.toggle('home',home);
   main.innerHTML = (home ? `<section class="frame home-intro" data-chapter="Arrive" data-time="10:00">
     <div class="home-photos" id="home-photos">
-      <div class="hero-cover">${heroPhotos.length>1 ? rotatingPhoto(heroPhotos,0,'Countryside Max interior',true) : photo(featured,'fetchpriority="high"')}</div>
+      <div class="hero-cover">${heroPhotos.length>1 ? rotatingPhoto(heroPhotos,0,'Countryside Max interior',true) : photo(featured,'fetchpriority="high"',heroSizes)}</div>
     </div>
     <div class="home-copy">
       <h1 data-reveal="words">${words('Serviced apartments.')}</h1>
@@ -317,12 +340,12 @@ function storySection(featured) {
         <h2 id="story-heading" data-reveal="words">${words('Inside Countryside Max.')}</h2></div>
       <div class="story-body">
         <div class="story-steps">${storyRooms.map((room,i)=>`<article class="story-step" data-step="${i}" data-chapter="${room.label}" data-time="${room.time}">
-          <figure class="story-figure"><img src="${room.src}" alt="${esc(room.label)} in Countryside Max" loading="lazy"></figure>
+          <figure class="story-figure"><img ${imageAttrs(room.src,'(max-width: 900px) 100vw, 50vw')} alt="${esc(room.label)} in Countryside Max" loading="lazy"></figure>
           <p class="story-time">${room.time}</p><h3>${room.label}</h3><p>${room.text}</p>
           ${i===storyRooms.length-1 ? '<a class="story-link" href="/apartment/countryside-max">View Countryside Max <span aria-hidden="true">→</span></a>' : ''}
         </article>`).join('')}</div>
         <div class="story-stage" aria-hidden="true">
-          ${storyRooms.map((room,i)=>`<img src="${room.src}" alt="" ${i?'loading="lazy"':''} data-stage="${i}">`).join('')}
+          ${storyRooms.map((room,i)=>`<img ${imageAttrs(room.src,'(max-width: 900px) 100vw, 50vw')} alt="" loading="lazy" data-stage="${i}">`).join('')}
           <span class="osd osd-top"><span class="rec"></span><span id="osd-time">11:00</span></span>
           <span class="osd osd-name">Countryside Max</span>
           <span class="osd osd-room" id="osd-room">Living room</span>
@@ -526,10 +549,13 @@ const scenesFor = room => walkScenes[room.id] ?? (room.photo ? [{label:'Inside',
 // Portrait-only photos fill a wide screen with a soft blurred copy behind the sharp photo.
 const walkScene = (scene, index, room) => {
   // The first room loads straight away; the others wait until it has arrived (see wireWalk).
-  const src = (url, attribute='src') => `${index ? 'data-'+attribute : attribute}="${esc(url)}"`;
-  return `<figure class="walk-scene${scene.wide ? '' : ' ambient'}" data-label="${esc(scene.label)}">
-  ${scene.wide ? '' : `<img class="walk-fill" ${src(scene.tall)} alt="" aria-hidden="true" decoding="async">`}
-  <picture>${scene.wide ? `<source media="(max-width: 899px)" ${src(scene.tall,'srcset')}>` : ''}<img class="walk-img" ${src(scene.wide ?? scene.tall)} alt="${esc(room.name+', '+scene.label.toLowerCase())}" decoding="async" ${index ? '' : 'fetchpriority="high"'}></picture>
+  const prefix = index ? 'data-' : '';
+  const main = scene.wide ?? scene.tall;
+  // Blurred previews behind the photo: the tall one on phones, the wide one on bigger screens.
+  const preview = [mediaInfo[scene.tall]?.lqip && `--preview-tall:url(${mediaInfo[scene.tall].lqip})`, mediaInfo[main]?.lqip && `--preview-wide:url(${mediaInfo[main].lqip})`].filter(Boolean).join(';');
+  return `<figure class="walk-scene${scene.wide ? '' : ' ambient'}" data-label="${esc(scene.label)}"${preview ? ` style="${preview}"` : ''}>
+  ${scene.wide ? '' : `<img class="walk-fill" ${prefix}src="${esc(smallUrl(scene.tall))}" alt="" aria-hidden="true" decoding="async">`}
+  <picture>${scene.wide ? `<source media="(max-width: 899px)" ${prefix}srcset="${esc(srcsetFor(scene.tall) || mediaUrl(scene.tall))}" sizes="100vw">` : ''}<img class="walk-img" ${imageAttrs(main,'100vw',{prefix,preview:false})} alt="${esc(room.name+', '+scene.label.toLowerCase())}" ${index ? '' : 'fetchpriority="high"'}></picture>
 </figure>`;
 };
 function mediaDialogs(room) {
@@ -540,11 +566,11 @@ function mediaDialogs(room) {
       <div class="gallery-stage"><img id="gallery-image" class="gallery-image" alt="">
         <button type="button" class="icon-button gallery-nav" id="previous-photo" aria-label="Previous photo">${chevron('left')}</button>
         <button type="button" class="icon-button gallery-nav" id="next-photo" aria-label="Next photo">${chevron('right')}</button></div>
-      <div class="gallery-thumbs">${photos.map((src,index) => `<button type="button" class="gallery-thumb" data-photo="${index}" aria-label="View photo ${index+1}"><img src="${esc(src)}" alt="" loading="lazy"></button>`).join('')}</div>
+      <div class="gallery-thumbs">${photos.map((src,index) => `<button type="button" class="gallery-thumb" data-photo="${index}" aria-label="View photo ${index+1}"><img src="${esc(smallUrl(src))}" alt="" loading="lazy" decoding="async"></button>`).join('')}</div>
     </dialog>` : ''}
     ${room.video ? `<dialog id="property-tour" class="property-dialog" aria-labelledby="tour-heading">
       <div class="dialog-bar"><h2 id="tour-heading">${name} video</h2>${closeButton}</div>
-      <video id="tour-video" class="tour-video" src="${esc(room.video)}" poster="${esc(room.photo ?? '')}" controls playsinline muted preload="none" aria-label="${name} silent video"></video>
+      <video id="tour-video" class="tour-video" src="${esc(mediaUrl(room.video))}" poster="${esc(room.photo ? smallUrl(room.photo) : '')}" controls playsinline muted preload="none" aria-label="${name} silent video"></video>
     </dialog>` : ''}`;
 }
 function wireMediaDialogs(room) {
@@ -557,7 +583,7 @@ function wireMediaDialogs(room) {
     let index = 0;
     const show = next => {
       index = (next+photos.length)%photos.length;
-      image.src = photos[index];
+      setImage(image, photos[index], '(max-width: 1100px) 100vw, 1100px');
       image.alt = `${room.name} photo ${index+1}`;
       count.textContent = `${index+1} of ${photos.length}`;
       thumbs.forEach((item,i)=>item.setAttribute('aria-current',String(i===index)));
@@ -977,7 +1003,7 @@ function auth(signup=false, title='Your guest account') {
       </div>
     </div>
     ${portal ? '<a class="portal-back" href="/">Back to website</a>' : ''}
-    ${featured?.photo ? `<figure class="auth-photo">${photo(featured,'fetchpriority="high"')}<figcaption>Countryside Max</figcaption></figure>` : ''}
+    ${featured?.photo ? `<figure class="auth-photo">${photo(featured,'fetchpriority="high"','(max-width: 900px) 100vw, 560px')}<figcaption>Countryside Max</figcaption></figure>` : ''}
   </section>`;
   document.getElementById('switch-auth')?.addEventListener('click',()=>auth(!signup,title));
   wire('auth', async data => {
@@ -1131,7 +1157,7 @@ async function account() {
 }
 /* ── Room services: one central QR code in every apartment ── */
 let servicesStay = '';
-const serviceHero = (room, eyebrow, title, subtitle='') => `<div class="room-hero${room?.photo?'':' no-photo'}">${photo(room,'fetchpriority="high"')}<div class="room-hero-copy"><p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div></div>`;
+const serviceHero = (room, eyebrow, title, subtitle='') => `<div class="room-hero${room?.photo?'':' no-photo'}">${photo(room,'fetchpriority="high"','(max-width: 1100px) 100vw, 1260px')}<div class="room-hero-copy"><p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div></div>`;
 // Focused bar for QR visitors: brand on the left, the signed-in person or a way back on the right.
 const servicesBar = () => `<header class="svc-bar"><a class="portal-mark" href="/" aria-label="MA Luxury home"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></a>
   ${user ? `<div class="svc-user"><span class="avatar" aria-hidden="true">${esc(user.email[0].toUpperCase())}</span><span class="svc-email">${esc(user.email)}</span>${form('logout','','Sign out')}</div>`
@@ -1926,7 +1952,9 @@ async function finance(feedback='') {
 }
 
 async function init() {
-  const [catalogData,session] = await Promise.all([api('rooms'),api('session')]);
+  const [catalogData,session,media] = await Promise.all([api('rooms'),api('session'),
+    fetch('/media.json').then(response=>response.ok ? response.json() : {}).catch(()=>({}))]);
+  mediaInfo = media;
   ({apartmentTypes,rooms,legacyRooms,today}=catalogData);
   ({user}=session);
   const accountLink=document.getElementById('account-link');

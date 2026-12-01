@@ -391,7 +391,8 @@ export default {
     const url = new URL(request.url);
     try {
       if (['GET','HEAD'].includes(request.method) && Object.hasOwn(media,url.pathname)) {
-        return serveMedia(request,media[url.pathname]);
+        const {mediaData} = await import('./media-data.mjs');   // loaded only when the server itself serves media
+        return serveMedia(request,[media[url.pathname],mediaData[url.pathname]]);
       }
       if (request.method === 'GET' && Object.hasOwn(assets, url.pathname)) {
         const [type, body] = assets[url.pathname];

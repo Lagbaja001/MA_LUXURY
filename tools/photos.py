@@ -9,6 +9,7 @@ Usage (from the me-luxury folder):
 The first photo becomes the listing photo (<room-id>.jpg). Every photo becomes a walk-through
 scene (<room-id>-wide-N.webp for desktop, <room-id>-tall-N.webp for phones), and photos 2+
 become gallery photos (<room-id>-photo-0N.webp). Then add the scenes to `walkScenes` in public/app.js.
+Finally tools/media.py makes the phone/tablet-size copies and updates public/media.json.
 
 Each photo is first straightened (tools/straighten.py: walls, door frames and wardrobes made truly
 vertical, then cropped back to the original shape). Each image is then resized to its display size and deblurred on brightness only (Richardson-Lucy)
@@ -97,6 +98,7 @@ def main(room, specs):
         save(enhance(tall, TALL, **params), f'{room}-tall-{i}.webp', 84)
         gallery = enhance(tall, GALLERY, **params)
         save(gallery, f'{room}.jpg' if i == 1 else f'{room}-photo-{i:02d}.webp', 80 if i == 1 else 84)
+    import media; media.main()   # smaller copies, previews and fingerprints for fast loading
 
 
 if __name__ == '__main__':
