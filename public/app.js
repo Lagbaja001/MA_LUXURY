@@ -554,6 +554,33 @@ const walkScenes = {
     {label:'Bathrooms', wide:'/previews/countryside-max-wide-4.webp', tall:'/previews/countryside-max-story-4.webp',
       text:'Marble-finish bathrooms with walk-in showers and lit mirrors.'}
   ],
+  'derry-max': [
+    {label:'Living room', wide:'/previews/derry-max-wide-1.webp', tall:'/previews/derry-max-tall-1.webp'},
+    {label:'Kitchen', wide:'/previews/derry-max-wide-2.webp', tall:'/previews/derry-max-tall-2.webp',
+      text:'A full kitchen with a gas hob, a built-in oven and microwave, and plenty of cupboards.'},
+    {label:'Bedrooms', wide:'/previews/derry-max-wide-5.webp', tall:'/previews/derry-max-tall-5.webp',
+      text:'Bedrooms with wall-mounted TVs and work desks.'},
+    {label:'Studio', wide:'/previews/derry-max-wide-3.webp', tall:'/previews/derry-max-tall-3.webp',
+      text:'The studio bedroom joins the apartment through a connecting door.'},
+    {label:'Bathrooms', wide:'/previews/derry-max-wide-6.webp', tall:'/previews/derry-max-tall-6.webp',
+      text:'Marble-tiled bathrooms with glass showers and lit mirrors.'}
+  ],
+  'derry': [
+    {label:'Living room', wide:'/previews/derry-max-wide-1.webp', tall:'/previews/derry-max-tall-1.webp'},
+    {label:'Kitchen', wide:'/previews/derry-max-wide-2.webp', tall:'/previews/derry-max-tall-2.webp',
+      text:'A full kitchen with a gas hob, a built-in oven and microwave, and plenty of cupboards.'},
+    {label:'Bedrooms', wide:'/previews/derry-max-wide-5.webp', tall:'/previews/derry-max-tall-5.webp',
+      text:'Bedrooms with wall-mounted TVs and work desks.'},
+    {label:'Bathroom', wide:'/previews/derry-max-wide-6.webp', tall:'/previews/derry-max-tall-6.webp',
+      text:'A marble-tiled bathroom with a glass shower and a lit mirror.'}
+  ],
+  'derry-studio': [
+    {label:'Bedroom', wide:'/previews/derry-max-wide-3.webp', tall:'/previews/derry-max-tall-3.webp'},
+    {label:'TV and desk', wide:'/previews/derry-max-wide-4.webp', tall:'/previews/derry-max-tall-4.webp',
+      text:'A wall-mounted TV over a work desk.'},
+    {label:'Bathroom', wide:'/previews/derry-max-wide-6.webp', tall:'/previews/derry-max-tall-6.webp',
+      text:'A marble-tiled bathroom with a lit mirror.'}
+  ],
   'plydon-hills': [
     {label:'Bedroom', wide:'/previews/plydon-hills-wide-1.webp', tall:'/previews/plydon-hills-tall-1.webp'},
     {label:'TV wall', wide:'/previews/plydon-hills-wide-2.webp', tall:'/previews/plydon-hills-tall-2.webp',

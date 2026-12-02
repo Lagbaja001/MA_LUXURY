@@ -280,6 +280,13 @@ function serveMedia(request, [type, encoded]) {
   headers.set('Content-Length',String(end-start+1));
   return new Response(bytes.subarray(start,end+1),{status:206,headers});
 }
+// Apartments photographed together: Darien Max is the two-bedroom plus the studio (the grey-headboard bedroom),
+// so those two listings show the matching Darien Max photos instead of keeping copies of their own.
+const dmax = n => `/previews/derry-max-photo-${n}.webp`;
+const sharedPhotos = {
+  derry: {photo:'/previews/derry-max.jpg', gallery:['02','05','06','07','08'].map(dmax)},   // living room, kitchen, bedroom, bathrooms
+  'derry-studio': {photo:dmax('03'), gallery:[dmax('04'), dmax('06')]}                    // studio bedroom, its TV and desk, bathroom
+};
 // Public address printed on QR codes, whichever address the owner opened the dashboard from.
 const SITE = 'https://www.maluxuryapartments.com';
 
@@ -589,8 +596,9 @@ async function api(request, env, url) {
     apartmentTypes,
     rooms:[...rooms.map(room => {
       const video = '/previews/'+room.id+'.mp4';
-      const photo = '/previews/'+room.id+'.jpg';
-      const gallery = Object.keys(media).filter(path => path.startsWith('/previews/'+room.id+'-photo-')).sort();
+      const shared = sharedPhotos[room.id];
+      const photo = shared?.photo ?? '/previews/'+room.id+'.jpg';
+      const gallery = shared?.gallery ?? Object.keys(media).filter(path => path.startsWith('/previews/'+room.id+'-photo-')).sort();
       return {
         ...room,
         video:Object.hasOwn(media,video) ? video : null,
