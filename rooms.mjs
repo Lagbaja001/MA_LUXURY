@@ -42,6 +42,9 @@ const decemberRates = {
   'westmont-studio':100000, 'streamwood-studio':80000, 'derry-studio':70000, 'plydon-hills':60000
 };
 
+// Included in every MA Luxury apartment.
+export const amenities = ['wifi','tv','netflix','power'];
+
 export const rooms = [
   {id:'countryside-max', name:'Countryside Max', type:'three-bedroom', resources:['countryside'],
     description:'A three-bedroom apartment.'},
@@ -52,7 +55,7 @@ export const rooms = [
     description:'A standalone studio apartment.'}
 ].map(room => {
   const rates = {standard:standardRates.map(({from,rates})=>({from,rate:rates[room.id]})), december:decemberRates[room.id]};
-  return {...layouts[room.type],...room,rates};
+  return {...layouts[room.type],...room,rates,amenities};
 });
 
 // Keep historic preview reservations and printed QR links readable.

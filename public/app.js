@@ -312,7 +312,7 @@ function catalog() {
     </div>
     <div class="home-copy">
       <h1 data-reveal="words">${words('Serviced apartments.')}</h1>
-      <p data-reveal="blur" style="--d:3">Studios, two-bedroom and three-bedroom stays.</p>
+      <p data-reveal="blur" style="--d:3">Studios, two-bedroom and three-bedroom stays. Free Wi‑Fi, smart TVs with Netflix and 24/7 power in every apartment.</p>
       <a class="button" href="/stays">Browse apartments</a>
     </div>
     ${featured ? `<a class="hero-property" href="/apartment/countryside-max"><span class="hero-property-title">Countryside Max<small>Three bedrooms · Up to ${guestLabel(featured.capacity ?? 6)}</small></span>${chevron('right')}</a>` : ''}
@@ -1012,7 +1012,21 @@ function apartmentFacts(room) {
     ['Check-in', 'From 11 a.m.'],
     ['Checkout', 'By 2 p.m.']
   ].filter(Boolean);
-  return `<dl class="apartment-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
+  return `<dl class="apartment-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${amenityList(room)}`;
+}
+const amenityInfo = {
+  wifi: ['Free Wi‑Fi', 'Internet throughout the apartment', svg('<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.2" r=".9" fill="currentColor"/>')],
+  tv: ['Smart TV', 'Wall-mounted, with streaming apps', svg('<rect x="2.5" y="4.5" width="19" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 17v3.5"/>')],
+  netflix: ['Netflix', 'Films and shows on the TV', svg('<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M10 9.2v5.6l4.8-2.8z"/>')],
+  power: ['24/7 power', 'Constant electricity, day and night', svg('<path d="M13 2.5L5 13.5h6l-1 8 8-11h-6z"/>')]
+};
+function amenityList(room) {
+  const items = (room.amenities ?? []).filter(key => amenityInfo[key]);
+  if (!items.length) return '';
+  return `<section class="amenities" aria-labelledby="amenities-heading"><h3 id="amenities-heading">What’s included</h3><ul>${items.map(key => {
+    const [name, detail, glyph] = amenityInfo[key];
+    return `<li>${glyph}<span><strong>${name}</strong><small>${detail}</small></span></li>`;
+  }).join('')}</ul></section>`;
 }
 function panelRate(room, compact=false) {
   if (room.retired) return '';
