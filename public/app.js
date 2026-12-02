@@ -312,7 +312,7 @@ function catalog() {
     </div>
     <div class="home-copy">
       <h1 data-reveal="words">${words('Serviced apartments.')}</h1>
-      <p data-reveal="blur" style="--d:3">Studios, two-bedroom and three-bedroom stays. Free Wi‑Fi, smart TVs with Netflix and 24/7 power in every apartment.</p>
+      <p data-reveal="blur" style="--d:3">Studios, two-bedroom and three-bedroom stays. Free Wi‑Fi, smart TVs with Netflix and YouTube, air conditioning and 24/7 solar power in every apartment.</p>
       <a class="button" href="/stays">Browse apartments</a>
     </div>
     ${featured ? `<a class="hero-property" href="/apartment/countryside-max"><span class="hero-property-title">Countryside Max<small>Three bedrooms · Up to ${guestLabel(featured.capacity ?? 6)}</small></span>${chevron('right')}</a>` : ''}
@@ -539,11 +539,11 @@ function renderCatalog(home) {
       ${selected ? '' : `<${categoryHeading} id="category-${type.id}" data-reveal>${esc(type.label)}</${categoryHeading}>`}
       <div class="apartment-grid">${rooms.filter(room => room.type === type.id).map((room,i)=>listing(room,!home && index===0 && i<2,listingHeading,i)).join('')}</div>
     </section>`).join('')}
-    <p class="catalog-note">Some photos and videos are temporarily assigned.</p>
   </section>`;
 }
 function signInLink(label='Sign in') { return `<a class="button" href="/account?next=${encodeURIComponent(path)}">${label}</a>`; }
 /* ── Apartment walk-through: the room fills the screen and moves forward as you scroll ── */
+const scene = (prefix, n, label, text) => ({label, text, wide:`/previews/${prefix}-wide-${n}.webp`, tall:`/previews/${prefix}-tall-${n}.webp`});
 const walkScenes = {
   'countryside-max': [
     {label:'Living room', wide:'/previews/countryside-max-wide-1.webp', tall:'/previews/countryside-max-story-1.webp'},
@@ -555,31 +555,66 @@ const walkScenes = {
       text:'Marble-finish bathrooms with walk-in showers and lit mirrors.'}
   ],
   'derry-max': [
-    {label:'Living room', wide:'/previews/derry-max-wide-1.webp', tall:'/previews/derry-max-tall-1.webp'},
-    {label:'Kitchen', wide:'/previews/derry-max-wide-2.webp', tall:'/previews/derry-max-tall-2.webp',
-      text:'A full kitchen with a gas hob, a built-in oven and microwave, and plenty of cupboards.'},
-    {label:'Bedrooms', wide:'/previews/derry-max-wide-5.webp', tall:'/previews/derry-max-tall-5.webp',
-      text:'Bedrooms with wall-mounted TVs and work desks.'},
-    {label:'Studio', wide:'/previews/derry-max-wide-3.webp', tall:'/previews/derry-max-tall-3.webp',
-      text:'The studio bedroom joins the apartment through a connecting door.'},
-    {label:'Bathrooms', wide:'/previews/derry-max-wide-6.webp', tall:'/previews/derry-max-tall-6.webp',
-      text:'Marble-tiled bathrooms with glass showers and lit mirrors.'}
+    scene('derry-max',1,'Living room'),
+    scene('derry-max',2,'Kitchen','A full kitchen with a gas hob, a built-in oven and microwave, and plenty of cupboards.'),
+    scene('derry-max',9,'Bedrooms','Bedrooms with 5×6 beds, air conditioning and soft lighting.'),
+    scene('derry-max',11,'Work desks','Each bedroom has a 55-inch smart TV and a desk with an office chair.'),
+    scene('derry-max',13,'Studio','The studio bedroom joins the apartment through a connecting door.'),
+    scene('derry-max',12,'Balcony','A quiet balcony with two chairs and a side table.'),
+    scene('derry-max',6,'Bathrooms','Marble-tiled bathrooms with glass showers and lit mirrors.')
   ],
   'derry': [
-    {label:'Living room', wide:'/previews/derry-max-wide-1.webp', tall:'/previews/derry-max-tall-1.webp'},
-    {label:'Kitchen', wide:'/previews/derry-max-wide-2.webp', tall:'/previews/derry-max-tall-2.webp',
-      text:'A full kitchen with a gas hob, a built-in oven and microwave, and plenty of cupboards.'},
-    {label:'Bedrooms', wide:'/previews/derry-max-wide-5.webp', tall:'/previews/derry-max-tall-5.webp',
-      text:'Bedrooms with wall-mounted TVs and work desks.'},
-    {label:'Bathroom', wide:'/previews/derry-max-wide-6.webp', tall:'/previews/derry-max-tall-6.webp',
-      text:'A marble-tiled bathroom with a glass shower and a lit mirror.'}
+    scene('derry-max',1,'Living room'),
+    scene('derry-max',2,'Kitchen','A full kitchen with a gas hob, a built-in oven and microwave, and plenty of cupboards.'),
+    scene('derry-max',9,'Bedrooms','Two bedrooms with 5×6 beds, air conditioning and soft lighting.'),
+    scene('derry-max',11,'Work desk','A 55-inch smart TV and a desk with an office chair.'),
+    scene('derry-max',12,'Balcony','A quiet balcony with two chairs and a side table.'),
+    scene('derry-max',6,'Bathroom','A marble-tiled bathroom with a glass shower and a lit mirror.')
   ],
   'derry-studio': [
-    {label:'Bedroom', wide:'/previews/derry-max-wide-3.webp', tall:'/previews/derry-max-tall-3.webp'},
-    {label:'TV and desk', wide:'/previews/derry-max-wide-4.webp', tall:'/previews/derry-max-tall-4.webp',
-      text:'A wall-mounted TV over a work desk.'},
-    {label:'Bathroom', wide:'/previews/derry-max-wide-6.webp', tall:'/previews/derry-max-tall-6.webp',
-      text:'A marble-tiled bathroom with a lit mirror.'}
+    scene('derry-max',13,'Bedroom'),
+    scene('derry-max',14,'TV and desk','A wall-mounted TV over a work desk, and a full-length mirror.'),
+    scene('derry-max',15,'Bathroom','A marble-tiled bathroom with a glass shower.')
+  ],
+  'westmont-max': [
+    scene('westmont-max',1,'Living room'),
+    scene('westmont-max',2,'Lounge','Leather chairs and a sofa under a lit ceiling.'),
+    scene('westmont-max',3,'Kitchen','A fitted kitchen with a marble splashback, a gas hob and a built-in oven.'),
+    scene('westmont-max',4,'Bedrooms','Bedrooms with 5×6 beds, armchairs and air conditioning.'),
+    scene('westmont-max',6,'Studio','The studio joins the apartment through a connecting door.'),
+    scene('westmont-max',8,'Bathrooms','Marble-tiled bathrooms with glass showers and lit mirrors.')
+  ],
+  'westmont': [
+    scene('westmont-max',2,'Living room'),
+    scene('westmont-max',1,'Fireplace','A 65-inch smart TV over a fireplace, with a home theatre.'),
+    scene('westmont-max',3,'Kitchen','A fitted kitchen with a marble splashback, a gas hob and a built-in oven.'),
+    scene('westmont-max',4,'Bedrooms','Two bedrooms with 5×6 beds, armchairs and air conditioning.'),
+    scene('westmont-max',5,'Second bedroom','Soft lighting, a rug and blackout curtains.')
+  ],
+  'westmont-studio': [
+    scene('westmont-max',6,'Studio'),
+    scene('westmont-max',7,'Kitchenette','A kitchenette with a sink, a gas hob and a microwave, beside a full-length mirror.'),
+    scene('westmont-max',8,'Bathroom','A marble-tiled bathroom with a glass shower and a lit mirror.')
+  ],
+  'streamwood-max': [
+    scene('streamwood-max',1,'Living room'),
+    scene('streamwood-max',2,'Kitchen','A fitted kitchen with a gas hob, a built-in oven and microwave.'),
+    scene('streamwood-max',3,'Bedrooms','Bedrooms with 5×6 beds, armchairs and air conditioning.'),
+    scene('streamwood-max',6,'Studio','The studio joins the apartment through a connecting door.'),
+    scene('streamwood-max',5,'Bathrooms','Marble-tiled bathrooms with lit mirrors.')
+  ],
+  'streamwood': [
+    scene('streamwood-max',1,'Living room'),
+    scene('streamwood-max',2,'Kitchen','A fitted kitchen with a gas hob, a built-in oven and microwave.'),
+    scene('streamwood-max',3,'Bedrooms','Two bedrooms with 5×6 beds, armchairs and air conditioning.'),
+    scene('streamwood-max',4,'Second bedroom','A wall-mounted TV, a desk and warm bedside lights.'),
+    scene('streamwood-max',5,'Bathroom','A marble-tiled bathroom with a lit mirror.')
+  ],
+  'streamwood-studio': [
+    scene('streamwood-max',6,'Studio'),
+    scene('streamwood-max',7,'TV and desk','A wall-mounted 55-inch smart TV over a work desk.'),
+    scene('streamwood-max',8,'Kitchenette','A kitchenette with a sink, a hob and a microwave.'),
+    scene('streamwood-max',9,'Bathroom','A marble-tiled bathroom with a glass shower and a lit mirror.')
   ],
   'plydon-hills': [
     {label:'Bedroom', wide:'/previews/plydon-hills-wide-1.webp', tall:'/previews/plydon-hills-tall-1.webp'},
@@ -993,7 +1028,6 @@ function apartment(room) {
         ${room.retired ? '' : rateCalendar(room)}
         ${photos.length>1 || room.video ? `<div class="detail-media">${mediaButtons.replaceAll('class="glass"','class="outline"')}</div>` : ''}
         ${related.length ? `<div class="related-layouts"><h3>Other configurations</h3><ul>${related.map(other=>`<li><a href="/apartment/${other.id}"><strong>${esc(other.name)}</strong><span>${esc(typeLabel(other.type))}</span></a></li>`).join('')}</ul></div>` : ''}
-        ${room.partner ? '' : '<p class="catalog-note">Some photos and videos are temporarily assigned.</p>'}
       </div>
       ${bookable ? availabilitySection() : ''}
       <aside id="reserve" class="panel booking-panel" aria-labelledby="reserve-heading"><h2 id="reserve-heading" class="visually-hidden">Reserve your stay</h2>${panelRate(room)}${reservationSection(room)}</aside>
@@ -1012,14 +1046,23 @@ function apartmentFacts(room) {
     ['Check-in', 'From 11 a.m.'],
     ['Checkout', 'By 2 p.m.']
   ].filter(Boolean);
-  return `<dl class="apartment-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${amenityList(room)}`;
+  return `<dl class="apartment-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${amenityList(room)}${featureList(room)}`;
 }
 const amenityInfo = {
   wifi: ['Free Wi‑Fi', 'Internet throughout the apartment', svg('<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.2" r=".9" fill="currentColor"/>')],
   tv: ['Smart TV', 'Wall-mounted, with streaming apps', svg('<rect x="2.5" y="4.5" width="19" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 17v3.5"/>')],
-  netflix: ['Netflix', 'Films and shows on the TV', svg('<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M10 9.2v5.6l4.8-2.8z"/>')],
-  power: ['24/7 power', 'Constant electricity, day and night', svg('<path d="M13 2.5L5 13.5h6l-1 8 8-11h-6z"/>')]
+  netflix: ['Netflix', 'Films and shows on the TV', svg('<path d="M7.5 3.5v17M16.5 3.5v17M7.5 3.5l9 17"/>')],
+  youtube: ['YouTube', 'Videos and music on the TV', svg('<rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="M10 9.2v5.6l4.8-2.8z"/>')],
+  'youtube-premium': ['YouTube Premium', 'Videos and music, no ads', svg('<rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="M10 9.2v5.6l4.8-2.8z"/>')],
+  ac: ['Air conditioning', '1.5 HP unit in every room', svg('<rect x="2.5" y="4.5" width="19" height="8" rx="2"/><path d="M6 9.5h12M8 15.5c0 1.5-1 2-1 3.5M12 15.5v4M16 15.5c0 1.5 1 2 1 3.5"/>')],
+  power: ['24/7 power', 'Solar and inverter backup, day and night', svg('<path d="M13 2.5L5 13.5h6l-1 8 8-11h-6z"/>')]
 };
+function featureList(room) {
+  const groups = Object.entries(room.features ?? {});
+  if (!groups.length) return '';
+  return `<section class="room-features" aria-labelledby="features-heading"><h3 id="features-heading">In the apartment</h3><div>${groups.map(([group, items]) =>
+    `<div><h4>${esc(group)}</h4><ul>${items.map(item => `<li>${esc(item)}</li>`).join('')}</ul></div>`).join('')}</div></section>`;
+}
 function amenityList(room) {
   const items = (room.amenities ?? []).filter(key => amenityInfo[key]);
   if (!items.length) return '';

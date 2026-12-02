@@ -10,16 +10,36 @@ const layouts = {
   studio: {bedrooms:0,capacity:2}
 };
 
-function convertible(id, name) {
+// What each apartment comes with, from the MA Luxury price lists.
+const kitchen = ['50-litre fridge','Gas burner','Microwave','Electric kettle','Pots, frying pan and knives','Plates, bowls, cups and cutlery'];
+const bedroom = ['5×6 bed, mattress and pillows','55-inch smart TV','1.5 HP air conditioning','Reading table and office chair','Mirror'];
+const studioFeatures = {
+  Studio: bedroom,
+  Kitchenette: kitchen,
+  Also: ['Fire extinguisher','Dust bin']
+};
+function apartmentFeatures({seating='L-shaped sofa', extras=[], also=[]} = {}) {
+  return {
+    'Living room': ['65-inch smart TV','Home theatre',seating,'Marble stool',...extras],
+    Bedrooms: bedroom.map(item => item.replace('5×6 bed, mattress','5×6 beds, mattresses').replace('55-inch smart TV','55-inch smart TVs')),
+    Kitchen: [...kitchen.slice(0,2),'Kitchen hood',...kitchen.slice(2,4),'Electric blender',...kitchen.slice(4)],
+    Also: ['Wi‑Fi router','Personal service intercom','Fire extinguisher',...also]
+  };
+}
+
+function convertible(id, name, options) {
   const main = id+'-main';
   const studio = id+'-studio';
   return [
     {id:id+'-max', name:name+' Max', type:'three-bedroom', resources:[main,studio],
-      description:'The full three-bedroom apartment with the connecting studio door open.'},
+      description:'The full three-bedroom apartment for up to 6 guests: a living room, a fitted kitchen, two bedrooms and the connecting studio opened up as the third.',
+      features:apartmentFeatures(options)},
     {id, name, type:'two-bedroom', resources:[main],
-      description:'The two-bedroom apartment with the connecting studio door closed.'},
+      description:'A two-bedroom apartment for up to 4 guests, with a living room and a fitted kitchen. The door to the connecting studio stays locked.',
+      features:apartmentFeatures(options)},
     {id:studio, name:name+' Studio', type:'studio', resources:[studio],
-      description:'The studio configuration with the connecting door to the two-bedroom apartment closed.'}
+      description:'A stylish studio for up to 2 guests, perfect for couples or individuals, with its own kitchenette and bathroom. The door to the connecting apartment stays locked.',
+      features:studioFeatures}
   ].map(room => ({...room, group:id}));
 }
 
@@ -42,20 +62,23 @@ const decemberRates = {
   'westmont-studio':100000, 'streamwood-studio':80000, 'derry-studio':70000, 'plydon-hills':60000
 };
 
-// Included in every MA Luxury apartment.
-export const amenities = ['wifi','tv','netflix','power'];
+// Included in every MA Luxury apartment (studios have standard YouTube, apartments YouTube Premium).
+export const amenities = ['wifi','tv','netflix','youtube','ac','power'];
 
 export const rooms = [
   {id:'countryside-max', name:'Countryside Max', type:'three-bedroom', resources:['countryside'],
-    description:'A three-bedroom apartment.'},
-  ...convertible('westmont','Westmont'),
+    description:'A three-bedroom apartment for up to 6 guests, with a living room and fireplace, a fitted kitchen and a lounge with a swing chair.',
+    features:apartmentFeatures({seating:'Luxurious leather chairs', extras:['Fireplace'], also:['Lounge with a swing chair']})},
+  ...convertible('westmont','Westmont',{seating:'Luxurious leather chairs', extras:['Fireplace']}),
   ...convertible('derry','Darien'),
   ...convertible('streamwood','Streamwood'),
   {id:'plydon-hills', name:'Clarendon Hills Studio', type:'studio', resources:['plydon-hills'],
-    description:'A standalone studio apartment.'}
+    description:'A stylish standalone studio for up to 2 guests, perfect for couples or individuals, with its own kitchenette and bathroom.',
+    features:studioFeatures}
 ].map(room => {
   const rates = {standard:standardRates.map(({from,rates})=>({from,rate:rates[room.id]})), december:decemberRates[room.id]};
-  return {...layouts[room.type],...room,rates,amenities};
+  const own = room.type==='studio' ? amenities : amenities.map(key => key==='youtube' ? 'youtube-premium' : key);
+  return {...layouts[room.type],...room,rates,amenities:own};
 });
 
 // Keep historic preview reservations and printed QR links readable.

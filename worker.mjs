@@ -283,9 +283,19 @@ function serveMedia(request, [type, encoded]) {
 // Apartments photographed together: Darien Max is the two-bedroom plus the studio (the grey-headboard bedroom),
 // so those two listings show the matching Darien Max photos instead of keeping copies of their own.
 const dmax = n => `/previews/derry-max-photo-${n}.webp`;
+const wmax = n => `/previews/westmont-max-photo-${n}.webp`;
+const smax = n => `/previews/streamwood-max-photo-${n}.webp`;
 const sharedPhotos = {
-  derry: {photo:'/previews/derry-max.jpg', gallery:['02','05','06','07','08'].map(dmax)},   // living room, kitchen, bedroom, bathrooms
-  'derry-studio': {photo:dmax('03'), gallery:[dmax('04'), dmax('06')]}                    // studio bedroom, its TV and desk, bathroom
+  // Darien: 02 kitchen, 09–10 bedrooms, 11 desk, 12 balcony, 06–08 bathrooms; studio 13 bed, 14 desk, 03–04 bed and TV, 15 bathroom
+  'derry-max': {photo:'/previews/derry-max.jpg', gallery:['02','09','10','11','12','13','14','03','04','06','07','08','15'].map(dmax)},
+  derry: {photo:'/previews/derry-max.jpg', gallery:['02','09','10','11','12','06','07','08'].map(dmax)},
+  'derry-studio': {photo:dmax('13'), gallery:['14','03','04','15'].map(dmax)},
+  // Westmont: 01 TV and fireplace, 02 lounge, 03 kitchen, 04–05 bedrooms; studio 06 bed, 07 kitchenette, 08 bathroom
+  westmont: {photo:wmax('02'), gallery:['/previews/westmont-max.jpg', wmax('03'), wmax('04'), wmax('05')]},
+  'westmont-studio': {photo:wmax('06'), gallery:[wmax('07'), wmax('08')]},
+  // Streamwood: 01 living room, 02 kitchen, 03–04 bedrooms, 05 bathroom; studio 06 bed, 07 desk, 08 kitchenette, 09 bathroom
+  streamwood: {photo:'/previews/streamwood-max.jpg', gallery:['02','03','04','05'].map(smax)},
+  'streamwood-studio': {photo:smax('06'), gallery:['07','08','09'].map(smax)}
 };
 // Public address printed on QR codes, whichever address the owner opened the dashboard from.
 const SITE = 'https://www.maluxuryapartments.com';

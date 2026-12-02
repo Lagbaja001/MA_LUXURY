@@ -1488,3 +1488,12 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .amenities li strong { font-weight: 650; }
 .amenities li small { color: var(--muted); font-size: .84rem; line-height: 1.4; }
 @media (max-width: 380px) { .amenities ul { grid-template-columns: 1fr; } }
+
+/* Full equipment list from the price lists, grouped by room */
+.room-features { margin-top: 26px; }
+.room-features h3 { margin: 0 0 12px; font-size: 1.05rem; }
+.room-features > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 18px 24px; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--white); }
+.room-features h4 { margin: 0 0 8px; color: var(--muted); font-size: .78rem; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.room-features ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.room-features li { position: relative; padding-left: 16px; font-size: .92rem; line-height: 1.4; }
+.room-features li::before { content: ""; position: absolute; left: 2px; top: .58em; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
