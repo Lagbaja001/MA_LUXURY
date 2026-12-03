@@ -758,6 +758,49 @@ const documentLabels = {nin:'NIN slip or card',passport:'Passport',drivers_licen
 const maximumGuests = 12;
 const nightLabel = count => `${count} ${count===1?'night':'nights'}`;
 const guestLabel = count => `${count} ${count===1?'guest':'guests'}`;
+/* ── NIN check: read the number printed on the uploaded NIN slip or card (in the browser, nothing is sent
+   anywhere) and compare it with the NIN the guest typed, so a typo is caught before the booking is made. ── */
+const ninGroups = digits => digits.replace(/^(\d{4})(\d{3})(\d{4})$/,'$1 $2 $3');
+function ninNumbersIn(text) {
+  // NINs are 11 digits, often printed in groups ("1234 567 8901"). Fix the usual misreads inside numbers first.
+  let fixed = text;
+  for (let pass=0; pass<2; pass++) fixed = fixed.replace(/(\d ?)[Oo](?= ?\d)/g,(_,before)=>before+'0').replace(/(\d ?)[Il|](?= ?\d)/g,(_,before)=>before+'1');
+  const found = (fixed.match(/\d[\d \-]{9,16}\d/g) ?? []).map(run=>run.replace(/\D/g,'')).filter(run=>run.length===11);
+  return [...new Set(found)];
+}
+async function idImage(file) {
+  if (file.type==='application/pdf') {
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const doc = await window.pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+    const page = await doc.getPage(1);
+    // A downloaded NIN slip usually has its text built in: no need to read the picture.
+    const text = (await page.getTextContent()).items.map(item=>item.str).join(' ');
+    if (ninNumbersIn(text).length) return {text};
+    const view = page.getViewport({scale:2.5});
+    const canvas = Object.assign(document.createElement('canvas'),{width:view.width,height:view.height});
+    await page.render({canvasContext:canvas.getContext('2d'),viewport:view}).promise;
+    return {image:canvas};
+  }
+  // Photos: upright (phones store the rotation separately) and no bigger than reading needs.
+  const bitmap = await createImageBitmap(file,{imageOrientation:'from-image'});
+  const scale = Math.min(1, 2400/Math.max(bitmap.width,bitmap.height));
+  const canvas = Object.assign(document.createElement('canvas'),{width:Math.round(bitmap.width*scale),height:Math.round(bitmap.height*scale)});
+  canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+  return {image:canvas};
+}
+const ninReads = new WeakMap();
+function readNin(file) {
+  if (!ninReads.has(file)) ninReads.set(file,(async()=>{
+    const source = await idImage(file);
+    if (source.text) return ninNumbersIn(source.text);
+    await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+    const worker = await window.Tesseract.createWorker('eng');
+    try { return ninNumbersIn((await worker.recognize(source.image)).data.text); }
+    finally { worker.terminate(); }
+  })().catch(()=>[]));
+  return ninReads.get(file);
+}
 function reservationSection(room) {
   if (room.retired) return '<p>This preview apartment has been retired.</p>';
   return `<form id="book" class="form reservation-form">
@@ -777,6 +820,7 @@ function reservationSection(room) {
       <label class="booking-nin" hidden>NIN<input name="idNumber" inputmode="numeric" pattern="[0-9]{11}" maxlength="11" disabled></label>
       <label><span id="booking-upload-label">Upload your ID</span><input name="identityDocument" type="file" accept="image/jpeg,image/png,application/pdf" required aria-describedby="booking-id-help"></label>
       <p class="muted" id="booking-id-help">One ID per booking. Use JPG, PNG or PDF, up to 4 MB.</p>
+      <div class="nin-check" aria-live="polite" hidden></div>
       <label>Your WhatsApp number<input name="whatsapp" type="tel" required maxlength="20" autocomplete="tel" inputmode="tel" placeholder="0803 123 4567" aria-describedby="booking-whatsapp-help"></label>
       <p class="muted" id="booking-whatsapp-help">The number you use on WhatsApp. Your payment receipt is sent to this chat.</p>
     </fieldset>
@@ -855,7 +899,38 @@ async function wireAvailability(room) {
     fields.idNumber.required = useNin;
     fields.idNumber.value = '';
     fields.identityDocument.value = '';
+    showNinCheck();
   };
+  // NIN check: once the NIN slip or card is attached, read its number and compare it with the typed NIN.
+  const ninCheck = reservation.querySelector('.nin-check');
+  let ninFound = null, ninAccepted = '';
+  const typedNin = () => fields.idNumber.value.replace(/\D/g,'');
+  function showNinCheck() {
+    const file = fields.identityDocument.files[0];
+    const typed = typedNin();
+    let state = '', html = '';
+    if (fields.idType.value!=='nin' || !file) ninFound = null;
+    else if (ninFound===null) { state = 'reading'; html = 'Checking the NIN on your ID…'; }
+    else if (!ninFound.length) { state = 'unread'; html = 'We couldn’t read the NIN on this ID. Make sure the number is clear in the photo, then check what you typed.'; }
+    else if (typed.length===11 && ninFound.includes(typed)) { state = 'match'; html = icon.check+'<span>The NIN matches your ID.</span>'; }
+    else if (typed.length===11) {
+      state = 'mismatch';
+      html = `<span>Your ID shows <strong>${ninGroups(ninFound[0])}</strong>, but you typed <strong>${ninGroups(typed)}</strong>. Please check the number.</span>
+        <button type="button" class="text-button" data-use-nin="${ninFound[0]}">Use ${ninGroups(ninFound[0])}</button>`;
+    } else { state = 'found'; html = 'ID attached. Type the 11-digit NIN shown on it.'; }
+    ninCheck.hidden = !state;
+    ninCheck.dataset.state = state;
+    ninCheck.innerHTML = html;
+    ninCheck.querySelector('[data-use-nin]')?.addEventListener('click',event=>{ fields.idNumber.value = event.currentTarget.dataset.useNin; message.textContent = ''; showNinCheck(); });
+  }
+  fields.identityDocument.addEventListener('change',()=>{
+    ninFound = null;
+    const file = fields.identityDocument.files[0];
+    showNinCheck();
+    if (fields.idType.value!=='nin' || !file) return;
+    readNin(file).then(found=>{ if (fields.identityDocument.files[0]===file) { ninFound = found; showNinCheck(); } });
+  });
+  fields.idNumber.addEventListener('input',showNinCheck);
   back.onclick = () => { message.textContent=''; showStage(stage-1); };
 
   function calendarMonth(value) {
@@ -949,6 +1024,25 @@ async function wireAvailability(room) {
         message.setAttribute('data-error','');
         message.textContent = 'Enter the staying guest’s name and attach one ID of 4 MB or less.';
         return;
+      }
+      // A NIN that doesn't match the ID: tell the guest once, and let them carry on if they're sure.
+      if (fields.idType.value==='nin') {
+        if (ninFound===null) {
+          message.textContent = 'Checking the NIN on your ID…';
+          submit.disabled = true;
+          const found = await Promise.race([readNin(identityDocument), new Promise(done=>setTimeout(()=>done(null),20000))]);
+          submit.disabled = false;
+          message.textContent = '';
+          if (found && fields.identityDocument.files[0]===identityDocument) { ninFound = found; showNinCheck(); }
+        }
+        const typed = typedNin();
+        if (ninFound?.length && !ninFound.includes(typed) && ninAccepted!==typed) {
+          ninAccepted = typed;
+          message.setAttribute('data-error','');
+          message.textContent = 'The NIN you typed doesn’t match your ID. Fix it, or tap Continue again if you’re sure it’s right.';
+          ninCheck.scrollIntoView({block:'center',behavior:'smooth'});
+          return;
+        }
       }
       if (fields.whatsapp.value.replace(/\D/g,'').length<10) {
         message.setAttribute('data-error','');
@@ -2115,7 +2209,8 @@ function whatsappRow(item) {
   const status = item.whatsapp_sent ? `${icon.check} Sent on WhatsApp ${dateLabel.format(new Date(item.whatsapp_sent))}`
     : item.whatsapp ? `Not sent on WhatsApp yet · +${esc(item.whatsapp)}` : 'Not sent on WhatsApp yet · no number on this booking';
   return `<div class="receipt-row"><small>${status}</small>
-    <button type="button" class="outline small" data-whatsapp-pdf="${esc(item.id)}" data-phone="${esc(item.whatsapp ?? '')}">${item.whatsapp_sent ? 'Send PDF again' : 'Send PDF on WhatsApp'}</button></div>`;
+    <span class="receipt-buttons">${item.whatsapp ? `<button type="button" class="text-button small" data-whatsapp-chat="${esc(item.id)}" data-phone="${esc(item.whatsapp)}" hidden>Open chat</button>` : ''}
+    <button type="button" class="outline small" data-whatsapp-pdf="${esc(item.id)}" data-phone="${esc(item.whatsapp ?? '')}">${item.whatsapp_sent ? 'Send PDF again' : 'Send PDF on WhatsApp'}</button></span></div>`;
 }
 const loadScript = src => new Promise((resolve,reject)=>{
   if (document.querySelector(`script[src="${src}"]`)) return resolve();
@@ -2126,7 +2221,7 @@ const loadScript = src => new Promise((resolve,reject)=>{
 async function receiptPdf(transaction) {
   await Promise.all([loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'),
     loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')]);
-  const {html, number, whatsapp} = await api('receipt-document?transaction='+encodeURIComponent(transaction));
+  const {html, number, whatsapp, guestName, room, arrival, departure} = await api('receipt-document?transaction='+encodeURIComponent(transaction));
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden','true');
   frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:600px;height:1400px;border:0';
@@ -2143,8 +2238,15 @@ async function receiptPdf(transaction) {
     const canvas = await window.html2canvas(page.documentElement,{scale:2,useCORS:true,backgroundColor:'#f6f5f0',width:600,height,windowWidth:600,windowHeight:height});
     const pdf = new window.jspdf.jsPDF({unit:'px',format:[600,height],orientation:'portrait',hotfixes:['px_scaling']});
     pdf.addImage(canvas.toDataURL('image/jpeg',0.92),'JPEG',0,0,600,height);
-    return {file:new File([pdf.output('blob')],`MA Luxury receipt ${number}.pdf`,{type:'application/pdf'}),whatsapp};
+    return {file:new File([pdf.output('blob')],`MA Luxury receipt ${number}.pdf`,{type:'application/pdf'}),whatsapp,
+      guestName, text:receiptMessage(guestName, room, arrival, departure)};
   } finally { frame.remove(); }
+}
+// The message that goes with the PDF in the guest's chat.
+function receiptMessage(guestName, room, arrival, departure) {
+  const first = String(guestName ?? '').trim().split(/\s+/)[0];
+  const day = iso => shortDate.format(new Date(iso));
+  return `Hi${first ? ' '+first : ''}, here’s your receipt for your stay at ${room} (${day(arrival)} – ${day(departure)}). Thank you for booking with M.A Luxury Apartments.`;
 }
 function downloadFile(file) {
   const link = Object.assign(document.createElement('a'),{href:URL.createObjectURL(file),download:file.name});
@@ -2154,7 +2256,7 @@ function downloadFile(file) {
 function whatsappQueue(items) {
   if (!items?.length) return '';
   return `<section class="panel">${panelHead('Receipts to send on WhatsApp')}
-    <p class="muted">Payments from the last 7 days. Send PDF on WhatsApp opens the guest’s chat (from the number they gave when booking) and saves the receipt PDF. On a computer, drag the PDF into WhatsApp Web; on your phone, tap 📎 → Document → the PDF.</p>
+    <p class="muted">Payments from the last 7 days. On your phone, Send PDF on WhatsApp loads the receipt PDF and a thank-you message: choose WhatsApp, then the guest, then Send. On a computer, WhatsApp Web opens on the guest’s chat with the message typed; drag in the downloaded PDF.</p>
     <ul class="list">${items.map(item=>`<li><div class="reservation-row"><strong>${esc(item.guest_name || item.email)}</strong><strong>${esc(naira(item.amount_kobo))}</strong></div>
       <p>${dateLabel.format(new Date(item.paid_on))}${paymentMethodLabels[item.method] ? ' · '+paymentMethodLabels[item.method] : ''}</p>
       ${whatsappRow(item)}</li>`).join('')}</ul></section>`;
@@ -2221,17 +2323,14 @@ async function finance(feedback='') {
     try { const {email, whatsapp} = await api('receipt-send',{transaction:button.dataset.receipt}); await finance(`Receipt emailed to ${email}.${whatsapp ? ` Sent on WhatsApp to +${whatsapp}.` : ''}`); }
     catch (error) { button.disabled = false; toast(error.message,true); }
   });
-  // Straight to the guest's own chat, from the WhatsApp number they gave when booking (saved contact or not).
-  // PC: WhatsApp Web (where WhatsApp Business is signed in) opens on their chat and the PDF downloads, to drag in.
-  // Phone: the PDF is saved to the phone (made as soon as the page opens) and WhatsApp Business opens on their
-  // chat; Android in one tap, iPhone in two (Safari asks to download first). No web page can put a file into
-  // WhatsApp's message box itself, so the last step is 📎 → Document → the PDF → Send.
+  // The receipt PDF goes into the guest's WhatsApp chat with a short thank-you message, ready to send.
+  // Phone: the PDF is made as soon as the page opens; the tap opens Share with the PDF and the message loaded:
+  // choose WhatsApp, then the guest, then Send. A web page can't pick the chat by itself, so a guest you've never
+  // chatted with won't be in WhatsApp's list yet: "Open chat" starts that chat (with the same message typed).
+  // Computer: WhatsApp Web opens on the guest's chat with the message typed, and the PDF downloads to drag in.
   const iPhone = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints>1 && /Macintosh/.test(navigator.userAgent));
   const onPhone = iPhone || /Android/i.test(navigator.userAgent);
-  const phoneChat = phone => /Android/i.test(navigator.userAgent)
-    ? `intent://send/?phone=${phone}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url=${encodeURIComponent('https://wa.me/'+phone)};end`
-    : 'https://wa.me/'+phone;
-  const attachHint = 'In the chat, tap 📎 → Document → the receipt PDF → Send.';
+  const chatLink = (phone, text) => `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
   const making = new Map(), made = new Map();
   const makePdf = id=>{
     if (!making.has(id)) making.set(id,receiptPdf(id).then(pdf=>{ made.set(id,pdf); return pdf; },error=>{ making.delete(id); throw error; }));
@@ -2243,48 +2342,55 @@ async function finance(feedback='') {
     button.textContent = 'Send PDF again';
   };
   const pdfButtons = [...main.querySelectorAll('[data-whatsapp-pdf]')];
+  for (const button of main.querySelectorAll('[data-whatsapp-chat]')) {
+    if (onPhone) button.hidden = false;
+    button.addEventListener('click',async()=>{
+      const pdf = made.get(button.dataset.whatsappChat) ?? await makePdf(button.dataset.whatsappChat).catch(()=>null);
+      location.href = chatLink(button.dataset.phone, pdf?.text ?? 'Hi, here’s your receipt from M.A Luxury Apartments.');
+    });
+  }
   for (const button of pdfButtons) button.addEventListener('click',async()=>{
     const id = button.dataset.whatsappPdf, phone = button.dataset.phone;
     const note = button.closest('.receipt-row')?.querySelector('small');
+    const label = button.textContent;
     if (!onPhone) {
-      window.open(phone ? 'https://web.whatsapp.com/send?phone='+encodeURIComponent(phone) : 'https://web.whatsapp.com/','ma-whatsapp-web');
-      const label = button.textContent;
+      const chat = window.open('about:blank','ma-whatsapp-web');   // opened now, inside the tap, so it isn't blocked
       button.disabled = true;
       button.textContent = 'Making PDF…';
       try {
-        downloadFile((await makePdf(id)).file);
-        toast(phone ? 'WhatsApp Web is open on the guest’s chat. Drag the downloaded PDF into the chat and press Enter.' : 'This booking has no WhatsApp number: open the guest’s chat in WhatsApp Web, then drag the downloaded PDF into it.');
+        const pdf = await makePdf(id);
+        if (chat) chat.location.href = phone ? `https://web.whatsapp.com/send?phone=${encodeURIComponent(phone)}&text=${encodeURIComponent(pdf.text)}` : 'https://web.whatsapp.com/';
+        downloadFile(pdf.file);
+        toast(phone ? 'WhatsApp Web is open on the guest’s chat with the message typed. Drag the downloaded PDF into the chat and press Enter.' : 'This booking has no WhatsApp number: open the guest’s chat in WhatsApp Web, then drag the downloaded PDF into it.');
         await markSent(button,note);
-      } catch (error) { button.textContent = label; toast(error.message,true); }
+      } catch (error) { chat?.close(); button.textContent = label; toast(error.message,true); }
       finally { button.disabled = false; }
       return;
     }
-    // iPhone, second tap: the PDF is saved, so open the guest's chat.
-    if (button.dataset.step==='chat') {
-      delete button.dataset.step;
-      location.href = phoneChat(phone);
-      toast(attachHint);
-      await markSent(button,note);
-      return;
-    }
-    let ready = made.get(id);
+    const ready = made.get(id);
     if (!ready) {
-      const label = button.textContent;
+      // Phones only open Share straight from a tap, so when the PDF wasn't made yet it takes a second tap.
       button.disabled = true;
       button.textContent = 'Making PDF…';
-      try { ready = await makePdf(id); } catch (error) { button.textContent = label; toast(error.message,true); return; }
+      try { await makePdf(id); button.textContent = 'Share PDF to WhatsApp'; if (note) note.textContent = 'PDF ready. Tap Share PDF to WhatsApp.'; }
+      catch (error) { button.textContent = label; toast(error.message,true); }
       finally { button.disabled = false; }
-    }
-    downloadFile(ready.file);
-    if (!phone) { toast('PDF saved. This booking has no WhatsApp number, so open the guest’s chat yourself and attach it.',true); await markSent(button,note); return; }
-    if (iPhone) {
-      button.dataset.step = 'chat';
-      button.textContent = 'Open guest’s chat';
-      if (note) note.textContent = 'Tap Download if Safari asks, then Open guest’s chat.';
       return;
     }
-    setTimeout(()=>{ location.href = phoneChat(phone); },700);
-    toast(attachHint);
+    if (navigator.canShare?.({files:[ready.file]})) {
+      if (note) note.textContent = `Choose WhatsApp, then ${ready.guestName || 'the guest'}${phone ? ` (+${phone})` : ''}. Not in the list? Tap Open chat first.`;
+      try {
+        await navigator.share({files:[ready.file], text:ready.text});
+        await markSent(button,note);
+        toast('Receipt shared. Check it went to the right chat.');
+      } catch (error) { if (error.name!=='AbortError') toast('Sharing didn’t work here. Tap Open chat, then 📎 → Document → the PDF.',true); button.textContent = label; }
+      return;
+    }
+    // Older phones without Share for files: save the PDF and open the chat with the message typed.
+    downloadFile(ready.file);
+    if (!phone) { toast('PDF saved. This booking has no WhatsApp number, so open the guest’s chat yourself and attach it.',true); await markSent(button,note); return; }
+    setTimeout(()=>{ location.href = chatLink(phone, ready.text); },700);
+    toast('In the chat, tap 📎 → Document → the receipt PDF → Send.');
     await markSent(button,note);
   });
   if (onPhone) (async()=>{ for (const button of pdfButtons.slice(0,10)) await makePdf(button.dataset.whatsappPdf).catch(()=>{}); })();

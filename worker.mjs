@@ -1079,7 +1079,8 @@ async function api(request, env, url) {
     if (user.role!=='owner') fail('Owner access required.',403);
     const receipt = await receiptFor(stmt, String(url.searchParams.get('transaction') ?? ''));
     if (!receipt) fail('Receipts are made for payments only.',404);
-    return json({html:receiptEmail(receipt)[2], number:receipt.number, guestName:receipt.guestName, whatsapp:receipt.guestWhatsapp});
+    return json({html:receiptEmail(receipt)[2], number:receipt.number, guestName:receipt.guestName, whatsapp:receipt.guestWhatsapp,
+      room:receipt.room, arrival:receipt.arrival, departure:receipt.departure});
   }
   // The owner sent the receipt PDF on WhatsApp: noted so the payment leaves the "to send" list.
   if (!get && path==='/api/receipt-whatsapp-sent') {

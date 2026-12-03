@@ -1430,6 +1430,7 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .receipt-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
 .receipt-row small { display: inline-flex; align-items: center; gap: 6px; }
 .receipt-row small svg { width: 14px; height: 14px; color: var(--success); }
+.receipt-buttons { display: inline-flex; align-items: center; gap: 6px; }
 .receipt-hint { margin: 0; font-size: .86rem; }
 
 /* ── Long email addresses: wrap at the @ onto a second line instead of being cut off ── */
@@ -1555,3 +1556,12 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .extend-quote { margin: -2px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--ink); }
 .extend-quote:empty { display: none; }
 .extension-due .stay-hold { margin-bottom: 12px; }
+
+/* NIN check under the ID upload */
+.nin-check { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: -4px 0 4px; padding: 10px 12px; border-radius: 10px; font-size: .9rem; background: var(--canvas); color: var(--muted); }
+.nin-check svg { flex: none; width: 16px; height: 16px; }
+.nin-check[data-state="match"] { background: transparent; padding: 0; color: var(--success); font-weight: 650; }
+.nin-check[data-state="mismatch"] { background: var(--danger-soft); color: var(--danger); }
+.nin-check[data-state="mismatch"] strong { color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nin-check[data-state="mismatch"] button.text-button { width: auto; min-height: 32px; padding: 0; justify-content: flex-start; color: var(--danger); }
+.nin-check[data-state="unread"] { background: var(--warning-soft); color: var(--warning); }
