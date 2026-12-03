@@ -1113,7 +1113,7 @@ function auth(signup=false, title='Your guest account') {
     const destination = next?.startsWith('/') ? new URL(next,location.origin) : null;
     if (destination?.origin === location.origin && /^\/((room|apartment)\/[a-z0-9-]+|services)$/.test(destination.pathname)) location.href=destination.href;
     else if (portal) location.reload();
-    else location.href=result.user.role==='guest'?'/account':'/'+result.user.role;
+    else location.href=result.user.role==='guest'?'/stays':'/'+result.user.role;
   });
 }
 const logout = form('logout','','Sign out');

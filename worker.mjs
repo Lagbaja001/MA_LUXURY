@@ -303,12 +303,17 @@ const sharedPhotos = {
 const SITE = 'https://www.maluxuryapartments.com';
 
 // Emails go out through Resend (resend.com) when RESEND_API_KEY and EMAIL_FROM are set in Vercel.
-async function sendEmail(env, to, subject, text, html, replyTo) {
+async function sendEmail(env, to, subject, text, html, replyTo, bcc) {
   const response = await fetch('https://api.resend.com/emails', {
     method:'POST', headers:{Authorization:`Bearer ${env.RESEND_API_KEY}`,'Content-Type':'application/json'},
-    body:JSON.stringify({from:env.EMAIL_FROM, to:Array.isArray(to) ? to : [to], subject, text, html, ...(replyTo ? {reply_to:replyTo} : {})})
+    body:JSON.stringify({from:env.EMAIL_FROM, to:Array.isArray(to) ? to : [to], subject, text, html,
+      ...(replyTo ? {reply_to:replyTo} : {}), ...(bcc ? {bcc:[bcc]} : {})})
   });
-  if (!response.ok) throw new Error(`Resend ${response.status}: ${(await response.text()).slice(0,300)}`);
+  if (!response.ok) {
+    const body = await response.text();
+    let reason = body; try { reason = JSON.parse(body).message ?? body; } catch {}
+    throw Object.assign(new Error(`Resend ${response.status}: ${String(reason).slice(0,300)}`), {reason:String(reason).slice(0,200)});
+  }
 }
 /* ── Online payment with Bachs (docs.bachs.io) ──
    BACHS_SECRET_KEY (sk_live_… or sk_sandbox_…) and BACHS_WEBHOOK_SECRET are set in Vercel.
@@ -515,7 +520,9 @@ async function emailReceipt(env, stmt, transactionId) {
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return null;
   const receipt = await receiptFor(stmt, transactionId);
   if (!receipt) return null;
-  await sendEmail(env, receipt.guestEmail, ...receiptEmail(receipt), BUSINESS.email);
+  // The guest gets the receipt; MA Luxury gets a hidden copy of every one.
+  const copy = receipt.guestEmail.toLowerCase()===BUSINESS.email ? null : BUSINESS.email;
+  await sendEmail(env, receipt.guestEmail, ...receiptEmail(receipt), BUSINESS.email, copy);
   await stmt('UPDATE stay_transactions SET receipt_sent=? WHERE id=?', new Date().toISOString(), transactionId).run();
   return receipt.guestEmail;
 }
@@ -1001,7 +1008,9 @@ async function api(request, env, url) {
   if (!get && path==='/api/receipt-send') {
     if (user.role!=='owner') fail('Owner access required.',403);
     if (!env.RESEND_API_KEY || !env.EMAIL_FROM) fail('Email isn’t set up yet.',503);
-    const email = typeof data.transaction==='string' ? await emailReceipt(env, stmt, data.transaction) : null;
+    let email = null;
+    try { email = typeof data.transaction==='string' ? await emailReceipt(env, stmt, data.transaction) : null; }
+    catch (error) { console.error('Receipt email failed', error); fail('The email service refused this receipt: '+(error.reason ?? 'unknown reason'),502); }
     if (!email) fail('Receipts can be sent for payments only.',404);
     return json({email});
   }
@@ -1013,7 +1022,8 @@ async function api(request, env, url) {
     const to = list.map(emailAddress);
     const name = typeof data.name==='string' && data.name.trim() ? data.name.trim().slice(0,80) : 'Sample Guest';
     const [subject, text, html] = receiptEmail({...sampleReceipt(), guestName:name, guestEmail:to[0]});
-    await sendEmail(env, to, 'Sample: '+subject, text, html, BUSINESS.email);
+    try { await sendEmail(env, to, 'Sample: '+subject, text, html, BUSINESS.email); }
+    catch (error) { console.error('Sample receipt email failed', error); fail('The email service refused this email: '+(error.reason ?? 'unknown reason'),502); }
     return json({email:to.join(', ')});
   }
   if (!get && path==='/api/loyalty-rules') {
