@@ -1014,6 +1014,30 @@ async function api(request, env, url) {
     if (!email) fail('Receipts can be sent for payments only.',404);
     return json({email});
   }
+  // Wipe every booking made on the ₦500 test apartment (payments, receipts, IDs, cleaning) but keep the apartment.
+  if (!get && path==='/api/test-records-clear') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    const ids = (await all("SELECT id FROM bookings WHERE room='test-apartment'")).map(row => row.id);
+    if (ids.length) {
+      const guests = await all(`SELECT booking,person FROM additional_booking_guests WHERE booking IN (${placeholders(ids)})`, ...ids);
+      if (env.IDENTITY_BUCKET) await Promise.all([...ids.map(id=>guestIdentity(id,1)), ...guests.map(g=>guestIdentity(g.booking,g.person))]
+        .map(key => Promise.resolve().then(() => env.IDENTITY_BUCKET.delete(identityPath(key))).catch(error => console.error('Test ID removal failed', key, error))));
+      const where = `IN (${placeholders(ids)})`;
+      await env.DB.batch([
+        stmt(`DELETE FROM cleaning_assignments WHERE turnover ${where} OR room='test-apartment'`, ...ids),
+        stmt(`DELETE FROM checkout_cleaning WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM additional_booking_guests WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM booking_identity WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM booking_prices WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM bachs_checkouts WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM stay_transactions WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM caution_fees WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM bookings WHERE id ${where}`, ...ids)
+      ]);
+    }
+    await stmt("DELETE FROM reports WHERE room='test-apartment'").run();
+    return json({cleared:ids.length});
+  }
   if (!get && path==='/api/receipt-sample') {
     if (user.role!=='owner') fail('Owner access required.',403);
     if (!env.RESEND_API_KEY || !env.EMAIL_FROM) fail('Email isn’t set up yet.',503);

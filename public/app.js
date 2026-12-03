@@ -1660,7 +1660,10 @@ async function ownerBookings(feedback='') {
   const groupOf = b => ({pending:'pending',confirmed:'upcoming',checked_in:'in-house',checked_out:'past',cancelled:'cancelled'})[b.status];
   const counts = {all:data.stays.length};
   for (const b of data.stays) counts[groupOf(b)] = (counts[groupOf(b)] ?? 0)+1;
+  const tests = data.stays.filter(b => b.room==='test-apartment');
   main.innerHTML = ownerShell('Reservations',`
+    ${tests.length ? `<section class="panel test-records"><p><strong>Test apartment</strong> ${plural(tests.length,'test booking')} with their payments and receipts.</p>
+      <button type="button" class="outline small" id="clear-tests">Clear test records</button></section>` : ''}
     <section class="panel filtered-panel">
       <div class="toolbar">${filterTabs(tabs,counts)}${searchBox('Guest, email or reference',params.get('q') ?? '')}</div>
       ${bookingRows(data.stays,'No reservations yet. New bookings appear here.',b=>'all '+groupOf(b))}
@@ -1669,6 +1672,13 @@ async function ownerBookings(feedback='') {
   wireLogout();
   wireFilter(main.querySelector('.filtered-panel'),params.get('view') ?? 'all','bookings-empty');
   wireBookingActions(main.querySelector('.app-main'),ownerBookings);
+  document.getElementById('clear-tests')?.addEventListener('click',async event=>{
+    const button = event.currentTarget;
+    if (!confirm('Permanently delete every booking, payment and receipt on the test apartment? Real bookings are not touched.')) return;
+    button.disabled = true;
+    try { const result = await api('test-records-clear',{}); await ownerBookings(`${plural(result.cleared,'test booking')} cleared.`); }
+    catch (error) { toast(error.message,true); button.disabled = false; }
+  });
   if (params.get('q')) main.querySelector('.row:not([hidden]) .row-toggle')?.click();
   toast(feedback);
 }

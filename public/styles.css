@@ -1497,3 +1497,8 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .room-features ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .room-features li { position: relative; padding-left: 16px; font-size: .92rem; line-height: 1.4; }
 .room-features li::before { content: ""; position: absolute; left: 2px; top: .58em; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+
+/* Owner reservations: one-tap clean-up of test-apartment bookings */
+.test-records{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.test-records p{margin:0;color:var(--muted, #6b6467)}
+.test-records strong{color:var(--ink, inherit);margin-right:6px}
