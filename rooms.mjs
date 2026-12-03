@@ -49,17 +49,17 @@ const standardRates = [
   {from:'2000-01-01', rates:{
     'countryside-max':180000, 'westmont-max':150000, 'streamwood-max':130000, 'derry-max':130000,
     westmont:120000, streamwood:100000, derry:100000,
-    'westmont-studio':70000, 'streamwood-studio':60000, 'derry-studio':50000, 'plydon-hills':50000}},
+    'westmont-studio':70000, 'streamwood-studio':60000, 'derry-studio':50000, 'plydon-hills':50000, 'test-apartment':500}},
   {from:'2027-01-01', rates:{
     'countryside-max':180000, 'westmont-max':150000, 'streamwood-max':140000, 'derry-max':130000,
     westmont:120000, streamwood:110000, derry:100000,
-    'westmont-studio':70000, 'streamwood-studio':60000, 'derry-studio':55000, 'plydon-hills':45000}}
+    'westmont-studio':70000, 'streamwood-studio':60000, 'derry-studio':55000, 'plydon-hills':45000, 'test-apartment':500}}
 ];
 // December peak rates: the nights of 16–31 December, every year.
 const decemberRates = {
   'countryside-max':250000, 'westmont-max':230000, 'streamwood-max':220000, 'derry-max':210000,
   westmont:180000, streamwood:160000, derry:150000,
-  'westmont-studio':100000, 'streamwood-studio':80000, 'derry-studio':70000, 'plydon-hills':60000
+  'westmont-studio':100000, 'streamwood-studio':80000, 'derry-studio':70000, 'plydon-hills':60000, 'test-apartment':500
 };
 
 // Included in every MA Luxury apartment (studios have standard YouTube, apartments YouTube Premium).
@@ -74,6 +74,10 @@ export const rooms = [
   ...convertible('streamwood','Streamwood'),
   {id:'plydon-hills', name:'Clarendon Hills Studio', type:'studio', resources:['plydon-hills'],
     description:'A stylish standalone studio for up to 2 guests, perfect for couples or individuals, with its own kitchenette and bathroom.',
+    features:studioFeatures},
+  // ₦500 apartment for testing online payment. Unlisted: only reachable at /apartment/test-apartment.
+  {id:'test-apartment', name:'Test Apartment', type:'studio', resources:['test-apartment'], unlisted:true,
+    description:'For testing payments only. This is not a real apartment.',
     features:studioFeatures}
 ].map(room => {
   const rates = {standard:standardRates.map(({from,rates})=>({from,rate:rates[room.id]})), december:decemberRates[room.id]};

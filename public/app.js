@@ -531,13 +531,14 @@ function renderCatalog(home) {
   const categoryHeading = home ? 'h3' : 'h2';
   const listingHeading = selected ? 'h2' : home ? 'h4' : 'h3';
   const selectedLabel = selected ? typeLabel(selected) : 'Apartments';
-  const count = type => rooms.filter(room => !type || room.type === type).length;
+  const listed = rooms.filter(room => !room.unlisted);
+  const count = type => listed.filter(room => !type || room.type === type).length;
   return `<section id="apartments" class="frame catalog${selected ? ' filtered' : ''}" data-chapter="Apartments" data-time="10:20">
     <div class="catalog-heading"><${heading} data-reveal="words">${words(selectedLabel)}</${heading}>
     <nav class="category-nav" aria-label="Apartment types">${tabs.map(type=>`<a href="${filter(type.id)}" ${selected===type.id?'aria-current="true"':''}>${esc(type.label)}<span class="count">${count(type.id)}</span></a>`).join('')}</nav></div>
     ${apartmentTypes.filter(type => !selected || type.id === selected).map((type,index) => `<section class="apartment-category" ${selected ? `aria-label="${esc(type.label)}"` : `aria-labelledby="category-${type.id}"`}>
       ${selected ? '' : `<${categoryHeading} id="category-${type.id}" data-reveal>${esc(type.label)}</${categoryHeading}>`}
-      <div class="apartment-grid">${rooms.filter(room => room.type === type.id).map((room,i)=>listing(room,!home && index===0 && i<2,listingHeading,i)).join('')}</div>
+      <div class="apartment-grid">${listed.filter(room => room.type === type.id).map((room,i)=>listing(room,!home && index===0 && i<2,listingHeading,i)).join('')}</div>
     </section>`).join('')}
   </section>`;
 }

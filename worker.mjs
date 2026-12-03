@@ -296,7 +296,8 @@ const sharedPhotos = {
   'westmont-studio': {photo:wmax('06'), gallery:[wmax('07'), wmax('08')]},
   // Streamwood: 01 living room, 02 kitchen, 03–04 bedrooms, 05 bathroom; studio 06 bed, 07 desk, 08 kitchenette, 09 bathroom
   streamwood: {photo:'/previews/streamwood-max.jpg', gallery:['02','03','04','05'].map(smax)},
-  'streamwood-studio': {photo:smax('06'), gallery:['07','08','09'].map(smax)}
+  'streamwood-studio': {photo:smax('06'), gallery:['07','08','09'].map(smax)},
+  'test-apartment': {photo:'/previews/plydon-hills.jpg', gallery:[]}
 };
 // Public address printed on QR codes, whichever address the owner opened the dashboard from.
 const SITE = 'https://www.maluxuryapartments.com';
