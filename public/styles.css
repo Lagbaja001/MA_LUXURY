@@ -1502,3 +1502,7 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .test-records{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .test-records p{margin:0;color:var(--muted, #6b6467)}
 .test-records strong{color:var(--ink, inherit);margin-right:6px}
+
+/* Owner staff list: each person's role, changeable in place */
+.person-role{display:block;margin:6px 0 2px}
+.person-role select{width:auto;min-width:0;max-width:100%;padding:6px 30px 6px 10px;font-size:14px;border-radius:10px}

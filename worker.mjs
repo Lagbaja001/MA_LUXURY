@@ -543,10 +543,14 @@ const emailPage = (heading, body, button, link, footer) => `<div style="font-fam
     <p style="margin:0 0 24px"><a href="${link}" style="display:inline-block;padding:14px 26px;border-radius:12px;background:#721c3c;color:#fff;font-weight:600;text-decoration:none">${button}</a></p>
     <p style="margin:0 0 8px;font-size:14px;line-height:1.5;color:#6b6468">${footer}</p>
   </div>`;
-function inviteEmail(link) {
-  const text = `Hello,\n\nMA Luxury has invited you to join the housekeeping team. Open this link to choose your password and see your cleaning schedule:\n\n${link}\n\nThe link expires in 48 hours. After that, ask MA Luxury to send a new one.\n\nNext time, sign in at ${SITE}/staff\n\nMA Luxury`;
-  return ['You’re invited to the MA Luxury staff portal', text, emailPage('Join the MA Luxury team',
-    'You’ve been invited to the MA Luxury staff portal, where you’ll see your cleaning schedule, clock in and out, and report issues. Tap the button to choose your password.',
+// Job roles the owner gives staff when inviting them. Every role uses the same staff portal.
+const staffRoles = {housekeeping:'Housekeeping', front_desk:'Front desk', manager:'Manager', maintenance:'Maintenance', security:'Security', laundry:'Laundry'};
+function inviteEmail(link, role) {
+  const label = staffRoles[role];
+  const yourRole = label ? ` Your role: ${label}.` : '';
+  const text = `Hello,\n\nMA Luxury has invited you to join the team.${yourRole} Open this link to choose your password and see your schedule:\n\n${link}\n\nThe link expires in 48 hours. After that, ask MA Luxury to send a new one.\n\nNext time, sign in at ${SITE}/staff\n\nMA Luxury`;
+  return ['You’re invited to join the MA Luxury team', text, emailPage('Join the MA Luxury team',
+    `You’ve been invited to join the MA Luxury team.${label ? ` Your role: <strong>${label}</strong>.` : ''} In the staff portal you’ll see your schedule, clock in and out, and report issues. Tap the button to choose your password.`,
     'Set up my account', link,
     `The link expires in 48 hours. After that, ask MA Luxury to send a new one. Next time, sign in at <a href="${SITE}/staff" style="color:#721c3c">maluxuryapartments.com/staff</a>.`)];
 }
@@ -780,13 +784,13 @@ async function api(request, env, url) {
       if (existing || [env.OWNER_EMAIL,env.STAFF_EMAIL].some(value => value?.toLowerCase() === email)) fail('This address is unavailable.',409);
       user = {id:crypto.randomUUID(),email,role:'guest'};
       const salt = token();
-      const result = await stmt('INSERT INTO accounts VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING',user.id,email,`${salt}:${await hash(password,salt)}`,user.role).run();
+      const result = await stmt('INSERT INTO accounts (id,email,password,role) VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING',user.id,email,`${salt}:${await hash(password,salt)}`,user.role).run();
       if (!result.meta.changes) fail('This address is unavailable.',409);
     } else {
       const role = ['owner','staff'].find(role => env[role.toUpperCase()+'_EMAIL']?.toLowerCase() === email && env[role.toUpperCase()+'_PASSWORD']);
       if (role) {
         if (!(await matches(password,env[role.toUpperCase()+'_PASSWORD']))) fail('Email or password is incorrect.',401);
-        await stmt('INSERT INTO accounts VALUES (?,?,?,?) ON CONFLICT(email) DO UPDATE SET role=excluded.role,password=excluded.password',crypto.randomUUID(),email,'',role).run();
+        await stmt('INSERT INTO accounts (id,email,password,role) VALUES (?,?,?,?) ON CONFLICT(email) DO UPDATE SET role=excluded.role,password=excluded.password',crypto.randomUUID(),email,'',role).run();
         user = await stmt('SELECT id,email,role FROM accounts WHERE email=?',email).first();
       } else {
         const [salt, expected] = (existing?.password || ':').split(':');
@@ -884,9 +888,9 @@ async function api(request, env, url) {
   }
   if (get && path==='/api/staff-directory') {
     if (user.role !== 'owner') fail('Owner access required.',403);
-    const staff = await all("SELECT id,email,password FROM accounts WHERE role='staff' AND password<>'' ORDER BY email");
-    return json({staff:staff.map(({id,email,password})=>({
-      id,email,
+    const staff = await all("SELECT id,email,password,staff_role FROM accounts WHERE role='staff' AND password<>'' ORDER BY email");
+    return json({roles:staffRoles, staff:staff.map(({id,email,password,staff_role})=>({
+      id,email,role:staffRoles[staff_role] ? staff_role : null,
       status:password.startsWith('invite:') ? 'invited' : 'active',
       expires:password.startsWith('invite:') ? Number(password.split(':')[2]) : null
     }))});
@@ -895,13 +899,17 @@ async function api(request, env, url) {
     if (user.role !== 'owner') fail('Owner access required.',403);
     const email = emailAddress(data.email);
     if ([env.OWNER_EMAIL,env.STAFF_EMAIL].some(value=>value?.toLowerCase()===email)) fail('This address is reserved for your own sign-in. Use a different email.',409);
+    // A new invitation names the role; resending one keeps the role already given.
+    const role = Object.hasOwn(staffRoles, data.role ?? '') ? data.role : null;
+    if (data.role!==undefined && !role) fail('Choose a role for this staff member.');
     const inviteToken = token();
     const expires = Date.now()+48*60*60*1000;
     // New address, a pending invitation (sent again) or a removed staff member (invited back).
-    const result = await stmt(`INSERT INTO accounts (id,email,password,role) VALUES (?,?,?,'staff')
-      ON CONFLICT(email) DO UPDATE SET password=excluded.password
+    const result = await stmt(`INSERT INTO accounts (id,email,password,role,staff_role) VALUES (?,?,?,'staff',?)
+      ON CONFLICT(email) DO UPDATE SET password=excluded.password, staff_role=COALESCE(excluded.staff_role,accounts.staff_role)
       WHERE accounts.role='staff' AND (accounts.password LIKE 'invite:%' OR accounts.password='')`,
-      crypto.randomUUID(),email,`invite:${await digest(inviteToken)}:${expires}`).run();
+      crypto.randomUUID(),email,`invite:${await digest(inviteToken)}:${expires}`,role).run();
+    const given = (await stmt('SELECT staff_role FROM accounts WHERE email=?',email).first())?.staff_role;
     if (!result.meta.changes) {
       const existing = await stmt('SELECT role FROM accounts WHERE email=?',email).first();
       fail(existing?.role==='staff' ? 'This staff member has already activated their account.' : 'A guest account already uses this email address. Ask them for a different email.',409);
@@ -910,10 +918,17 @@ async function api(request, env, url) {
     link.hash = new URLSearchParams({email,token:inviteToken}).toString();
     let emailed = false;
     if (env.RESEND_API_KEY && env.EMAIL_FROM) {
-      try { await sendEmail(env,email,...inviteEmail(link.href)); emailed = true; }
+      try { await sendEmail(env,email,...inviteEmail(link.href, given)); emailed = true; }
       catch (error) { console.error('Staff invitation email failed', error); }
     }
-    return json({email,link:link.href,expires,emailed},201);
+    return json({email,link:link.href,expires,emailed,role:given ?? null},201);
+  }
+  if (!get && path==='/api/staff-role') {
+    if (user.role !== 'owner') fail('Owner access required.',403);
+    if (!Object.hasOwn(staffRoles, data.role ?? '')) fail('Choose a role for this staff member.');
+    const result = typeof data.id==='string' ? await stmt("UPDATE accounts SET staff_role=? WHERE id=? AND role='staff' AND password<>''",data.role,data.id).run() : null;
+    if (!result?.meta.changes) fail('This staff member was removed.',404);
+    return json({role:data.role});
   }
   if (!get && path==='/api/staff-remove') {
     if (user.role !== 'owner') fail('Owner access required.',403);

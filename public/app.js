@@ -1416,7 +1416,7 @@ async function housekeeping(feedback='') {
   main.innerHTML = ownerShell('Cleaning',`
     <section class="panel">${panelHead('Checkout cleaning queue',`<span class="panel-count">${schedule.turnovers.length}</span>`)}${queue}</section>
     <div class="split"><section class="panel" id="assign-cleaning">${panelHead(selected?'Assign checkout cleaning':'Assign a cleaning')}${activeStaff.length ? form('cleaning-assignment',
-      `<label>Staff member<select name="staff" required><option value="">Choose staff</option>${activeStaff.map(member=>`<option value="${esc(member.id)}">${esc(member.email)}</option>`).join('')}</select></label>
+      `<label>Staff member<select name="staff" required><option value="">Choose staff</option>${activeStaff.map(member=>`<option value="${esc(member.id)}">${esc(member.email)}${directory.roles?.[member.role] ? ' · '+esc(directory.roles[member.role]) : ''}</option>`).join('')}</select></label>
       ${selected ? `<p><strong>${esc(selected.roomName ?? roomName(selected.room))}</strong></p><input type="hidden" name="turnover" value="${esc(selected.booking)}">`
         : `<label>Apartment<select name="room" required><option value="">Choose an apartment</option>${options(schedule.partnerRooms)}</select></label>`}
       ${input('Cleaning date','workDate','date',`min="${today}" value="${today}"`)}
@@ -1796,16 +1796,18 @@ function staffStatus(account) {
   return ['pending','Invited','Waiting for them to set a password · link expires '+inviteExpiry.format(new Date(account.expires))];
 }
 async function staffDirectory(invitation, feedback='') {
-  const {staff:accounts} = await api('staff-directory');
+  const {staff:accounts, roles} = await api('staff-directory');
+  const roleOptions = selected => Object.entries(roles).map(([id,label])=>`<option value="${esc(id)}" ${id===selected?'selected':''}>${esc(label)}</option>`).join('');
   const active = accounts.filter(account=>account.status==='active').length;
   main.innerHTML = ownerShell('Staff',`
     <div class="split staff-page"><section class="panel">${panelHead('Invite a staff member')}
       <p class="muted">We’ll email them a link to choose their own password. The link works for 48 hours.</p>
-      ${form('staff-invite',input('Staff member’s email','email','email','autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" maxlength="254" placeholder="name@example.com"'),'Send invitation')}
+      ${form('staff-invite',input('Staff member’s email','email','email','autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" maxlength="254" placeholder="name@example.com"')
+        +`<label>Role<select name="role" required><option value="">Choose a role</option>${roleOptions('')}</select></label>`,'Send invitation')}
       ${invitation ? `<div class="invitation-result" data-emailed="${invitation.emailed?'yes':'no'}">
         <p class="invitation-title">${icon.check}<span>${invitation.emailed
           ? `Invitation emailed to <strong>${esc(invitation.email)}</strong>`
-          : `Invitation ready for <strong>${esc(invitation.email)}</strong>`}</span></p>
+          : `Invitation ready for <strong>${esc(invitation.email)}</strong>`}${roles[invitation.role] ? ` as ${esc(roles[invitation.role])}` : ''}</span></p>
         <p class="muted">${invitation.emailed
           ? 'Ask them to check their inbox (and spam folder). You can also send the link yourself, for example on WhatsApp.'
           : 'We couldn’t email it, so copy the link and send it to them yourself, for example on WhatsApp.'}
@@ -1819,14 +1821,15 @@ async function staffDirectory(invitation, feedback='') {
           <span class="avatar" aria-hidden="true">${esc(account.email[0].toUpperCase())}</span>
           <div class="person"><strong title="${esc(account.email)}">${emailHtml(account.email)}</strong>
             <span class="person-status"><span class="booking-status" data-status="${tone}">${label}</span></span>
+            <label class="person-role"><span class="visually-hidden">Role for ${esc(account.email)}</span><select data-staff-role="${esc(account.id)}">${account.role ? '' : '<option value="" selected>Choose a role</option>'}${roleOptions(account.role)}</select></label>
             <small>${esc(hint)}</small></div>
           <div class="person-actions">
             ${account.status==='active' ? '' : `<button type="button" class="outline small" data-staff-resend="${esc(account.email)}">${account.expires<=Date.now()?'Send new invitation':'Resend'}</button>`}
             <button type="button" class="outline small danger" data-staff-remove="${esc(account.id)}" data-email="${esc(account.email)}">Remove</button>
           </div></li>`;}).join('')}</ul>`
-        : emptyState('No staff yet. Invite your first cleaner and they’ll get an email to set up their account.')}
+        : emptyState('No staff yet. Invite your first staff member and they’ll get an email to set up their account.')}
       <p class="muted staff-foot">${active ? `Staff sign in at <strong>maluxuryapartments.com/staff</strong>. Forgotten passwords can be reset from that page.` : 'Once a staff member sets their password, you can assign them cleanings.'}</p>
-    </section></div>`,{detail:'Invite cleaners, see who has joined and remove access.'});
+    </section></div>`,{detail:'Invite staff, give each a role, see who has joined and remove access.'});
   wireLogout();
   toast(feedback);
   wire('staff-invite',async values=>staffDirectory(await api('staff-invite',values)));
@@ -1839,6 +1842,13 @@ async function staffDirectory(invitation, feedback='') {
     button.disabled = true;
     try { await staffDirectory(await api('staff-invite',{email:button.dataset.staffResend})); }
     catch (error) { button.disabled = false; toast(error.message,true); }
+  });
+  for (const select of main.querySelectorAll('[data-staff-role]')) select.addEventListener('change',async()=>{
+    if (!select.value) return;
+    select.disabled = true;
+    try { await api('staff-role',{id:select.dataset.staffRole, role:select.value}); select.querySelector('option[value=""]')?.remove(); toast(`Role changed to ${roles[select.value]}.`); }
+    catch (error) { toast(error.message,true); }
+    select.disabled = false;
   });
   for (const button of main.querySelectorAll('[data-staff-remove]')) button.addEventListener('click',async()=>{
     if (!confirm(`Remove ${button.dataset.email}? They’ll be signed out at once and their upcoming cleanings will be cancelled. You can invite them again later.`)) return;

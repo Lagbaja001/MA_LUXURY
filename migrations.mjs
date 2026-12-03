@@ -16,4 +16,5 @@ export const migrations = [
   ['0012_bachs_checkouts.sql', "SELECT name FROM sqlite_master WHERE name='bachs_checkouts'"],
   ['0013_payment_method.sql', "SELECT name FROM pragma_table_info('stay_transactions') WHERE name='method'"],
   ['0014_payment_receipts.sql', "SELECT name FROM pragma_table_info('stay_transactions') WHERE name='receipt_sent'"],
+  ['0015_staff_roles.sql', "SELECT name FROM pragma_table_info('accounts') WHERE name='staff_role'"],
 ];
