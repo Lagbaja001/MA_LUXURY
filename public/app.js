@@ -775,11 +775,11 @@ function reservationSection(room) {
       <label><span id="booking-upload-label">Upload your ID</span><input name="identityDocument" type="file" accept="image/jpeg,image/png,application/pdf" required aria-describedby="booking-id-help"></label>
       <p class="muted" id="booking-id-help">One ID per booking. Use JPG, PNG or PDF, up to 4 MB.</p>
       <label>Your WhatsApp number<input name="whatsapp" type="tel" required maxlength="20" autocomplete="tel" inputmode="tel" placeholder="0803 123 4567" aria-describedby="booking-whatsapp-help"></label>
-      <p class="muted" id="booking-whatsapp-help">We send your payment receipt here.</p>
+      <p class="muted" id="booking-whatsapp-help">The number you use on WhatsApp. Your payment receipt is sent to this chat.</p>
     </fieldset>
     <div id="booking-review" class="booking-step" hidden>
       <dl class="review-details"><div><dt>Check-in</dt><dd id="review-arrival"></dd></div><div><dt>Checkout</dt><dd id="review-departure"></dd></div>
-        <div><dt>Stay</dt><dd id="review-stay"></dd></div><div><dt>Staying guest and ID</dt><dd id="review-guest"></dd></div></dl>
+        <div><dt>Stay</dt><dd id="review-stay"></dd></div><div><dt>Staying guest and ID</dt><dd id="review-guest"></dd></div><div><dt>WhatsApp for your receipt</dt><dd id="review-whatsapp"></dd></div></dl>
       <div id="review-quote"></div>
       <div class="booking-payment"><strong>Payment</strong><p>Full payment confirms your booking. After you submit, your dates are held for 2 hours. Unpaid requests are released automatically.</p></div>
     </div>
@@ -956,6 +956,7 @@ async function wireAvailability(room) {
       document.getElementById('review-departure').textContent = dateLabel.format(new Date(departure))+' by 2 p.m.';
       document.getElementById('review-stay').textContent = nightLabel(nights(departure))+' · '+guestLabel(Number(fields.guestCount.value));
       document.getElementById('review-guest').textContent = fields.guestName.value.trim()+' · '+documentLabels[fields.idType.value];
+      document.getElementById('review-whatsapp').textContent = fields.whatsapp.value.trim();
       document.getElementById('review-quote').innerHTML = stayQuote(room,arrival,departure);
       return showStage(3);
     }
@@ -2078,7 +2079,7 @@ function whatsappRow(item) {
   const status = item.whatsapp_sent ? `${icon.check} Sent on WhatsApp ${dateLabel.format(new Date(item.whatsapp_sent))}`
     : item.whatsapp ? `Not sent on WhatsApp yet · +${esc(item.whatsapp)}` : 'Not sent on WhatsApp yet · no number on this booking';
   return `<div class="receipt-row"><small>${status}</small>
-    <button type="button" class="outline small" data-whatsapp-pdf="${esc(item.id)}">${item.whatsapp_sent ? 'Send PDF again' : 'Send PDF on WhatsApp'}</button></div>`;
+    <button type="button" class="outline small" data-whatsapp-pdf="${esc(item.id)}" data-phone="${esc(item.whatsapp ?? '')}">${item.whatsapp_sent ? 'Send PDF again' : 'Send PDF on WhatsApp'}</button></div>`;
 }
 const loadScript = src => new Promise((resolve,reject)=>{
   if (document.querySelector(`script[src="${src}"]`)) return resolve();
@@ -2117,7 +2118,7 @@ function downloadFile(file) {
 function whatsappQueue(items) {
   if (!items?.length) return '';
   return `<section class="panel">${panelHead('Receipts to send on WhatsApp')}
-    <p class="muted">Payments from the last 7 days. Tap Send PDF on WhatsApp to make the receipt PDF, then Share PDF, choose WhatsApp and the guest.</p>
+    <p class="muted">Payments from the last 7 days. Send PDF on WhatsApp opens the guest’s chat (from the number they gave when booking) and saves the receipt PDF. On a computer, drag the PDF into WhatsApp Web; on your phone, tap 📎 → Document → the PDF.</p>
     <ul class="list">${items.map(item=>`<li><div class="reservation-row"><strong>${esc(item.guest_name || item.email)}</strong><strong>${esc(naira(item.amount_kobo))}</strong></div>
       <p>${dateLabel.format(new Date(item.paid_on))}${paymentMethodLabels[item.method] ? ' · '+paymentMethodLabels[item.method] : ''}</p>
       ${whatsappRow(item)}</li>`).join('')}</ul></section>`;
@@ -2184,36 +2185,73 @@ async function finance(feedback='') {
     try { const {email, whatsapp} = await api('receipt-send',{transaction:button.dataset.receipt}); await finance(`Receipt emailed to ${email}.${whatsapp ? ` Sent on WhatsApp to +${whatsapp}.` : ''}`); }
     catch (error) { button.disabled = false; toast(error.message,true); }
   });
-  const pdfs = new Map();
-  for (const button of main.querySelectorAll('[data-whatsapp-pdf]')) button.addEventListener('click',async()=>{
-    const id = button.dataset.whatsappPdf;
+  // Straight to the guest's own chat, from the WhatsApp number they gave when booking (saved contact or not).
+  // PC: WhatsApp Web (where WhatsApp Business is signed in) opens on their chat and the PDF downloads, to drag in.
+  // Phone: the PDF is saved to the phone (made as soon as the page opens) and WhatsApp Business opens on their
+  // chat; Android in one tap, iPhone in two (Safari asks to download first). No web page can put a file into
+  // WhatsApp's message box itself, so the last step is 📎 → Document → the PDF → Send.
+  const iPhone = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints>1 && /Macintosh/.test(navigator.userAgent));
+  const onPhone = iPhone || /Android/i.test(navigator.userAgent);
+  const phoneChat = phone => /Android/i.test(navigator.userAgent)
+    ? `intent://send/?phone=${phone}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url=${encodeURIComponent('https://wa.me/'+phone)};end`
+    : 'https://wa.me/'+phone;
+  const attachHint = 'In the chat, tap 📎 → Document → the receipt PDF → Send.';
+  const making = new Map(), made = new Map();
+  const makePdf = id=>{
+    if (!making.has(id)) making.set(id,receiptPdf(id).then(pdf=>{ made.set(id,pdf); return pdf; },error=>{ making.delete(id); throw error; }));
+    return making.get(id);
+  };
+  const markSent = async (button,note)=>{
+    await api('receipt-whatsapp-sent',{transaction:button.dataset.whatsappPdf}).catch(()=>{});
+    if (note) note.innerHTML = `${icon.check} Sent on WhatsApp ${esc(dateLabel.format(new Date()))}`;
+    button.textContent = 'Send PDF again';
+  };
+  const pdfButtons = [...main.querySelectorAll('[data-whatsapp-pdf]')];
+  for (const button of pdfButtons) button.addEventListener('click',async()=>{
+    const id = button.dataset.whatsappPdf, phone = button.dataset.phone;
     const note = button.closest('.receipt-row')?.querySelector('small');
-    const ready = pdfs.get(id);
-    if (!ready) {
+    if (!onPhone) {
+      window.open(phone ? 'https://web.whatsapp.com/send?phone='+encodeURIComponent(phone) : 'https://web.whatsapp.com/','ma-whatsapp-web');
       const label = button.textContent;
       button.disabled = true;
       button.textContent = 'Making PDF…';
       try {
-        pdfs.set(id,await receiptPdf(id));
-        button.textContent = 'Share PDF';
-        if (note) note.textContent = 'PDF ready. Tap Share PDF, choose WhatsApp, then the guest.';
+        downloadFile((await makePdf(id)).file);
+        toast(phone ? 'WhatsApp Web is open on the guest’s chat. Drag the downloaded PDF into the chat and press Enter.' : 'This booking has no WhatsApp number: open the guest’s chat in WhatsApp Web, then drag the downloaded PDF into it.');
+        await markSent(button,note);
       } catch (error) { button.textContent = label; toast(error.message,true); }
       finally { button.disabled = false; }
       return;
     }
-    // Phones (and Macs) share the file straight to WhatsApp; elsewhere it downloads and the guest's chat opens to attach it.
-    if (navigator.canShare?.({files:[ready.file]})) {
-      try { await navigator.share({files:[ready.file]}); }
-      catch (error) { if (error.name==='AbortError') return; downloadFile(ready.file); toast('Sharing didn’t work here, so the PDF was downloaded. Attach it in WhatsApp.',true); }
-    } else {
-      downloadFile(ready.file);
-      if (ready.whatsapp) window.open('https://wa.me/'+ready.whatsapp,'_blank','noopener');
-      toast(ready.whatsapp ? 'PDF downloaded. Attach it in the WhatsApp chat that opened.' : 'PDF downloaded. Attach it in the guest’s WhatsApp chat.');
+    // iPhone, second tap: the PDF is saved, so open the guest's chat.
+    if (button.dataset.step==='chat') {
+      delete button.dataset.step;
+      location.href = phoneChat(phone);
+      toast(attachHint);
+      await markSent(button,note);
+      return;
     }
-    await api('receipt-whatsapp-sent',{transaction:id}).catch(()=>{});
-    if (note) note.innerHTML = `${icon.check} Sent on WhatsApp ${esc(dateLabel.format(new Date()))}`;
-    button.textContent = 'Send PDF again';
+    let ready = made.get(id);
+    if (!ready) {
+      const label = button.textContent;
+      button.disabled = true;
+      button.textContent = 'Making PDF…';
+      try { ready = await makePdf(id); } catch (error) { button.textContent = label; toast(error.message,true); return; }
+      finally { button.disabled = false; }
+    }
+    downloadFile(ready.file);
+    if (!phone) { toast('PDF saved. This booking has no WhatsApp number, so open the guest’s chat yourself and attach it.',true); await markSent(button,note); return; }
+    if (iPhone) {
+      button.dataset.step = 'chat';
+      button.textContent = 'Open guest’s chat';
+      if (note) note.textContent = 'Tap Download if Safari asks, then Open guest’s chat.';
+      return;
+    }
+    setTimeout(()=>{ location.href = phoneChat(phone); },700);
+    toast(attachHint);
+    await markSent(button,note);
   });
+  if (onPhone) (async()=>{ for (const button of pdfButtons.slice(0,10)) await makePdf(button.dataset.whatsappPdf).catch(()=>{}); })();
   wire('loyalty-rules',async values=>{
     await api('loyalty-rules',values);
     await finance('Loyalty rules updated.');
