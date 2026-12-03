@@ -1,6 +1,7 @@
 import {quoteStay} from './pricing.js';
 import { apartmentTypes, legacyRooms, rooms } from './rooms.mjs';
 import { assets, media, qrMatrix } from './assets.mjs';
+import { receiptFromLink, whatsappNumber, whatsappReceipt } from './whatsapp.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), {status}); };
@@ -219,6 +220,10 @@ async function submitBooking(request, env, stmt, user) {
   const bookedFor = form.get('bookedFor');
   if (!Number.isInteger(guestCount) || guestCount<1 || guestCount>maxGuests) fail('Choose between 1 and 12 staying guests.');
   if (!['self','someone_else'].includes(bookedFor)) fail('Choose who will stay at the apartment.');
+  // Where the payment receipt goes on WhatsApp (whatsapp.mjs). Optional here so an older open page can still book.
+  const whatsappInput = String(form.get('whatsapp') ?? '').trim();
+  const whatsapp = whatsappInput ? whatsappNumber(whatsappInput) : null;
+  if (whatsappInput && !whatsapp) fail('Enter a WhatsApp number we can send your receipt to, like 0803 123 4567.');
   if (['guestName','idType','identityDocument'].some(field=>form.getAll(field).length!==1)) {
     fail('Add the lead staying guest’s name and one ID document.');
   }
@@ -241,8 +246,8 @@ async function submitBooking(request, env, stmt, user) {
   try {
     await storeIdentity(env,id,document,number);
     const [result] = await env.DB.batch([insert,stmt(
-      'INSERT INTO booking_identity (booking,guest_name,booked_for,id_type,guest_count) SELECT id,?,?,?,? FROM bookings WHERE id=?',
-      name,bookedFor,type,guestCount,id),
+      'INSERT INTO booking_identity (booking,guest_name,booked_for,id_type,guest_count,whatsapp) SELECT id,?,?,?,?,? FROM bookings WHERE id=?',
+      name,bookedFor,type,guestCount,whatsapp,id),
       ...(quote ? [stmt('INSERT INTO booking_prices (booking,total_kobo,priced_through) SELECT id,?,? FROM bookings WHERE id=?',
         quote.totalKobo,departure,id)] : [])]);
     if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
@@ -398,6 +403,7 @@ async function settleBachsCheckout(env, stmt, checkoutId) {
   // Only the first time this payment is recorded (the webhook and the guest's return can both arrive).
   if (recorded.meta.changes) {
     try { await emailReceipt(env, stmt, transaction); } catch (error) { console.error('Receipt email failed', error); }
+    await whatsappReceiptFor(env, stmt, transaction);
   }
   const booking = await stmt('SELECT status FROM bookings WHERE id=?', row.booking).first();
   return {paid:true, confirmed:booking?.status==='confirmed', booking:row.booking};
@@ -413,7 +419,7 @@ const bachsMethod = (charge, session) => {
   return /transfer|bank/i.test(value) ? 'bank_transfer' : /card/i.test(value) ? 'card' : 'online';
 };
 async function receiptFor(stmt, transactionId) {
-  const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,i.guest_name,p.total_kobo,p.priced_through,
+  const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,i.guest_name,i.whatsapp,p.total_kobo,p.priced_through,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,
       (SELECT amount_kobo FROM caution_fees WHERE booking=b.id) AS caution_kobo
     FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account
@@ -430,7 +436,8 @@ async function receiptFor(stmt, transactionId) {
     : [{description:name, nights, rate:Math.round(subtotal/nights), total:subtotal}];
   const caution = t.caution_kobo ?? 0;
   return {number:receiptNumber(t.paid_on,t.id), paidOn:t.paid_on, method:paymentMethods[t.method] ?? 'Bank Transfer',
-    guestName:t.guest_name || t.email.split('@')[0], guestEmail:t.email, arrival:t.arrival, departure:t.departure, nights, lines,
+    guestName:t.guest_name || t.email.split('@')[0], guestEmail:t.email, guestWhatsapp:t.whatsapp ?? null, amount:t.amount_kobo, room:name,
+    arrival:t.arrival, departure:t.departure, nights, lines,
     subtotal, discount:0, tax:0, caution, total:subtotal+caution, paid:t.paid_kobo+caution, balance:Math.max(0,subtotal-t.paid_kobo)};
 }
 function receiptEmail(r) {
@@ -526,6 +533,25 @@ async function emailReceipt(env, stmt, transactionId) {
   await stmt('UPDATE stay_transactions SET receipt_sent=? WHERE id=?', new Date().toISOString(), transactionId).run();
   return receipt.guestEmail;
 }
+// The same receipt on the guest's WhatsApp (whatsapp.mjs). Never throws: the email receipt carries on either way.
+async function whatsappReceiptFor(env, stmt, transactionId, resend = false) {
+  try {
+    const receipt = await receiptFor(stmt, transactionId);
+    return receipt ? await whatsappReceipt(env, receipt, transactionId, {resend, money:receiptMoney, day:receiptDay}) : null;
+  } catch (error) { console.error('WhatsApp receipt failed', error); return null; }
+}
+// "View receipt" in the WhatsApp message: the emailed receipt as a page the guest can save as a PDF.
+async function receiptPage(env, link) {
+  const stmt = (sql, ...args) => env.DB.prepare(sql).bind(...args);
+  const transaction = await receiptFromLink(env, link);
+  const receipt = transaction ? await receiptFor(stmt, transaction) : null;
+  const headers = {'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'};
+  if (!receipt) return new Response('This receipt link isn’t valid. Please contact M.A Luxury Apartments.', {status:404, headers:{...headers,'Content-Type':'text/plain; charset=utf-8'}});
+  const html = receiptEmail(receipt)[2]
+    .replace('</head>', `<title>Receipt ${receipt.number} · ${BUSINESS.name}</title><style>.save{text-align:center;padding:20px 16px 0}.save button{font:700 14px/1 Roboto,Arial,sans-serif;letter-spacing:.5px;color:#ddc474;background:#111;border:0;border-radius:6px;padding:14px 22px;cursor:pointer}.save button:focus-visible{outline:2px solid #c7a230;outline-offset:2px}@media print{.save{display:none}}</style></head>`)
+    .replace(/<body([^>]*)>/, '<body$1><div class="save"><button type="button" onclick="print()">Save as PDF</button></div>');
+  return new Response(html, {headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});
+}
 // A made-up stay (a two-bedroom apartment for 3 nights from today) so the owner can see what guests receive.
 function sampleReceipt() {
   const room = rooms.find(room => room.type==='two-bedroom');
@@ -585,6 +611,7 @@ export default {
           ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
         }});
       }
+      if (request.method === 'GET' && url.pathname.startsWith('/r/')) return await receiptPage(env, url.pathname.slice(3));
       if (!url.pathname.startsWith('/api/')) return json({error:'Page not found.'},404);
       return await api(request, env, url);
     } catch (error) {
@@ -1014,11 +1041,12 @@ async function api(request, env, url) {
       confirmed = Boolean(booking.meta.changes);
     } else result = await insert.run();
     if (!result.meta.changes) fail(settlesBooking ? 'Check the full amount due and use a new payment reference.' : 'Check the booking, refund amount, or duplicate transaction reference.',409);
-    let receipt = null;
+    let receipt = null, whatsapp = null;
     if (data.kind==='payment') {
       try { receipt = await emailReceipt(env, stmt, transaction); } catch (error) { console.error('Receipt email failed', error); }
+      whatsapp = await whatsappReceiptFor(env, stmt, transaction);
     }
-    return json({confirmed, receipt},201);
+    return json({confirmed, receipt, whatsapp},201);
   }
   if (!get && path==='/api/receipt-send') {
     if (user.role!=='owner') fail('Owner access required.',403);
@@ -1027,7 +1055,8 @@ async function api(request, env, url) {
     try { email = typeof data.transaction==='string' ? await emailReceipt(env, stmt, data.transaction) : null; }
     catch (error) { console.error('Receipt email failed', error); fail('The email service refused this receipt: '+(error.reason ?? 'unknown reason'),502); }
     if (!email) fail('Receipts can be sent for payments only.',404);
-    return json({email});
+    const whatsapp = await whatsappReceiptFor(env, stmt, data.transaction, true);
+    return json({email, whatsapp});
   }
   // Wipe every booking made on the ₦500 test apartment (payments, receipts, IDs, cleaning) but keep the apartment.
   if (!get && path==='/api/test-records-clear') {

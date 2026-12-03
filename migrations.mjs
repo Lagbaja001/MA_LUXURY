@@ -17,4 +17,5 @@ export const migrations = [
   ['0013_payment_method.sql', "SELECT name FROM pragma_table_info('stay_transactions') WHERE name='method'"],
   ['0014_payment_receipts.sql', "SELECT name FROM pragma_table_info('stay_transactions') WHERE name='receipt_sent'"],
   ['0015_staff_roles.sql', "SELECT name FROM pragma_table_info('accounts') WHERE name='staff_role'"],
+  ['0016_guest_whatsapp.sql', "SELECT name FROM pragma_table_info('booking_identity') WHERE name='whatsapp'"],
 ];

@@ -774,6 +774,8 @@ function reservationSection(room) {
       <label class="booking-nin" hidden>NIN<input name="idNumber" inputmode="numeric" pattern="[0-9]{11}" maxlength="11" disabled></label>
       <label><span id="booking-upload-label">Upload your ID</span><input name="identityDocument" type="file" accept="image/jpeg,image/png,application/pdf" required aria-describedby="booking-id-help"></label>
       <p class="muted" id="booking-id-help">One ID per booking. Use JPG, PNG or PDF, up to 4 MB.</p>
+      <label>Your WhatsApp number<input name="whatsapp" type="tel" required maxlength="20" autocomplete="tel" inputmode="tel" placeholder="0803 123 4567" aria-describedby="booking-whatsapp-help"></label>
+      <p class="muted" id="booking-whatsapp-help">We send your payment receipt here.</p>
     </fieldset>
     <div id="booking-review" class="booking-step" hidden>
       <dl class="review-details"><div><dt>Check-in</dt><dd id="review-arrival"></dd></div><div><dt>Checkout</dt><dd id="review-departure"></dd></div>
@@ -945,6 +947,11 @@ async function wireAvailability(room) {
         message.textContent = 'Enter the staying guest’s name and attach one ID of 4 MB or less.';
         return;
       }
+      if (fields.whatsapp.value.replace(/\D/g,'').length<10) {
+        message.setAttribute('data-error','');
+        message.textContent = 'Enter your WhatsApp number so we can send your receipt, like 0803 123 4567.';
+        return;
+      }
       document.getElementById('review-arrival').textContent = dateLabel.format(new Date(arrival))+' from 11 a.m.';
       document.getElementById('review-departure').textContent = dateLabel.format(new Date(departure))+' by 2 p.m.';
       document.getElementById('review-stay').textContent = nightLabel(nights(departure))+' · '+guestLabel(Number(fields.guestCount.value));
@@ -959,7 +966,7 @@ async function wireAvailability(room) {
       const payload = new FormData();
       for (const [key,value] of Object.entries({room:room.id,arrival,departure,
         bookedFor:fields.bookedFor.value,guestCount:fields.guestCount.value,
-        guestName:fields.guestName.value,idType:fields.idType.value,idNumber:fields.idNumber.value,identityDocument})) payload.set(key,value);
+        guestName:fields.guestName.value,idType:fields.idType.value,idNumber:fields.idNumber.value,whatsapp:fields.whatsapp.value,identityDocument})) payload.set(key,value);
       const response = await fetch('/api/bookings',{method:'POST',body:payload});
       const result = await response.json();
       if (!response.ok) {
@@ -2114,7 +2121,7 @@ async function finance(feedback='') {
   }
   wire('stay-transaction',async values=>{
     const result = await api('stay-transaction',values);
-    await finance([result.confirmed ? 'Payment recorded. Booking confirmed.' : 'Transaction recorded.', result.receipt ? `Receipt emailed to ${result.receipt}.` : ''].filter(Boolean).join(' '));
+    await finance([result.confirmed ? 'Payment recorded. Booking confirmed.' : 'Transaction recorded.', result.receipt ? `Receipt emailed to ${result.receipt}.` : '', result.whatsapp ? `Sent on WhatsApp to +${result.whatsapp}.` : ''].filter(Boolean).join(' '));
   });
   wire('receipt-sample',async (values,note)=>{
     const {email} = await api('receipt-sample',values);
@@ -2122,7 +2129,7 @@ async function finance(feedback='') {
   });
   for (const button of main.querySelectorAll('[data-receipt]')) button.addEventListener('click',async()=>{
     button.disabled = true;
-    try { const {email} = await api('receipt-send',{transaction:button.dataset.receipt}); await finance(`Receipt emailed to ${email}.`); }
+    try { const {email, whatsapp} = await api('receipt-send',{transaction:button.dataset.receipt}); await finance(`Receipt emailed to ${email}.${whatsapp ? ` Sent on WhatsApp to +${whatsapp}.` : ''}`); }
     catch (error) { button.disabled = false; toast(error.message,true); }
   });
   wire('loyalty-rules',async values=>{
