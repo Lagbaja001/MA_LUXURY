@@ -2054,7 +2054,7 @@ function transactionForm(bookings) {
 const paymentMethodLabels = {bank_transfer:'Bank transfer', pos:'POS', card:'Card', cash:'Cash', online:'Paid online'};
 function receiptPanel() {
   return `<section class="panel receipt-panel">${panelHead('Guest receipts')}
-    <p class="muted">Every payment — online or recorded here — emails the guest a receipt. Send yourself a sample to see it: a two-bedroom apartment for 3 nights.</p>
+    <p class="muted">Every payment — online or recorded here — emails the guest a receipt. Send it on WhatsApp too from “Receipts to send on WhatsApp” above, or from the guest’s payments. Send yourself a sample to see the email: a two-bedroom apartment for 3 nights.</p>
     ${form('receipt-sample',`${input('Send to (separate addresses with commas)','email','text','inputmode="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" maxlength="400"')}
       <label><span>Guest name <span class="muted">(optional)</span></span><input name="name" maxlength="80" placeholder="Sample Guest"></label>`,'Send sample receipt')}
   </section>`;
@@ -2067,8 +2067,24 @@ function customerLedger(transactions,bookings) {
     return `<li><div class="reservation-row"><strong>${payment?'Payment received':'Refund sent'}</strong><strong>${esc(naira(item.amount_kobo))}</strong></div>
       <p>${dateLabel.format(new Date(item.paid_on))} · ${esc(booking?.roomName ?? roomName(booking?.room))}${payment && paymentMethodLabels[item.method] ? ' · '+paymentMethodLabels[item.method] : ''}</p><small>${esc(item.reference)}</small>
       ${payment ? `<div class="receipt-row"><small>${item.receipt_sent ? `${icon.check} Receipt emailed ${dateLabel.format(new Date(item.receipt_sent))}` : 'No receipt sent yet'}</small>
-        <button type="button" class="outline small" data-receipt="${esc(item.id)}">${item.receipt_sent ? 'Send again' : 'Email receipt'}</button></div>` : ''}</li>`;
+        <button type="button" class="outline small" data-receipt="${esc(item.id)}">${item.receipt_sent ? 'Send again' : 'Email receipt'}</button></div>
+      ${item.whatsappUrl ? whatsappRow(item) : ''}` : ''}</li>`;
   }).join('')}</ul>`;
+}
+// WhatsApp receipts go from MA Luxury's own WhatsApp: the button opens the guest's chat with the receipt typed out.
+function whatsappRow(item) {
+  const status = item.whatsapp_sent ? `${icon.check} Sent on WhatsApp ${dateLabel.format(new Date(item.whatsapp_sent))}`
+    : item.whatsapp ? `Not sent on WhatsApp yet · +${esc(item.whatsapp)}` : 'No WhatsApp number on this booking';
+  return `<div class="receipt-row"><small>${status}</small>
+    <a class="button outline small" href="${esc(item.whatsappUrl)}" target="_blank" rel="noopener" data-whatsapp-sent="${esc(item.id)}">${item.whatsapp_sent ? 'WhatsApp again' : 'WhatsApp receipt'}</a></div>`;
+}
+function whatsappQueue(items) {
+  if (!items?.length) return '';
+  return `<section class="panel">${panelHead('Receipts to send on WhatsApp')}
+    <p class="muted">Payments from the last 7 days. Tap a button to open WhatsApp with the receipt written out, then press send.</p>
+    <ul class="list">${items.map(item=>`<li><div class="reservation-row"><strong>${esc(item.guest_name || item.email)}</strong><strong>${esc(naira(item.amount_kobo))}</strong></div>
+      <p>${dateLabel.format(new Date(item.paid_on))}${paymentMethodLabels[item.method] ? ' · '+paymentMethodLabels[item.method] : ''}</p>
+      ${whatsappRow(item)}</li>`).join('')}</ul></section>`;
 }
 
 async function finance(feedback='') {
@@ -2086,7 +2102,7 @@ async function finance(feedback='') {
     ${financeMetrics(metrics)}
     ${customer ? `<div class="dashboard-grid finance-columns"><section class="panel">${panelHead('Stay history')}${stayHistory(stays)}</section>
       <section class="panel">${panelHead('Record a stay payment or refund')}<p class="muted">Enter transactions that have already taken place.</p>${transactionForm(stays)}</section></div>`
-      : `<section class="panel">${panelHead('Customer spending')}<p class="muted">Ranked by recorded stay payments less refunds. Caution fees are tracked separately.</p>${customerDirectory(customers,start,end)}</section>`}
+      : `${whatsappQueue(data.toWhatsapp)}<section class="panel">${panelHead('Customer spending')}<p class="muted">Ranked by recorded stay payments less refunds. Caution fees are tracked separately.</p>${customerDirectory(customers,start,end)}</section>`}
     <section class="panel finance-period">${panelHead('Spending by day')}
       ${form('finance-period',`<div class="fields">${input('From','from','date',`max="${today}" value="${start}"`)}
         ${input('To','to','date',`max="${today}" value="${end}"`)}</div>`,'Apply dates')}
@@ -2131,6 +2147,12 @@ async function finance(feedback='') {
     button.disabled = true;
     try { const {email, whatsapp} = await api('receipt-send',{transaction:button.dataset.receipt}); await finance(`Receipt emailed to ${email}.${whatsapp ? ` Sent on WhatsApp to +${whatsapp}.` : ''}`); }
     catch (error) { button.disabled = false; toast(error.message,true); }
+  });
+  for (const link of main.querySelectorAll('[data-whatsapp-sent]')) link.addEventListener('click',()=>{
+    api('receipt-whatsapp-sent',{transaction:link.dataset.whatsappSent}).then(()=>{
+      const note = link.closest('.receipt-row')?.querySelector('small');
+      if (note) note.textContent = 'Opened in WhatsApp. Press send there.';
+    }).catch(()=>{});
   });
   wire('loyalty-rules',async values=>{
     await api('loyalty-rules',values);
