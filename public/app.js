@@ -301,8 +301,8 @@ function catalog() {
   const home = path === '/';
   const featured = roomFor('countryside-max');
   const sourcePhotos = roomPhotos(featured);
-  const featuredPhotos = [0,1,2,8,15,11].map(index=>sourcePhotos[index]).filter(Boolean);
-  // Wide screens get 2000px landscape crops cut from the original photos; phones keep the portrait shots.
+  const featuredPhotos = [0,1,2,3,8,7].map(index=>sourcePhotos[index]).filter(Boolean);
+  // Wide screens get 2400×1200 landscape crops of the same six photos; phones keep the portrait shots.
   const heroPhotos = featuredPhotos.length===6 && matchMedia('(min-width: 700px)').matches
     ? featuredPhotos.map((_,index)=>`/previews/countryside-max-hero-${index+1}.webp`) : featuredPhotos;
   main.classList.toggle('home',home);
@@ -329,7 +329,7 @@ const storyRooms = [
   {time:'13:00', label:'Kitchen', text:'Gas hob, oven and microwave.'},
   {time:'22:00', label:'Bedrooms', text:'Three bedrooms, beds made, towels laid out.'},
   {time:'07:30', label:'Bathrooms', text:'Walk-in showers and lit mirrors.'}
-].map((room,index)=>({...room, src:`/previews/countryside-max-story-${index+1}.webp`}));
+].map((room,index)=>({...room, src:`/previews/countryside-max-tall-${[3,2,1,7][index]}.webp`}));
 const bookingSteps = [
   ['Pick your dates','Choose check-in and checkout on the calendar.'],
   ['Add the guest','The staying guest’s name and one ID.'],
@@ -546,30 +546,29 @@ function signInLink(label='Sign in') { return `<a class="button" href="/account?
 const scene = (prefix, n, label, text) => ({label, text, wide:`/previews/${prefix}-wide-${n}.webp`, tall:`/previews/${prefix}-tall-${n}.webp`});
 const walkScenes = {
   'countryside-max': [
-    {label:'Living room', wide:'/previews/countryside-max-wide-1.webp', tall:'/previews/countryside-max-story-1.webp'},
-    {label:'Kitchen', wide:'/previews/countryside-max-wide-2.webp', tall:'/previews/countryside-max-story-2.webp',
-      text:'A fitted kitchen with a marble splashback, a hob and a built-in oven.'},
-    {label:'Bedrooms', wide:'/previews/countryside-max-wide-3.webp', tall:'/previews/countryside-max-story-3.webp',
-      text:'Three bedrooms with comfortable beds, warm lighting and room to unpack.'},
-    {label:'Bathrooms', wide:'/previews/countryside-max-wide-4.webp', tall:'/previews/countryside-max-story-4.webp',
-      text:'Marble-finish bathrooms with walk-in showers and lit mirrors.'}
+    scene('countryside-max',3,'Living room'),
+    scene('countryside-max',2,'Kitchen','A fitted kitchen with a gas hob, a built-in oven and microwave, and plenty of cupboards.'),
+    scene('countryside-max',1,'Bedrooms','Three bedrooms with 5×6 beds, air conditioning and soft lighting.'),
+    scene('countryside-max',5,'TV and desk','Each bedroom has a 55-inch smart TV and a desk with an office chair.'),
+    scene('countryside-max',9,'Lounge','An open lounge by the stairs, with a swing chair and lounge chairs.'),
+    scene('countryside-max',7,'Bathrooms','Marble-tiled bathrooms with lit mirrors.')
   ],
   'derry-max': [
     scene('derry-max',1,'Living room'),
-    scene('derry-max',2,'Kitchen','A full kitchen with a gas hob, a built-in oven and microwave, and plenty of cupboards.'),
-    scene('derry-max',9,'Bedrooms','Bedrooms with 5×6 beds, air conditioning and soft lighting.'),
+    scene('derry-max',2,'Kitchen','A fitted kitchen along the hallway, with a built-in oven and microwave.'),
+    scene('derry-max',3,'Bedrooms','Bedrooms with 5×6 beds, air conditioning and soft lighting.'),
     scene('derry-max',11,'Work desks','Each bedroom has a 55-inch smart TV and a desk with an office chair.'),
     scene('derry-max',13,'Studio','The studio bedroom joins the apartment through a connecting door.'),
     scene('derry-max',12,'Balcony','A quiet balcony with two chairs and a side table.'),
-    scene('derry-max',6,'Bathrooms','Marble-tiled bathrooms with glass showers and lit mirrors.')
+    scene('derry-max',15,'Bathrooms','Marble-tiled bathrooms with glass showers.')
   ],
   'derry': [
     scene('derry-max',1,'Living room'),
-    scene('derry-max',2,'Kitchen','A full kitchen with a gas hob, a built-in oven and microwave, and plenty of cupboards.'),
-    scene('derry-max',9,'Bedrooms','Two bedrooms with 5×6 beds, air conditioning and soft lighting.'),
+    scene('derry-max',2,'Kitchen','A fitted kitchen along the hallway, with a built-in oven and microwave.'),
+    scene('derry-max',3,'Bedrooms','Two bedrooms with 5×6 beds, air conditioning and soft lighting.'),
     scene('derry-max',11,'Work desk','A 55-inch smart TV and a desk with an office chair.'),
     scene('derry-max',12,'Balcony','A quiet balcony with two chairs and a side table.'),
-    scene('derry-max',6,'Bathroom','A marble-tiled bathroom with a glass shower and a lit mirror.')
+    scene('derry-max',15,'Bathroom','A marble-tiled bathroom with a glass shower.')
   ],
   'derry-studio': [
     scene('derry-max',13,'Bedroom'),
@@ -617,13 +616,10 @@ const walkScenes = {
     scene('streamwood-max',9,'Bathroom','A marble-tiled bathroom with a glass shower and a lit mirror.')
   ],
   'plydon-hills': [
-    {label:'Bedroom', wide:'/previews/plydon-hills-wide-1.webp', tall:'/previews/plydon-hills-tall-1.webp'},
-    {label:'TV wall', wide:'/previews/plydon-hills-wide-2.webp', tall:'/previews/plydon-hills-tall-2.webp',
-      text:'A wall-mounted TV with warm accent lighting, a shelf and air conditioning.'},
-    {label:'Kitchenette', wide:'/previews/plydon-hills-wide-3.webp', tall:'/previews/plydon-hills-tall-3.webp',
-      text:'A kitchenette with a sink, a hob and storage cupboards.'},
-    {label:'Bathroom', wide:'/previews/plydon-hills-wide-4.webp', tall:'/previews/plydon-hills-tall-4.webp',
-      text:'A marble-tiled bathroom with a shower.'}
+    scene('plydon-hills',1,'Bedroom'),
+    scene('plydon-hills',2,'Bed and TV','A 5×6 bed facing a wall-mounted smart TV.'),
+    scene('plydon-hills',3,'TV wall','A 55-inch smart TV with warm accent lighting and a shelf.'),
+    scene('plydon-hills',4,'Bathroom','A marble-tiled bathroom with a shower.')
   ]
 };
 const scenesFor = room => walkScenes[room.id] ?? (room.photo ? [{label:'Inside', tall:room.photo}] : []);

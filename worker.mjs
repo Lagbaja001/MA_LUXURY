@@ -286,10 +286,11 @@ const dmax = n => `/previews/derry-max-photo-${n}.webp`;
 const wmax = n => `/previews/westmont-max-photo-${n}.webp`;
 const smax = n => `/previews/streamwood-max-photo-${n}.webp`;
 const sharedPhotos = {
-  // Darien: 02 kitchen, 09–10 bedrooms, 11 desk, 12 balcony, 06–08 bathrooms; studio 13 bed, 14 desk, 03–04 bed and TV, 15 bathroom
-  'derry-max': {photo:'/previews/derry-max.jpg', gallery:['02','09','10','11','12','13','14','03','04','06','07','08','15'].map(dmax)},
-  derry: {photo:'/previews/derry-max.jpg', gallery:['02','09','10','11','12','06','07','08'].map(dmax)},
-  'derry-studio': {photo:dmax('13'), gallery:['14','03','04','15'].map(dmax)},
+  // Darien (all from the price-list posters): 01 living room, 02 hallway and kitchen, 03 and 09–10 bedrooms, 11 desk, 12 balcony;
+  // studio 13 bed, 14 desk, 15 bathroom
+  'derry-max': {photo:'/previews/derry-max.jpg', gallery:['02','03','09','10','11','12','13','14','15'].map(dmax)},
+  derry: {photo:'/previews/derry-max.jpg', gallery:['02','03','09','10','11','12','15'].map(dmax)},
+  'derry-studio': {photo:dmax('13'), gallery:['14','15'].map(dmax)},
   // Westmont: 01 TV and fireplace, 02 lounge, 03 kitchen, 04–05 bedrooms; studio 06 bed, 07 kitchenette, 08 bathroom
   westmont: {photo:wmax('02'), gallery:['/previews/westmont-max.jpg', wmax('03'), wmax('04'), wmax('05')]},
   'westmont-studio': {photo:wmax('06'), gallery:[wmax('07'), wmax('08')]},
