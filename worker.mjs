@@ -124,8 +124,22 @@ const occupying = "status IN ('pending','confirmed','checked_in','blocked')";
 const activeStay = "status IN ('confirmed','checked_in')";
 // An unpaid request holds its dates for 2 hours, then is released automatically.
 const holdMs = 2*60*60*1000;
-const expireHolds = stmt => stmt(`UPDATE bookings SET status='cancelled', expired_at=?
-  WHERE status='pending' AND hold_until IS NOT NULL AND hold_until<=?`,new Date().toISOString(),new Date().toISOString()).run();
+async function expireHolds(stmt, env) {
+  const now = new Date().toISOString();
+  await stmt(`UPDATE bookings SET status='cancelled', expired_at=?
+    WHERE status='pending' AND hold_until IS NOT NULL AND hold_until<=?`,now,now).run();
+  // An extension still unpaid when its hold ends: the checkout and the price go back to what they were.
+  if (!await stmt('SELECT 1 FROM stay_extensions WHERE hold_until<=? LIMIT 1',now).first()) return;
+  const unpaid = `SELECT e.booking FROM stay_extensions e JOIN bookings b ON b.id=e.booking JOIN booking_prices p ON p.booking=e.booking
+    WHERE e.hold_until<=? AND b.status IN ('confirmed','checked_in')
+    AND p.total_kobo > COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=e.booking),0)`;
+  await env.DB.batch([
+    stmt(`UPDATE bookings SET departure=(SELECT previous_departure FROM stay_extensions WHERE booking=bookings.id) WHERE id IN (${unpaid})`,now),
+    stmt(`UPDATE booking_prices SET total_kobo=total_kobo-(SELECT extra_kobo FROM stay_extensions WHERE booking=booking_prices.booking),
+      priced_through=(SELECT previous_priced_through FROM stay_extensions WHERE booking=booking_prices.booking) WHERE booking IN (${unpaid})`,now),
+    stmt('DELETE FROM stay_extensions WHERE hold_until<=?',now)
+  ]);
+}
 const ownerActions = {
   'check-in': {status:'checked_in', condition:"status='confirmed' AND arrival<=? AND departure>?"},
   'check-out': {status:'checked_out', condition:"status='checked_in' AND departure<=?"},
@@ -398,15 +412,17 @@ async function settleBachsCheckout(env, stmt, checkoutId) {
     stmt(`UPDATE bookings SET status='confirmed' WHERE id=? AND status='pending'
       AND COALESCE((SELECT total_kobo FROM booking_prices WHERE booking=?),0)
         <= COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=?),0)`, row.booking, row.booking, row.booking),
-    stmt("UPDATE bachs_checkouts SET status='paid', payment_id=? WHERE checkout_id=?", paymentId, checkoutId)
+    stmt("UPDATE bachs_checkouts SET status='paid', payment_id=? WHERE checkout_id=?", paymentId, checkoutId),
+    stmt(`DELETE FROM stay_extensions WHERE booking=? AND (SELECT total_kobo FROM booking_prices WHERE booking=?)
+      <= COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=?),0)`, row.booking, row.booking, row.booking)
   ]);
   // Only the first time this payment is recorded (the webhook and the guest's return can both arrive).
   if (recorded.meta.changes) {
     try { await emailReceipt(env, stmt, transaction); } catch (error) { console.error('Receipt email failed', error); }
     await whatsappReceiptFor(env, stmt, transaction);
   }
-  const booking = await stmt('SELECT status FROM bookings WHERE id=?', row.booking).first();
-  return {paid:true, confirmed:booking?.status==='confirmed', booking:row.booking};
+  const booking = await stmt('SELECT status,departure FROM bookings WHERE id=?', row.booking).first();
+  return {paid:true, confirmed:booking?.status==='confirmed', booking:row.booking, departure:booking?.departure};
 }
 /* ── Payment receipts: emailed to the guest whenever a stay payment is recorded (online or by the owner) ── */
 const BUSINESS = {name:'M.A Luxury Apartments', email:'maluxuryapartment@gmail.com', phone:'+234 816 129 8750', address:'11, Asenuga Street Opebi Ikeja, Lagos, Nigeria.'};
@@ -658,7 +674,7 @@ async function api(request, env, url) {
     }), ...(await all(partnerSelect+' WHERE p.published=1 ORDER BY p.name')).map(partnerRoom)],
     legacyRooms,today:today(),demo:true
   });
-  if (path !== '/api/session') await expireHolds(stmt);
+  if (path !== '/api/session') await expireHolds(stmt, env);
   if (get && path === '/api/availability') {
     const room = await roomFor(stmt,url.searchParams.get('room'),true);
     if (room.retired) fail('This apartment is no longer offered.',410);
@@ -746,11 +762,14 @@ async function api(request, env, url) {
     if (!user) fail('Sign in to pay for your booking.',401);
     if (user.role!=='guest') fail('Guest account required.',403);
     if (!env.BACHS_SECRET_KEY) fail('Online payment isn’t switched on yet. Please contact MA Luxury to pay.',503);
-    await expireHolds(stmt);
-    const booking = typeof data.booking==='string' ? await stmt(`SELECT b.id,b.room,b.arrival,b.departure,q.total_kobo,
+    await expireHolds(stmt, env);
+    const booking = typeof data.booking==='string' ? await stmt(`SELECT b.id,b.room,b.arrival,b.departure,b.status,q.total_kobo,
         COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
       FROM bookings b LEFT JOIN booking_prices q ON q.booking=b.id
-      WHERE b.id=? AND b.account=? AND b.status='pending' AND b.departure>?`, data.booking, user.id, today()).first() : null;
+      WHERE b.id=? AND b.account=? AND b.departure>? AND (b.status='pending' OR (b.status IN ('confirmed','checked_in')
+        AND EXISTS (SELECT 1 FROM stay_extensions e WHERE e.booking=b.id AND e.hold_until>?)))`,
+      data.booking, user.id, today(), new Date().toISOString()).first() : null;
+    const extension = booking && booking.status!=='pending';
     if (!booking) fail('This booking can’t be paid online now. It may already be paid, or its 2-hour hold has ended.',409);
     const due = (booking.total_kobo ?? 0) - booking.paid_kobo;
     if (!booking.total_kobo || due < 10000) fail('Please contact MA Luxury to pay for this booking.',409);
@@ -763,9 +782,10 @@ async function api(request, env, url) {
     const session = await bachs(env, 'POST', '/v1/checkout-sessions', {
       pricing:{currency:'NGN', amount:nairaString(due), price_type:'fixed'},
       customer:{email:user.email},
-      success_url:`${SITE}/account`, cancel_url:`${SITE}/account`,
+      // An extension is paid from room services (the QR code), so the guest goes back there.
+      success_url:`${SITE}/${extension ? 'services' : 'account'}`, cancel_url:`${SITE}/${extension ? 'services' : 'account'}`,
       reference, expires_in_minutes:60, payment_method_types:['NGN_CARD','NGN_BANK_TRANSFER'],
-      metadata:{booking:booking.id, apartment:room?.name ?? booking.room, arrival:booking.arrival, departure:booking.departure}
+      metadata:{booking:booking.id, apartment:room?.name ?? booking.room, arrival:booking.arrival, departure:booking.departure, ...(extension ? {extension:'yes'} : {})}
     }, reference);
     if (typeof session.checkout_url!=='string' || !/^https:\/\//.test(session.checkout_url) || typeof session.checkout_id!=='string') {
       console.error('Bachs checkout response without a URL', JSON.stringify(session).slice(0,500));
@@ -777,6 +797,7 @@ async function api(request, env, url) {
     // Keep the dates while the guest pays: a bank transfer can take a while to arrive.
     const holdTo = new Date(Math.max(Date.now()+90*60000, Date.parse(expires)+30*60000 || 0)).toISOString();
     await stmt("UPDATE bookings SET hold_until=? WHERE id=? AND status='pending' AND hold_until<?", holdTo, booking.id, holdTo).run();
+    await stmt('UPDATE stay_extensions SET hold_until=? WHERE booking=? AND hold_until<?', holdTo, booking.id, holdTo).run();
     return json({url:session.checkout_url});
   }
   if (!get && path==='/api/pay-check') {
@@ -786,7 +807,7 @@ async function api(request, env, url) {
       'SELECT c.checkout_id FROM bachs_checkouts c JOIN bookings b ON b.id=c.booking WHERE c.checkout_id=? AND b.account=?', data.checkout, user.id).first();
     if (!mine) fail('Payment not found.',404);
     const result = await settleBachsCheckout(env, stmt, data.checkout);
-    return json({paid:result.paid, confirmed:Boolean(result.confirmed), status:result.status ?? null});
+    return json({paid:result.paid, confirmed:Boolean(result.confirmed), status:result.status ?? null, departure:result.departure ?? null});
   }
   if (!get && path==='/api/password-reset') {
     const password = passwordValue(data.password);
@@ -1093,6 +1114,7 @@ async function api(request, env, url) {
         stmt(`DELETE FROM booking_identity WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM booking_prices WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM bachs_checkouts WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM stay_extensions WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM stay_transactions WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM caution_fees WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM bookings WHERE id ${where}`, ...ids)
@@ -1252,7 +1274,10 @@ async function api(request, env, url) {
       additionalGuests:await all('SELECT booking,person,guest_name,id_type FROM additional_booking_guests ORDER BY booking,person')
     });
     return json({
-      bookings:await all('SELECT b.id,b.room,b.arrival,b.departure,b.status,b.hold_until,b.expired_at,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,i.guest_name,i.booked_for,i.guest_count,q.total_kobo AS quoted_kobo,q.priced_through FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC',user.id),
+      bookings:await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,b.hold_until,b.expired_at,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,i.guest_name,i.booked_for,i.guest_count,q.total_kobo AS quoted_kobo,q.priced_through,
+        e.hold_until AS extension_hold,e.previous_departure AS extension_from,COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
+        FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id
+        LEFT JOIN stay_extensions e ON e.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC`,user.id),
       reports:await all('SELECT r.id,r.room,r.category,r.details,r.status,r.created,p.name AS roomName FROM reports r LEFT JOIN partner_listings p ON p.id=r.room WHERE r.account=? ORDER BY r.created DESC',user.id),
       partnerRooms:user.role==='staff' ? await operationalRooms() : []
     });
@@ -1304,12 +1329,20 @@ async function api(request, env, url) {
       (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying} AND id<>? AND arrival<=? AND (departure>? OR (departure=? AND status<>'blocked')))`,
       data.departure,booking.id,booking.departure,...conflicts,booking.id,data.departure,booking.departure,booking.departure);
     const extra = quoteStay(room,booking.departure,data.departure);
+    // The extra nights are held for 2 hours: the guest pays for them online, or the checkout goes back (expireHolds).
     const result = extra ? (await env.DB.batch([update,stmt(
       `UPDATE booking_prices SET total_kobo=total_kobo+?,priced_through=? WHERE booking=? AND priced_through=?
        AND EXISTS (SELECT 1 FROM bookings WHERE id=? AND departure=?)`,
-      extra.totalKobo,data.departure,booking.id,booking.departure,booking.id,data.departure)]))[0] : await update.run();
+      extra.totalKobo,data.departure,booking.id,booking.departure,booking.id,data.departure),
+      stmt(`INSERT INTO stay_extensions (booking,previous_departure,previous_priced_through,extra_kobo,hold_until,created)
+        SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM booking_prices WHERE booking=? AND priced_through=?)
+        ON CONFLICT(booking) DO UPDATE SET extra_kobo=extra_kobo+excluded.extra_kobo, hold_until=excluded.hold_until`,
+        booking.id,booking.departure,booking.departure,extra.totalKobo,new Date(Date.now()+holdMs).toISOString(),new Date().toISOString(),booking.id,data.departure)
+    ]))[0] : await update.run();
     if (!result.meta.changes) fail('These dates are unavailable or your booking has changed.',409);
-    return json({id:booking.id});
+    const due = await stmt(`SELECT q.total_kobo - COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=q.booking),0) AS kobo
+      FROM booking_prices q WHERE q.booking=?`,booking.id).first();
+    return json({id:booking.id, due:Math.max(0,due?.kobo ?? 0)});
   }
   if (!get && path === '/api/reports') {
     if (!categories[user.role]?.includes(data.category)) fail('Select a valid category.');

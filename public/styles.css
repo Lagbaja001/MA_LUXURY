@@ -1550,3 +1550,8 @@ body:has(.ready) .site-footer { margin-top: 0; }
 @media (prefers-reduced-motion: reduce) {
   .install-sheet { transition: none; }
 }
+
+/* Extend your stay: price of the extra nights under the date */
+.extend-quote { margin: -2px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--ink); }
+.extend-quote:empty { display: none; }
+.extension-due .stay-hold { margin-bottom: 12px; }

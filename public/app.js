@@ -1199,13 +1199,18 @@ function stayCard(b) {
       ${money.length ? `<dl class="stay-money">${money.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''}
       ${b.feeReason ? `<p class="stay-note">${esc(b.feeReason)}</p>` : ''}
       ${b.status==='pending' ? `<p class="stay-hold">${b.hold_until ? `Pay by <strong>${esc(holdLabel(b.hold_until))}</strong> to keep these dates.` : 'Full payment confirms this booking.'} Unpaid requests are released after 2 hours.</p>` : ''}
+      ${extensionNote(b)}
       ${payButton(b)}
       ${active ? `<div class="stay-actions"><a class="button small" href="/room/${esc(b.room)}">Room services</a></div>` : ''}
     </div>
   </article>`;
 }
-// Amount still to pay on a held booking, in kobo (0 when nothing can be paid online).
-const amountDue = b => b.status==='pending' && b.quoted_kobo && b.departure>today ? Math.max(0, b.quoted_kobo - (b.net_kobo ?? 0)) : 0;
+// Amount still to pay on a held booking or an unpaid extension, in kobo (0 when nothing can be paid online).
+const extensionHeld = b => Boolean(b.extension_hold) && b.extension_hold > new Date().toISOString() && ['confirmed','checked_in'].includes(b.status);
+const amountDue = b => (b.status==='pending' || extensionHeld(b)) && b.quoted_kobo && b.departure>today
+  ? Math.max(0, b.quoted_kobo - (b.net_kobo ?? b.paid_kobo ?? 0)) : 0;
+const extensionNote = b => extensionHeld(b) && amountDue(b)
+  ? `<p class="stay-hold">Your new checkout, ${esc(shortDate.format(new Date(b.departure)))}, is held until <strong>${esc(holdLabel(b.extension_hold))}</strong>. Pay before then to keep it, or your checkout goes back to ${esc(shortDate.format(new Date(b.extension_from)))}.</p>` : '';
 const payButton = b => amountDue(b) >= 10000
   ? `<div class="stay-actions pay-actions"><button type="button" class="pay-button" data-pay="${esc(b.id)}">Pay ${esc(naira(amountDue(b)))} now</button>
       <small>Card or bank transfer, on our secure payment page.</small></div>` : '';
@@ -1295,6 +1300,18 @@ async function services(preferRoom='', feedback='') {
     wire('svc-auth', async values => { await api('login',values); location.reload(); });
     return;
   }
+  // Back from paying for an extension: ask the server to check the payment with Bachs.
+  const checkout = params.get('checkout_id');
+  if (checkout) {
+    history.replaceState(null,'','/services');
+    params.delete('checkout_id');
+    try {
+      const result = await api('pay-check',{checkout});
+      feedback = result.paid
+        ? `Payment received. Your stay now ends ${shortDate.format(new Date(result.departure))}. Your receipt is on its way by email.`
+        : 'We’re waiting for your payment to arrive. Bank transfers can take a few minutes; your new checkout is kept while it does.';
+    } catch (error) { feedback = error.message; }
+  }
   const data = await api('dashboard');
   const active = data.bookings.filter(b=>isConfirmedStay(b) && b.arrival<=today && b.departure>=today);
   if (!active.length) {
@@ -1314,13 +1331,29 @@ async function services(preferRoom='', feedback='') {
   main.innerHTML = `${servicesBar()}<section class="frame room-page">${serviceHero(room,'Room services',name,room?.type ? typeLabel(room.type) : '')}
     ${active.length>1 ? `<div class="segmented room-switch" role="group" aria-label="Your apartments">${active.map(b=>`<button type="button" data-stay="${esc(b.id)}" aria-pressed="${b.id===stay.id}">${esc(b.roomName ?? roomName(b.room))}</button>`).join('')}</div>` : ''}
     <div class="room-stay"><div><span>Your stay</span><strong>${esc(dayMonth.format(new Date(stay.arrival)))} – ${esc(dayMonth.format(new Date(stay.departure)))}</strong><small>${plural(nightsBetween(stay.arrival,stay.departure),'night')}</small></div><div><span>Checkout</span><strong>${esc(shortDate.format(new Date(stay.departure)))}</strong><small>By 2 p.m.</small></div></div>
-    <section class="panel">${panelHead('Extend your stay')}<p class="panel-note">Pick a later checkout. We’ll check the apartment is free first.</p>${form('extend',input('New checkout','departure','date',`min="${esc(addDays(stay.departure,1))}" value="${esc(addDays(stay.departure,1))}"`),'Extend stay')}</section>
+    ${amountDue(stay) ? `<section class="panel extension-due">${panelHead('Pay for your extra nights')}${extensionNote(stay)}${payButton(stay)}</section>` : ''}
+    <section class="panel">${panelHead('Extend your stay')}<p class="panel-note">Pick a later checkout, then pay for the extra nights online. We’ll check the apartment is free first.</p>${form('extend',input('New checkout','departure','date',`min="${esc(addDays(stay.departure,1))}" value="${esc(addDays(stay.departure,1))}"`)+'<p class="extend-quote" aria-live="polite"></p>','Continue to payment')}</section>
     <section class="panel">${panelHead('Report an issue')}<p class="panel-note">Something not working in ${esc(name)}? It goes straight to management.</p>${form('report',reportFields('guest'),'Send report')}
       ${mine.length ? `<h3 class="sub-head">Your reports</h3><ul class="list room-reports">${mine.map(r=>`<li><div class="reservation-row"><strong>${esc(r.category)}</strong><span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></div><p>${esc(r.details)}</p></li>`).join('')}</ul>` : ''}</section>
   </section>`;
   wireLogout();
   for (const button of main.querySelectorAll('[data-stay]')) button.onclick = ()=>{ servicesStay = button.dataset.stay; services(preferRoom); };
-  wire('extend', async values => { await api('extend',{...values,id:stay.id,room:stay.room}); await services(preferRoom,'Checkout updated.'); });
+  wirePayButtons();
+  // Show what the extra nights cost as the guest picks a date.
+  const extendForm = document.getElementById('extend');
+  const showQuote = () => {
+    const quote = room && quoteStay(room, stay.departure, extendForm.departure.value);
+    extendForm.querySelector('.extend-quote').textContent = quote ? `${plural(nightsBetween(stay.departure, extendForm.departure.value),'extra night')} · ${naira(quote.totalKobo)}` : '';
+  };
+  extendForm.departure.addEventListener('input', showQuote);
+  showQuote();
+  wire('extend', async (values, status) => {
+    const result = await api('extend',{...values,id:stay.id,room:stay.room});
+    if (result.due < 10000) return services(preferRoom,'Checkout updated.');
+    status.textContent = 'Opening secure payment…';
+    try { location.href = (await api('pay',{booking:stay.id})).url; }
+    catch (error) { await services(preferRoom); toast(error.message, true); }
+  });
   wire('report', async values => { await api('reports',{...values,room:stay.room}); await services(preferRoom,'Report sent to management.'); });
   toast(feedback);
 }
