@@ -2054,7 +2054,7 @@ function transactionForm(bookings) {
 const paymentMethodLabels = {bank_transfer:'Bank transfer', pos:'POS', card:'Card', cash:'Cash', online:'Paid online'};
 function receiptPanel() {
   return `<section class="panel receipt-panel">${panelHead('Guest receipts')}
-    <p class="muted">Every payment — online or recorded here — emails the guest a receipt. Send it on WhatsApp too from “Receipts to send on WhatsApp” above, or from the guest’s payments. Send yourself a sample to see the email: a two-bedroom apartment for 3 nights.</p>
+    <p class="muted">Every payment — online or recorded here — emails the guest a receipt. Send it on WhatsApp as a PDF from “Receipts to send on WhatsApp” above, or from the guest’s payments. Send yourself a sample to see the email: a two-bedroom apartment for 3 nights.</p>
     ${form('receipt-sample',`${input('Send to (separate addresses with commas)','email','text','inputmode="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" maxlength="400"')}
       <label><span>Guest name <span class="muted">(optional)</span></span><input name="name" maxlength="80" placeholder="Sample Guest"></label>`,'Send sample receipt')}
   </section>`;
@@ -2068,20 +2068,56 @@ function customerLedger(transactions,bookings) {
       <p>${dateLabel.format(new Date(item.paid_on))} · ${esc(booking?.roomName ?? roomName(booking?.room))}${payment && paymentMethodLabels[item.method] ? ' · '+paymentMethodLabels[item.method] : ''}</p><small>${esc(item.reference)}</small>
       ${payment ? `<div class="receipt-row"><small>${item.receipt_sent ? `${icon.check} Receipt emailed ${dateLabel.format(new Date(item.receipt_sent))}` : 'No receipt sent yet'}</small>
         <button type="button" class="outline small" data-receipt="${esc(item.id)}">${item.receipt_sent ? 'Send again' : 'Email receipt'}</button></div>
-      ${item.whatsappUrl ? whatsappRow(item) : ''}` : ''}</li>`;
+      ${whatsappRow(item)}` : ''}</li>`;
   }).join('')}</ul>`;
 }
-// WhatsApp receipts go from MA Luxury's own WhatsApp: the button opens the guest's chat with the receipt typed out.
+// Receipts go to guests on WhatsApp as a PDF of the emailed receipt, from MA Luxury's own WhatsApp: the first tap
+// makes the PDF, the second opens Share (choose WhatsApp, then the guest). Two taps because phones only open
+// Share straight from a tap, not after the PDF has been made.
 function whatsappRow(item) {
   const status = item.whatsapp_sent ? `${icon.check} Sent on WhatsApp ${dateLabel.format(new Date(item.whatsapp_sent))}`
-    : item.whatsapp ? `Not sent on WhatsApp yet · +${esc(item.whatsapp)}` : 'No WhatsApp number on this booking';
+    : item.whatsapp ? `Not sent on WhatsApp yet · +${esc(item.whatsapp)}` : 'Not sent on WhatsApp yet · no number on this booking';
   return `<div class="receipt-row"><small>${status}</small>
-    <a class="button outline small" href="${esc(item.whatsappUrl)}" target="_blank" rel="noopener" data-whatsapp-sent="${esc(item.id)}">${item.whatsapp_sent ? 'WhatsApp again' : 'WhatsApp receipt'}</a></div>`;
+    <button type="button" class="outline small" data-whatsapp-pdf="${esc(item.id)}">${item.whatsapp_sent ? 'Send PDF again' : 'Send PDF on WhatsApp'}</button></div>`;
+}
+const loadScript = src => new Promise((resolve,reject)=>{
+  if (document.querySelector(`script[src="${src}"]`)) return resolve();
+  const script = Object.assign(document.createElement('script'),{src,onload:resolve,onerror:()=>reject(Error('The PDF maker didn’t load. Check your connection and try again.'))});
+  document.head.appendChild(script);
+});
+// The emailed receipt, drawn exactly as guests see it, as a one-page PDF.
+async function receiptPdf(transaction) {
+  await Promise.all([loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'),
+    loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')]);
+  const {html, number, whatsapp} = await api('receipt-document?transaction='+encodeURIComponent(transaction));
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden','true');
+  frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:600px;height:1400px;border:0';
+  document.body.appendChild(frame);
+  try {
+    // Drawn with the receipt's fallback fonts (Helvetica, Arial, Georgia): with the downloaded Roboto, the PDF maker
+    // spaces bold words wrongly ("3 Dec2026").
+    await new Promise(resolve=>{ frame.onload = resolve; frame.srcdoc = html.replace(/<link[^>]+fonts\.googleapis\.com[^>]*>/g,'').replace(/Roboto,|'Noto Serif','Droid Serif',/g,''); });
+    const page = frame.contentDocument;
+    await page.fonts?.ready;
+    await Promise.all([...page.images].map(image=>image.complete ? null : new Promise(done=>{ image.onload = image.onerror = done; })));
+    const height = page.documentElement.scrollHeight;
+    frame.style.height = height+'px';
+    const canvas = await window.html2canvas(page.documentElement,{scale:2,useCORS:true,backgroundColor:'#f6f5f0',width:600,height,windowWidth:600,windowHeight:height});
+    const pdf = new window.jspdf.jsPDF({unit:'px',format:[600,height],orientation:'portrait',hotfixes:['px_scaling']});
+    pdf.addImage(canvas.toDataURL('image/jpeg',0.92),'JPEG',0,0,600,height);
+    return {file:new File([pdf.output('blob')],`MA Luxury receipt ${number}.pdf`,{type:'application/pdf'}),whatsapp};
+  } finally { frame.remove(); }
+}
+function downloadFile(file) {
+  const link = Object.assign(document.createElement('a'),{href:URL.createObjectURL(file),download:file.name});
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }
 function whatsappQueue(items) {
   if (!items?.length) return '';
   return `<section class="panel">${panelHead('Receipts to send on WhatsApp')}
-    <p class="muted">Payments from the last 7 days. Tap a button to open WhatsApp with the receipt written out, then press send.</p>
+    <p class="muted">Payments from the last 7 days. Tap Send PDF on WhatsApp to make the receipt PDF, then Share PDF, choose WhatsApp and the guest.</p>
     <ul class="list">${items.map(item=>`<li><div class="reservation-row"><strong>${esc(item.guest_name || item.email)}</strong><strong>${esc(naira(item.amount_kobo))}</strong></div>
       <p>${dateLabel.format(new Date(item.paid_on))}${paymentMethodLabels[item.method] ? ' · '+paymentMethodLabels[item.method] : ''}</p>
       ${whatsappRow(item)}</li>`).join('')}</ul></section>`;
@@ -2148,11 +2184,35 @@ async function finance(feedback='') {
     try { const {email, whatsapp} = await api('receipt-send',{transaction:button.dataset.receipt}); await finance(`Receipt emailed to ${email}.${whatsapp ? ` Sent on WhatsApp to +${whatsapp}.` : ''}`); }
     catch (error) { button.disabled = false; toast(error.message,true); }
   });
-  for (const link of main.querySelectorAll('[data-whatsapp-sent]')) link.addEventListener('click',()=>{
-    api('receipt-whatsapp-sent',{transaction:link.dataset.whatsappSent}).then(()=>{
-      const note = link.closest('.receipt-row')?.querySelector('small');
-      if (note) note.textContent = 'Opened in WhatsApp. Press send there.';
-    }).catch(()=>{});
+  const pdfs = new Map();
+  for (const button of main.querySelectorAll('[data-whatsapp-pdf]')) button.addEventListener('click',async()=>{
+    const id = button.dataset.whatsappPdf;
+    const note = button.closest('.receipt-row')?.querySelector('small');
+    const ready = pdfs.get(id);
+    if (!ready) {
+      const label = button.textContent;
+      button.disabled = true;
+      button.textContent = 'Making PDF…';
+      try {
+        pdfs.set(id,await receiptPdf(id));
+        button.textContent = 'Share PDF';
+        if (note) note.textContent = 'PDF ready. Tap Share PDF, choose WhatsApp, then the guest.';
+      } catch (error) { button.textContent = label; toast(error.message,true); }
+      finally { button.disabled = false; }
+      return;
+    }
+    // Phones (and Macs) share the file straight to WhatsApp; elsewhere it downloads and the guest's chat opens to attach it.
+    if (navigator.canShare?.({files:[ready.file]})) {
+      try { await navigator.share({files:[ready.file]}); }
+      catch (error) { if (error.name==='AbortError') return; downloadFile(ready.file); toast('Sharing didn’t work here, so the PDF was downloaded. Attach it in WhatsApp.',true); }
+    } else {
+      downloadFile(ready.file);
+      if (ready.whatsapp) window.open('https://wa.me/'+ready.whatsapp,'_blank','noopener');
+      toast(ready.whatsapp ? 'PDF downloaded. Attach it in the WhatsApp chat that opened.' : 'PDF downloaded. Attach it in the guest’s WhatsApp chat.');
+    }
+    await api('receipt-whatsapp-sent',{transaction:id}).catch(()=>{});
+    if (note) note.innerHTML = `${icon.check} Sent on WhatsApp ${esc(dateLabel.format(new Date()))}`;
+    button.textContent = 'Send PDF again';
   });
   wire('loyalty-rules',async values=>{
     await api('loyalty-rules',values);

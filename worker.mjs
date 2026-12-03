@@ -1,7 +1,7 @@
 import {quoteStay} from './pricing.js';
 import { apartmentTypes, legacyRooms, rooms } from './rooms.mjs';
 import { assets, media, qrMatrix } from './assets.mjs';
-import { receiptFromLink, whatsappChatLink, whatsappNumber, whatsappReceipt } from './whatsapp.mjs';
+import { receiptFromLink, whatsappNumber, whatsappReceipt } from './whatsapp.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), {status}); };
@@ -540,11 +540,6 @@ async function whatsappReceiptFor(env, stmt, transactionId, resend = false) {
     return receipt ? await whatsappReceipt(env, receipt, transactionId, {resend, money:receiptMoney, day:receiptDay}) : null;
   } catch (error) { console.error('WhatsApp receipt failed', error); return null; }
 }
-// The owner's one-tap WhatsApp message for a payment (whatsapp.mjs), or null for a refund or unknown payment.
-async function whatsappChatFor(env, stmt, transactionId) {
-  const receipt = await receiptFor(stmt, transactionId).catch(() => null);
-  return receipt ? whatsappChatLink(env, receipt, transactionId, {money:receiptMoney, day:receiptDay, site:SITE, business:BUSINESS.name}) : null;
-}
 // "View receipt" in the WhatsApp message: the emailed receipt as a page the guest can save as a PDF.
 async function receiptPage(env, link) {
   const stmt = (sql, ...args) => env.DB.prepare(sql).bind(...args);
@@ -1010,12 +1005,10 @@ async function api(request, env, url) {
       (SELECT whatsapp FROM booking_identity WHERE booking=t.booking) AS whatsapp
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking
       WHERE b.account=? AND t.paid_on BETWEEN ? AND ? ORDER BY t.paid_on DESC,t.created DESC`,customer.id,start,end) : [];
-    for (const item of transactions) if (item.kind==='payment') item.whatsappUrl = await whatsappChatFor(env, stmt, item.id);
     // Payments from the last 7 days whose receipt hasn't gone out on WhatsApp yet (online ones arrive unattended).
     const toWhatsapp = customer ? [] : await all(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,a.email,a.id AS account,i.guest_name,i.whatsapp
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id
       WHERE t.kind='payment' AND t.whatsapp_sent IS NULL AND t.created>? ORDER BY t.created DESC LIMIT 20`,new Date(Date.now()-7*86400000).toISOString());
-    for (const item of toWhatsapp) item.whatsappUrl = await whatsappChatFor(env, stmt, item.id);
     return json({customers:customer?[]:summaries,customer,rules,days,bookings,transactions,toWhatsapp,start,end});
   }
   if (!get && path==='/api/stay-transaction') {
@@ -1060,7 +1053,14 @@ async function api(request, env, url) {
     }
     return json({confirmed, receipt, whatsapp},201);
   }
-  // The owner tapped "WhatsApp receipt": noted so the payment leaves the "to send" list.
+  // The emailed receipt, for the owner's browser to turn into the PDF sent on WhatsApp (app.js receiptPdf).
+  if (get && path==='/api/receipt-document') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    const receipt = await receiptFor(stmt, String(url.searchParams.get('transaction') ?? ''));
+    if (!receipt) fail('Receipts are made for payments only.',404);
+    return json({html:receiptEmail(receipt)[2], number:receipt.number, guestName:receipt.guestName, whatsapp:receipt.guestWhatsapp});
+  }
+  // The owner sent the receipt PDF on WhatsApp: noted so the payment leaves the "to send" list.
   if (!get && path==='/api/receipt-whatsapp-sent') {
     if (user.role!=='owner') fail('Owner access required.',403);
     if (typeof data.transaction!=='string') fail('Choose a payment.');

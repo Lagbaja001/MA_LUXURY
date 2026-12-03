@@ -22,19 +22,6 @@ export function whatsappNumber(input) {
 
 const linkSecret = env => env.RECEIPT_LINK_SECRET || env.MIS_WHATSAPP_KEY || '';
 
-/**
- * "WhatsApp receipt" on the owner's finance page: opens WhatsApp (app or web) on the guest's chat with
- * the receipt typed out, sent from MA Luxury's own WhatsApp Business app with one tap. With no number
- * on the booking it opens WhatsApp to pick the chat. The View receipt link needs RECEIPT_LINK_SECRET
- * (or MIS_WHATSAPP_KEY) in Vercel; without one the message goes without it.
- */
-export async function whatsappChatLink(env, receipt, transactionId, {money, day, site, business}) {
-  const firstName = String(receipt.guestName ?? '').trim().split(/\s+/)[0] || 'there';
-  const lines = [`Hi ${firstName}, thank you for your payment of ${money(receipt.amount)} to ${business}.`, '',
-    `Receipt number: ${receipt.number}`, `Stay: ${receipt.room}, ${day(receipt.arrival)} – ${day(receipt.departure)}`, `Balance due: ${money(receipt.balance)}`];
-  if (linkSecret(env)) lines.push('', `View or download your receipt: ${site}/r/${await receiptLink(env, transactionId)}`);
-  return `https://wa.me/${receipt.guestWhatsapp ?? ''}?text=${encodeURIComponent(lines.join('\n'))}`;
-}
 async function signature(env, transactionId) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(linkSecret(env)), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
   const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode('receipt:'+transactionId)));
