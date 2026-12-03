@@ -123,6 +123,8 @@ const icon = {
   people: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.8a3.5 3.5 0 010 6.4M18.2 14.8c1.8.7 3 2.4 3.3 5.2"/>'),
   building: svg('<path d="M4 21V5.5L13 3v18M13 9h7v12M2.5 21h19M7.5 8h2M7.5 12h2M7.5 16h2M16.5 13h.01M16.5 17h.01"/>'),
   out: svg('<path d="M15 4h3.5A1.5 1.5 0 0120 5.5v13a1.5 1.5 0 01-1.5 1.5H15M10 16l4-4-4-4M14 12H4"/>'),
+  download: svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
+  share: svg('<path d="M12 15V4M8 8l4-4 4 4M7 11H6a1.5 1.5 0 00-1.5 1.5v6A1.5 1.5 0 006 20h12a1.5 1.5 0 001.5-1.5v-6A1.5 1.5 0 0018 11h-1"/>'),
   site: svg('<path d="M14 4h6v6M20 4l-9 9M18 14v4.5a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 014 18.5v-11A1.5 1.5 0 015.5 6H10"/>'),
   arrow: svg('<path d="M5 12h14M13 6l6 6-6 6"/>'),
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
@@ -168,6 +170,7 @@ function appShell({nav, role, title, detail='', actions='', content}) {
       <div class="app-brand"><a class="brand" href="/${role==='Owner'?'owner':'staff'}" aria-label="MA Luxury ${role.toLowerCase()} home"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></a><span class="app-role">${role}</span></div>
       <nav class="app-nav" aria-label="${role} navigation">${links}</nav>
       <div class="app-account">
+        <button type="button" class="app-site app-get" data-get-app aria-label="Get the app" title="Get the app">${icon.download}<span>Get the app</span></button>
         <a class="app-site" href="/" target="_blank" rel="noopener">${icon.site}<span>View website</span></a>
         <form id="logout" class="app-logout"><button type="submit" class="app-site" aria-label="Sign out" title="Sign out">${icon.out}<span>Sign out</span></button><p class="notice" hidden></p></form>
         <div class="app-user"><span class="avatar" aria-hidden="true">${esc((user?.email ?? role)[0].toUpperCase())}</span><span class="app-email" title="${esc(user?.email ?? '')}">${emailHtml(user?.email ?? '')}</span></div>
@@ -2310,4 +2313,55 @@ async function init() {
   if (!room) {main.innerHTML='<section class="frame section"><h1>Apartment unavailable</h1><a class="button" href="/stays">Browse apartments</a></section>';return;}
   return apartment(room);
 }
-init().catch(error=>{main.innerHTML=`<section class="frame section"><h1>Unable to load this page</h1><p role="alert">${esc(error.message)}</p></section>`;});
+/* ── Installable app: "Get the app" puts MA Luxury on the home screen ── */
+const ua = navigator.userAgent;
+const onIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+const onMacSafari = !onIOS && /Macintosh/.test(ua) && /Safari\//.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox/.test(ua);
+const onAndroid = /Android/.test(ua);
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let installPrompt = null;
+function offerInstall() {
+  if (installed() || !(installPrompt || onIOS || onMacSafari || onAndroid)) delete document.documentElement.dataset.install;
+  else document.documentElement.dataset.install = '';
+}
+function installHelp() {
+  const steps = onIOS
+    ? `<li>Tap <strong>Share</strong> <span class="install-glyph">${icon.share}</span> in the browser toolbar.</li><li>Choose <strong>Add to Home Screen</strong>.</li><li>Tap <strong>Add</strong>.</li>`
+    : onMacSafari
+      ? `<li>In the Safari menu bar, choose <strong>File</strong>.</li><li>Choose <strong>Add to Dock</strong>, then <strong>Add</strong>.</li>`
+      : `<li>Open the browser menu <strong>⋮</strong>.</li><li>Choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>`;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'install-sheet';
+  dialog.setAttribute('aria-labelledby','install-title');
+  dialog.innerHTML = `<img src="/icons/icon-192.png" alt="" width="56" height="56">
+    <h2 id="install-title">Get the MA Luxury app</h2>
+    <p>Open MA Luxury from your ${onMacSafari ? 'Dock' : 'home screen'} like any other app.</p>
+    <ol>${steps}</ol>
+    ${onIOS ? '<p class="install-note">Opened this from WhatsApp or Instagram? Open the page in Safari first.</p>' : ''}
+    <form method="dialog"><button type="submit">Done</button></form>`;
+  dialog.addEventListener('close',()=>dialog.remove());
+  dialog.addEventListener('click',event=>{ if (event.target===dialog) dialog.close(); });   // tap outside to close
+  document.body.append(dialog);
+  dialog.showModal();
+}
+addEventListener('beforeinstallprompt', event => { event.preventDefault(); installPrompt = event; offerInstall(); });
+addEventListener('appinstalled', () => { installPrompt = null; offerInstall(); toast('MA Luxury is now on your home screen.'); });
+document.addEventListener('click', async event => {
+  if (!event.target.closest('[data-get-app]')) return;
+  if (!installPrompt) return installHelp();
+  const prompt = installPrompt;
+  installPrompt = null;
+  await prompt.prompt();
+  await prompt.userChoice.catch(()=>{});
+  offerInstall();
+});
+offerInstall();
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(()=>{}));
+
+init().catch(error=>{
+  const offline = !navigator.onLine || error instanceof TypeError;   // fetch() rejects with a TypeError when there is no connection
+  main.innerHTML = offline
+    ? `<section class="frame section"><h1>You’re offline</h1><p role="alert">Connect to the internet, then try again.</p><button type="button" onclick="location.reload()">Try again</button></section>`
+    : `<section class="frame section"><h1>Unable to load this page</h1><p role="alert">${esc(error.message)}</p></section>`;
+});
+addEventListener('online',()=>{ if (main.querySelector('h1')?.textContent==='You’re offline') location.reload(); });

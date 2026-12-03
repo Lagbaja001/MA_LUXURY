@@ -1506,3 +1506,47 @@ body:has(.ready) .site-footer { margin-top: 0; }
 /* Owner staff list: each person's role, changeable in place */
 .person-role{display:block;margin:6px 0 2px}
 .person-role select{width:auto;min-width:0;max-width:100%;padding:6px 30px 6px 10px;font-size:14px;border-radius:10px}
+
+/* ── Get the app ────────────────────────────────────────────── */
+[data-get-app] { display: none; }
+:root[data-install] .footer-links [data-get-app] { display: inline; }
+:root[data-install] .app-account .app-get { display: flex; }
+.footer-links .link-button {
+  min-height: 0; padding: 0; border: 0; background: none; color: inherit;
+  font: inherit; font-weight: 600; font-size: .92rem; cursor: pointer;
+}
+.app-account button.app-get {
+  width: 100%; min-height: 0; justify-content: flex-start; border: 0; background: transparent; box-shadow: none;
+  font: inherit; font-weight: 600; font-size: .86rem; color: var(--muted);
+}
+@media (hover: hover) and (pointer: fine) {
+  .footer-links .link-button:hover { color: var(--ink); }
+  .app-account button.app-get:hover { background: rgb(28 20 24 / .05); color: var(--ink); }
+}
+@media (max-width: 900px) {
+  :root[data-install] .app-account .app-get { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border-radius: 10px; }
+  .app-account .app-get span { display: none; }
+}
+.install-sheet {
+  width: min(400px, calc(100% - 32px)); padding: 28px 24px 20px; border: 0; border-radius: var(--radius-lg);
+  background: var(--paper); color: var(--ink); box-shadow: var(--shadow);
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), overlay 200ms allow-discrete, display 200ms allow-discrete;
+}
+@starting-style { .install-sheet[open] { opacity: 0; transform: scale(.97); } }
+.install-sheet::backdrop { background: rgb(28 20 24 / .4); }
+.install-sheet img { display: block; border-radius: 13px; margin-bottom: 14px; }
+.install-sheet h2 { margin: 0 0 6px; font: 500 1.45rem/1.2 var(--serif); letter-spacing: -.01em; }
+.install-sheet p { margin: 0 0 14px; color: var(--muted); font-size: .95rem; }
+.install-sheet ol { margin: 0 0 16px; padding-left: 1.3em; display: grid; gap: 8px; font-size: .98rem; }
+.install-sheet .install-note { font-size: .86rem; }
+.install-glyph { display: inline-grid; vertical-align: -4px; color: #0a84ff; }
+.install-sheet form { margin: 0; }
+.install-sheet button { width: 100%; }
+@media (max-width: 560px) {
+  .install-sheet { width: 100%; max-width: none; margin: auto 0 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+  @starting-style { .install-sheet[open] { opacity: 1; transform: translateY(100%); } }
+  .install-sheet { transition-timing-function: var(--ease-drawer); transition-duration: 300ms; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .install-sheet { transition: none; }
+}

@@ -2,10 +2,10 @@ import {copyFile, mkdir, readdir, readFile, rename, writeFile} from 'node:fs/pro
 import {createHash} from 'node:crypto';
 
 const out = new URL('./dist/server/',import.meta.url);
-const assetFiles = {'index.html':'text/html; charset=utf-8','styles.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8','pricing.js':'text/javascript; charset=utf-8'};
+const assetFiles = {'index.html':'text/html; charset=utf-8','styles.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8','pricing.js':'text/javascript; charset=utf-8','sw.js':'text/javascript; charset=utf-8','manifest.webmanifest':'application/manifest+json; charset=utf-8'};
 const assets = Object.fromEntries(await Promise.all(Object.entries(assetFiles).map(async ([file,type])=>['/'+file,[type,await readFile(new URL('./public/'+file,import.meta.url),'utf8')]])));
 const previews = new URL('./public/previews/',import.meta.url);
-const mediaTypes = {mp4:'video/mp4',jpg:'image/jpeg',webp:'image/webp'};
+const mediaTypes = {mp4:'video/mp4',jpg:'image/jpeg',webp:'image/webp',png:'image/png'};
 const mediaFiles = [];
 for (const entry of await readdir(previews,{withFileTypes:true})) {
   if (entry.isDirectory() && /^\d+$/.test(entry.name)) {             // smaller copies made by tools/media.py
@@ -24,8 +24,11 @@ if (stale.length) throw new Error(`public/media.json is out of date for ${stale.
 assets['/media.json'] = ['application/json; charset=utf-8', JSON.stringify(manifest)];
 // Only the list of media goes in the server bundle; the bytes (needed only where the server itself serves
 // media, e.g. local development) live in media-data.mjs, which is loaded on first use.
-const mediaIndex = Object.fromEntries(mediaList.map(file=>['/previews/'+file, mediaTypes[file.split('.').at(-1)]]));
-const mediaData = Object.fromEntries(await Promise.all(mediaList.map(async file=>['/previews/'+file,(await readFile(new URL(file,previews))).toString('base64')])));
+// App icons (public/icons) are served the same way, under /icons/.
+const iconFiles = (await readdir(new URL('./public/icons/',import.meta.url))).filter(file=>file.endsWith('.png')).map(file=>'/icons/'+file);
+const mediaPaths = [...mediaList.map(file=>'/previews/'+file), ...iconFiles];
+const mediaIndex = Object.fromEntries(mediaPaths.map(file=>[file, mediaTypes[file.split('.').at(-1)]]));
+const mediaData = Object.fromEntries(await Promise.all(mediaPaths.map(async file=>[file,(await readFile(new URL('./public'+file,import.meta.url))).toString('base64')])));
 const vendor = new URL('./vendor/QRCode/',import.meta.url);
 const modules = await Promise.all((await readdir(vendor)).filter(file=>file.endsWith('.js')).map(async file =>
   `${JSON.stringify('./'+file.slice(0,-3))}: (require,module,exports) => {\n${await readFile(new URL(file,vendor),'utf8')}\n}`
