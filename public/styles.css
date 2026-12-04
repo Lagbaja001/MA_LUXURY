@@ -123,7 +123,7 @@ header nav { display: flex; align-items: center; justify-content: space-between;
 .brand { display: inline-flex; gap: 10px; align-items: center; white-space: nowrap; text-decoration: none; }
 .brand .monogram {
   display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px;
-  background: var(--accent); color: var(--white);
+  background: #000 url("/icons/mark-192.png") center / cover no-repeat; color: transparent; /* the MA Luxury logo mark; the MA text stays for when images are off */
   font: italic 500 1.02rem/1 var(--serif); letter-spacing: -.02em;
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08);
 }
@@ -874,7 +874,7 @@ button.danger { color: var(--danger); }
 .portal-auth .auth-content h1 { margin-bottom: 4px; font-size: 2.1rem; }
 .portal-sub { margin: 0 0 22px; color: var(--muted); }
 .portal-mark { display: inline-flex; align-items: center; gap: 10px; margin-bottom: 28px; }
-.portal-mark .monogram { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--accent); color: var(--white); font: italic 500 1.02rem/1 var(--serif); }
+.portal-mark .monogram { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #000 url("/icons/mark-192.png") center / cover no-repeat; color: transparent; font: italic 500 1.02rem/1 var(--serif); }
 .portal-mark .brand-name { font: 500 1.4rem/1 var(--serif); letter-spacing: -.02em; }
 .portal-back { justify-self: center; color: var(--muted); font-size: .9rem; font-weight: 600; text-decoration: none; }
 .portal-back::before { content: "← "; }
