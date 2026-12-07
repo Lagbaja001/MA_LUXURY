@@ -4,12 +4,25 @@ const dayMs = 86400000;
 export const shiftDate = (date, days) => new Date(Date.parse(date)+days*dayMs).toISOString().slice(0,10);
 const isDecemberPeak = date => date.slice(5) >= '12-16';
 
+const promoStarts = '2026-12-07';
+const promoEnds = '2026-12-16';
+const inDecemberOffer = date => date >= promoStarts && date < promoEnds;
+
+export function decemberOffer(room, date) {
+  if (!inDecemberOffer(date)) return null;
+  const current = nightlyRate(room,date);
+  const regular = nightlyRate(room,promoEnds);
+  return current && regular?.rateKobo > current.rateKobo ? {regular, ends:promoEnds, lastNight:shiftDate(promoEnds,-1)} : null;
+}
+
 export function nightlyRate(room, date) {
   const rates = room.rates;
   if (!rates) return null;
   if (isDecemberPeak(date) && rates.december) return {label:'December rate', rateKobo:rates.december*100};
   const standard = rates.standard?.filter(entry=>entry.from<=date).at(-1)?.rate;
-  return standard ? {label:'Standard rate', rateKobo:standard*100} : null;
+  if (!standard) return null;
+  const label = inDecemberOffer(date) && rates.december > standard ? 'December offer' : 'Standard rate';
+  return {label, rateKobo:standard*100};
 }
 
 // Price periods from `from`, merged where the nightly price stays the same: [{from, to, label, rateKobo}].

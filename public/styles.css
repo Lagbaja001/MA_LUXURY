@@ -1328,6 +1328,7 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .rate-was { margin-right: 3px; color: var(--faint); font-weight: 500; text-decoration-thickness: 1.5px; text-decoration-color: rgb(114 28 60 / .55); }
 .panel-rate .rate-was { font-size: 1.05rem; }
 .listing-rate .rate-note { display: block; margin-top: 2px; color: var(--accent); font-size: .8rem; font-weight: 600; }
+.panel-rate .rate-offer { display: block; margin-top: 4px; color: var(--accent); font-size: .8rem; font-weight: 600; }
 .rate-chip {
   display: inline-flex; align-items: center; gap: 6px; margin-top: 9px; padding: 5px 12px 5px 9px; border-radius: 999px;
   background: linear-gradient(135deg, rgb(255 255 255 / .86), rgb(246 236 239 / .74));

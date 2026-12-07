@@ -33,7 +33,10 @@ const vendor = new URL('./vendor/QRCode/',import.meta.url);
 const modules = await Promise.all((await readdir(vendor)).filter(file=>file.endsWith('.js')).map(async file =>
   `${JSON.stringify('./'+file.slice(0,-3))}: (require,module,exports) => {\n${await readFile(new URL(file,vendor),'utf8')}\n}`
 ));
-const code = `export const assets = ${JSON.stringify(assets)};
+const houseRulesFile = 'MA_Luxury_Guest_House_Rules.pdf';
+const houseRules = {filename:houseRulesFile, content:(await readFile(new URL('./email/'+houseRulesFile,import.meta.url))).toString('base64')};
+const code = `export const houseRules = ${JSON.stringify(houseRules)};
+export const assets = ${JSON.stringify(assets)};
 export const media = ${JSON.stringify(mediaIndex)};
 const modules = {${modules.join(',\n')}};
 const cache = {};

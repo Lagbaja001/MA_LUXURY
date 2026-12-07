@@ -1,6 +1,6 @@
-import {quoteStay} from './pricing.js';
+import {quoteStay, shiftDate} from './pricing.js';
 import { apartmentTypes, legacyRooms, rooms } from './rooms.mjs';
-import { assets, media, qrMatrix } from './assets.mjs';
+import { assets, houseRules, media, qrMatrix } from './assets.mjs';
 import { receiptFromLink, whatsappNumber, whatsappReceipt } from './whatsapp.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
@@ -305,28 +305,30 @@ const dmax = n => `/previews/derry-max-photo-${n}.webp`;
 const wmax = n => `/previews/westmont-max-photo-${n}.webp`;
 const smax = n => `/previews/streamwood-max-photo-${n}.webp`;
 const sharedPhotos = {
-  // Darien (all from the price-list posters): 01 living room, 02 hallway and kitchen, 03 and 09–10 bedrooms, 11 desk, 12 balcony;
-  // studio 13 bed, 14 desk, 15 bathroom
-  'derry-max': {photo:'/previews/derry-max.jpg', gallery:['02','03','09','10','11','12','13','14','15'].map(dmax)},
-  derry: {photo:'/previews/derry-max.jpg', gallery:['02','03','09','10','11','12','15'].map(dmax)},
+  // Darien's two bedrooms and kitchen also belong to the Max layout. The studio keeps its own photos.
+  'derry-max': {photo:'/previews/darien-bedroom-one.webp', gallery:['/previews/derry-max.jpg','/previews/darien-bedroom-two.webp',...['02','11','12','13','14','15'].map(dmax)]},
+  derry: {photo:'/previews/darien-bedroom-one.webp', gallery:['/previews/derry-max.jpg','/previews/darien-bedroom-two.webp',...['02','11','12','15'].map(dmax)]},
   'derry-studio': {photo:dmax('13'), gallery:['14','15'].map(dmax)},
   // Westmont: 01 TV and fireplace, 02 lounge, 03 kitchen, 04–05 bedrooms; studio 06 bed, 07 kitchenette, 08 bathroom
-  westmont: {photo:wmax('02'), gallery:['/previews/westmont-max.jpg', wmax('03'), wmax('04'), wmax('05')]},
-  'westmont-studio': {photo:wmax('06'), gallery:[wmax('07'), wmax('08')]},
+  'westmont-max': {photo:'/previews/westmont-max.jpg', gallery:[wmax('02'),wmax('03'),wmax('04'),wmax('05'),'/previews/westmont-bedroom-angle.webp',wmax('06'),'/previews/westmont-studio-kitchenette.webp',wmax('08')]},
+  westmont: {photo:wmax('02'), gallery:['/previews/westmont-max.jpg',wmax('03'),wmax('04'),wmax('05'),'/previews/westmont-bedroom-angle.webp']},
+  'westmont-studio': {photo:wmax('06'), gallery:['/previews/westmont-studio-kitchenette.webp',wmax('08')]},
   // Streamwood: 01 living room, 02 kitchen, 03–04 bedrooms, 05 bathroom; studio 06 bed, 07 desk, 08 kitchenette, 09 bathroom
-  streamwood: {photo:'/previews/streamwood-max.jpg', gallery:['02','03','04','05'].map(smax)},
+  'streamwood-max': {photo:'/previews/streamwood-max.jpg', gallery:[smax('02'),'/previews/streamwood-bedroom.webp',...['04','05','06','07','08','09'].map(smax)]},
+  streamwood: {photo:'/previews/streamwood-max.jpg', gallery:[smax('02'),'/previews/streamwood-bedroom.webp',...['04','05'].map(smax)]},
   'streamwood-studio': {photo:smax('06'), gallery:['07','08','09'].map(smax)},
+  'plydon-hills': {photo:'/previews/plydon-hills.jpg', gallery:['02','03','04'].map(n=>`/previews/plydon-hills-photo-${n}.webp`).concat('/previews/clarendon-hills-outdoor-lounge.webp')},
   'test-apartment': {photo:'/previews/plydon-hills.jpg', gallery:[]}
 };
 // Public address printed on QR codes, whichever address the owner opened the dashboard from.
 const SITE = 'https://www.maluxuryapartments.com';
 
 // Emails go out through Resend (resend.com) when RESEND_API_KEY and EMAIL_FROM are set in Vercel.
-async function sendEmail(env, to, subject, text, html, replyTo, bcc) {
+async function sendEmail(env, to, subject, text, html, replyTo, bcc, attachments) {
   const response = await fetch('https://api.resend.com/emails', {
     method:'POST', headers:{Authorization:`Bearer ${env.RESEND_API_KEY}`,'Content-Type':'application/json'},
     body:JSON.stringify({from:env.EMAIL_FROM, to:Array.isArray(to) ? to : [to], subject, text, html,
-      ...(replyTo ? {reply_to:replyTo} : {}), ...(bcc ? {bcc:[bcc]} : {})})
+      ...(replyTo ? {reply_to:replyTo} : {}), ...(bcc ? {bcc:[bcc]} : {}), ...(attachments ? {attachments} : {})})
   });
   if (!response.ok) {
     const body = await response.text();
@@ -456,7 +458,7 @@ async function receiptFor(stmt, transactionId) {
     arrival:t.arrival, departure:t.departure, nights, lines,
     subtotal, discount:0, tax:0, caution, total:subtotal+caution, paid:t.paid_kobo+caution, balance:Math.max(0,subtotal-t.paid_kobo)};
 }
-function receiptEmail(r) {
+function receiptEmail(r, withHouseRules = false) {
   const sans = "Roboto,'Helvetica Neue',Helvetica,Arial,sans-serif", serif = "'Noto Serif','Droid Serif',Georgia,'Times New Roman',serif";
   const e = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
   const paid = r.balance<=0, stamp = paid ? '#3da25e' : '#edb12d';
@@ -528,6 +530,7 @@ function receiptEmail(r) {
   </td></tr></table>
 </td></tr>
 <tr><td style="padding:40px 12px 0"><div style="height:2px;background:#a3831c;font-size:0;line-height:0">&nbsp;</div></td></tr>
+${withHouseRules ? '<tr><td align="center" style="padding:24px 28px 0;color:#555">Please read the attached guest house rules before your stay.</td></tr>' : ''}
 <tr><td align="center" style="padding:40px 24px 56px;font:700 13px/1.5 ${serif};color:#f4b11a">Thank you for choosing M.A Luxury Apartments.</td></tr>
 </table></td></tr></table></body></html>`;
   const text = [`M.A Luxury Apartments — Receipt #${r.number}`, paid ? 'PAID' : 'PART PAID', '',
@@ -536,7 +539,7 @@ function receiptEmail(r) {
     ...r.lines.map(line => `${line.description}: ${line.nights} × ${receiptMoney(line.rate)} = ${receiptMoney(line.total)}`), '',
     `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount: ${receiptMoney(r.discount)}`, `Tax: ${receiptMoney(r.tax)}`, `Caution Fee: ${receiptMoney(r.caution)}`,
     `TOTAL: ${receiptMoney(r.total)}`, `Deposit Paid: ${receiptMoney(r.paid)}`, `BALANCE DUE: ${receiptMoney(r.balance)}`, '',
-    `${BUSINESS.name} · ${BUSINESS.email} · ${BUSINESS.phone}`, BUSINESS.address, '', 'Thank you for choosing M.A Luxury Apartments.'].join('\n');
+    `${BUSINESS.name} · ${BUSINESS.email} · ${BUSINESS.phone}`, BUSINESS.address, '', ...(withHouseRules ? ['Please read the attached guest house rules before your stay.', ''] : []), 'Thank you for choosing M.A Luxury Apartments.'].join('\n');
   return [`Your M.A Luxury receipt #${r.number}`, text, html];
 }
 async function emailReceipt(env, stmt, transactionId) {
@@ -545,7 +548,7 @@ async function emailReceipt(env, stmt, transactionId) {
   if (!receipt) return null;
   // The guest gets the receipt; MA Luxury gets a hidden copy of every one.
   const copy = receipt.guestEmail.toLowerCase()===BUSINESS.email ? null : BUSINESS.email;
-  await sendEmail(env, receipt.guestEmail, ...receiptEmail(receipt), BUSINESS.email, copy);
+  await sendEmail(env, receipt.guestEmail, ...receiptEmail(receipt,true), BUSINESS.email, copy, [houseRules]);
   await stmt('UPDATE stay_transactions SET receipt_sent=? WHERE id=?', new Date().toISOString(), transactionId).run();
   return receipt.guestEmail;
 }
@@ -1131,8 +1134,8 @@ async function api(request, env, url) {
     if (!list.length || list.length>3) fail('Enter one to three email addresses.');
     const to = list.map(emailAddress);
     const name = typeof data.name==='string' && data.name.trim() ? data.name.trim().slice(0,80) : 'Sample Guest';
-    const [subject, text, html] = receiptEmail({...sampleReceipt(), guestName:name, guestEmail:to[0]});
-    try { await sendEmail(env, to, 'Sample: '+subject, text, html, BUSINESS.email); }
+    const [subject, text, html] = receiptEmail({...sampleReceipt(), guestName:name, guestEmail:to[0]},true);
+    try { await sendEmail(env, to, 'Sample: '+subject, text, html, BUSINESS.email, null, [houseRules]); }
     catch (error) { console.error('Sample receipt email failed', error); fail('The email service refused this email: '+(error.reason ?? 'unknown reason'),502); }
     return json({email:to.join(', ')});
   }
@@ -1317,30 +1320,41 @@ async function api(request, env, url) {
     if (!result.meta.changes) fail('This action is no longer available for the booking.',409);
     return json({status:action.status});
   }
-  if (!get && path === '/api/extend') {
-    if (user.role !== 'guest' || typeof data.id !== 'string') fail('Guest booking required.',403);
-    const booking = await stmt(`SELECT * FROM bookings WHERE id=? AND account=? AND ${activeStay}`,data.id,user.id).first();
+  if (path === '/api/extend') {
+    const id = get ? url.searchParams.get('id') : data.id;
+    if (user.role !== 'guest' || typeof id !== 'string') fail('Guest booking required.',403);
+    const booking = await stmt(`SELECT * FROM bookings WHERE id=? AND account=? AND ${activeStay}`,id,user.id).first();
     if (!booking) fail('Booking not found.',404);
-    const room = await roomFor(stmt,data.room);
-    if (booking.room !== room.id || booking.arrival > today() || booking.departure < today()) fail('An active booking for this room is required.');
+    const room = await roomFor(stmt,booking.room);
+    const current = today();
+    if ((!get && data.room !== room.id) || booking.arrival > current || booking.departure < current) fail('An active booking for this room is required.');
+    const conflicts = conflictingRooms(room);
+    const conflictQuery = `FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying} AND id<>?
+      AND (departure>? OR (departure=? AND status<>'blocked'))`;
+    const conflictArgs = [...conflicts,booking.id,booking.departure,booking.departure];
+    if (get) {
+      const next = await stmt(`SELECT MIN(arrival) AS arrival ${conflictQuery}`,...conflictArgs).first();
+      const limit = shiftDate(booking.arrival,90);
+      const lastFree = next?.arrival ? shiftDate(next.arrival,-1) : limit;
+      const maxDeparture = lastFree < limit ? lastFree : limit;
+      return json({maxDeparture:maxDeparture > booking.departure ? maxDeparture : null});
+    }
     dates(booking.arrival,data.departure);
     if (data.departure <= booking.departure) fail('Choose a date after your current checkout.');
-    const conflicts = conflictingRooms(room);
     const update = stmt(`UPDATE bookings SET departure=? WHERE id=? AND departure=? AND ${activeStay} AND NOT EXISTS
-      (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying} AND id<>? AND arrival<=? AND (departure>? OR (departure=? AND status<>'blocked')))`,
-      data.departure,booking.id,booking.departure,...conflicts,booking.id,data.departure,booking.departure,booking.departure);
+      (SELECT 1 ${conflictQuery} AND arrival<=?)`,data.departure,booking.id,booking.departure,...conflictArgs,data.departure);
     const extra = quoteStay(room,booking.departure,data.departure);
     // The extra nights are held for 2 hours: the guest pays for them online, or the checkout goes back (expireHolds).
     const result = extra ? (await env.DB.batch([update,stmt(
       `UPDATE booking_prices SET total_kobo=total_kobo+?,priced_through=? WHERE booking=? AND priced_through=?
-       AND EXISTS (SELECT 1 FROM bookings WHERE id=? AND departure=?)`,
-      extra.totalKobo,data.departure,booking.id,booking.departure,booking.id,data.departure),
+       AND changes()>0`,
+      extra.totalKobo,data.departure,booking.id,booking.departure),
       stmt(`INSERT INTO stay_extensions (booking,previous_departure,previous_priced_through,extra_kobo,hold_until,created)
-        SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM booking_prices WHERE booking=? AND priced_through=?)
+        SELECT ?,?,?,?,?,? WHERE changes()>0
         ON CONFLICT(booking) DO UPDATE SET extra_kobo=extra_kobo+excluded.extra_kobo, hold_until=excluded.hold_until`,
-        booking.id,booking.departure,booking.departure,extra.totalKobo,new Date(Date.now()+holdMs).toISOString(),new Date().toISOString(),booking.id,data.departure)
+        booking.id,booking.departure,booking.departure,extra.totalKobo,new Date(Date.now()+holdMs).toISOString(),new Date().toISOString())
     ]))[0] : await update.run();
-    if (!result.meta.changes) fail('These dates are unavailable or your booking has changed.',409);
+    if (!result.meta.changes) fail('The apartment is unavailable for those extra nights, or your booking has changed.',409);
     const due = await stmt(`SELECT q.total_kobo - COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=q.booking),0) AS kobo
       FROM booking_prices q WHERE q.booking=?`,booking.id).first();
     return json({id:booking.id, due:Math.max(0,due?.kobo ?? 0)});

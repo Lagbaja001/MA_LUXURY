@@ -1,4 +1,4 @@
-import {nightlyRate, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
+import {decemberOffer, nightlyRate, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
 
 const main = document.querySelector('main');
 const emailHtml = value => esc(value).replace('@','<wbr>@');   // long addresses wrap at the @, not mid-word
@@ -249,19 +249,27 @@ function wirePhotoRotation(stage, photos, label, step=1) {
 const rateDay = iso => dayMonth.format(new Date(iso));
 const rateRange = (from,to) => from.slice(0,7)===to.slice(0,7)
   ? `${Number(from.slice(8))}–${rateDay(to)}` : `${rateDay(from)} – ${rateDay(to)}`;
-const priceNow = (current, previous) => `${previous ? `<s class="rate-was"><span class="visually-hidden">Was </span>${esc(naira(previous.rateKobo))}</s> ` : ''}<strong>${previous ? '<span class="visually-hidden">now </span>' : ''}${esc(naira(current.rateKobo))}</strong> <span>night</span>`;
+const priceNow = (current, comparison, label='Previous rate') => `${comparison ? `<s class="rate-was"><span class="visually-hidden">${esc(label)} </span>${esc(naira(comparison.rateKobo))}</s> ` : ''}<strong>${comparison ? '<span class="visually-hidden">Current rate </span>' : ''}${esc(naira(current.rateKobo))}</strong> <span>/ night</span>`;
+const promoNote = offer => `<small class="rate-note rate-offer">December offer through ${esc(rateDay(offer.lastNight))}</small>`;
+function displayRate(room) {
+  const {current, previous, next} = rateChanges(room,today);
+  const offer = decemberOffer(room,today);
+  const comparison = offer?.regular ?? (previous?.rateKobo > current?.rateKobo ? previous : null);
+  return {current, comparison, previous, next, offer};
+}
 const upcomingChip = next => next ? `<span class="rate-chip">${icon.calendar}<span>From ${esc(rateDay(next.from))}</span><strong>${esc(naira(next.rateKobo))}</strong></span>` : '';
 function listingRate(room, showNext=true) {
-  const {current, previous, next} = rateChanges(room,today);
+  const {current, comparison, previous, next, offer} = displayRate(room);
   if (!current) return '<div class="listing-rate"><span>Rates on request</span></div>';
   return `<div class="listing-rate">
-    <p class="rate-now">${priceNow(current,previous)}</p>
-    ${previous ? `<small class="rate-note">${previous.rateKobo<current.rateKobo ? 'December price' : 'New price'} since ${esc(rateDay(previous.since))}</small>` : ''}
-    ${showNext ? upcomingChip(next) : ''}</div>`;
+    <p class="rate-now">${priceNow(current,comparison,offer ? 'Regular December rate from 16 December' : undefined)}</p>
+    ${offer ? promoNote(offer) : previous ? `<small class="rate-note">${esc(current.label)} since ${esc(rateDay(previous.since))}</small>` : ''}
+    ${showNext && !offer ? upcomingChip(next) : ''}</div>`;
 }
 // Frosted label on the card photo, so an upcoming price change is seen before the card is opened.
 function priceFlag(room) {
-  const {current, next} = rateChanges(room,today);
+  const {current, next, offer} = displayRate(room);
+  if (offer) return '';
   return current && next ? `<span class="price-flag" aria-hidden="true">From ${esc(rateDay(next.from))} · ${esc(naira(next.rateKobo))}</span>` : '';
 }
 // The next few price periods, for the apartment page.
@@ -274,7 +282,7 @@ function rateCalendar(room) {
     <ol>${periods.map((period,i)=>`<li${i===0?' data-now':''}>
       <span class="rate-when">${esc(when(period,i))}</span>
       <strong>${esc(naira(period.rateKobo))}</strong>
-      <span class="rate-kind">${i===0 ? 'Today’s price' : period.label==='December rate' ? 'December price' : 'per night'}</span></li>`).join('')}</ol>
+      <span class="rate-kind">${period.label==='December offer' ? 'December offer' : period.label==='December rate' ? 'Regular December rate' : i===0 ? 'Today’s price' : 'per night'}</span></li>`).join('')}</ol>
     <p class="rate-foot">Prices are per night. A stay across dates is priced night by night.</p></section>`;
 }
 function stayQuote(room,arrival,departure) {
@@ -337,7 +345,7 @@ const bookingSteps = [
   ['Pick your dates','Choose check-in and checkout on the calendar.'],
   ['Add the guest','The staying guest’s name and one ID.'],
   ['Pay to confirm','Full payment confirms your booking.'],
-  ['Check in','From 11 a.m. Checkout is by 2 p.m.']
+  ['Check in','From 11 a.m. Checkout is by 11 a.m.']
 ];
 const readyChecklist = ['Cleaner assigned','Room cleaned','Condition checked','Marked ready'];
 const keyIcon = '<span class="key-card" aria-hidden="true"><span></span></span>';
@@ -548,19 +556,23 @@ function renderCatalog(home) {
 function signInLink(label='Sign in') { return `<a class="button" href="/account?next=${encodeURIComponent(path)}">${label}</a>`; }
 /* ── Apartment walk-through: the room fills the screen and moves forward as you scroll ── */
 const scene = (prefix, n, label, text) => ({label, text, wide:`/previews/${prefix}-wide-${n}.webp`, tall:`/previews/${prefix}-tall-${n}.webp`});
+const landscapeScene = (file, label, text, portrait) => {
+  const photoPath = '/previews/'+file+'.webp';
+  return {label,text,wide:photoPath,tall:portrait ?? photoPath};
+};
 const walkScenes = {
   'countryside-max': [
     scene('countryside-max',3,'Living room'),
     scene('countryside-max',2,'Kitchen','A fitted kitchen with a gas hob, a built-in oven and microwave, and plenty of cupboards.'),
     scene('countryside-max',1,'Bedrooms','Three bedrooms with 5×6 beds, air conditioning and soft lighting.'),
     scene('countryside-max',5,'TV and desk','Each bedroom has a 55-inch smart TV and a desk with an office chair.'),
-    scene('countryside-max',9,'Lounge','An open lounge by the stairs, with a swing chair and lounge chairs.'),
+    landscapeScene('countryside-max-photo-09','Lounge','An open lounge by the stairs, with a swing chair and lounge chairs.','/previews/countryside-max-tall-9.webp'),
     scene('countryside-max',7,'Bathrooms','Marble-tiled bathrooms with lit mirrors.')
   ],
   'derry-max': [
     scene('derry-max',1,'Living room'),
     scene('derry-max',2,'Kitchen','A fitted kitchen along the hallway, with a built-in oven and microwave.'),
-    scene('derry-max',3,'Bedrooms','Bedrooms with 5×6 beds, air conditioning and soft lighting.'),
+    landscapeScene('darien-bedroom-one','Bedrooms','Bedrooms with 5×6 beds, air conditioning and soft lighting.'),
     scene('derry-max',11,'Work desks','Each bedroom has a 55-inch smart TV and a desk with an office chair.'),
     scene('derry-max',13,'Studio','The studio bedroom joins the apartment through a connecting door.'),
     scene('derry-max',12,'Balcony','A quiet balcony with two chairs and a side table.'),
@@ -569,7 +581,7 @@ const walkScenes = {
   'derry': [
     scene('derry-max',1,'Living room'),
     scene('derry-max',2,'Kitchen','A fitted kitchen along the hallway, with a built-in oven and microwave.'),
-    scene('derry-max',3,'Bedrooms','Two bedrooms with 5×6 beds, air conditioning and soft lighting.'),
+    landscapeScene('darien-bedroom-one','Bedrooms','Two bedrooms with 5×6 beds, air conditioning and soft lighting.'),
     scene('derry-max',11,'Work desk','A 55-inch smart TV and a desk with an office chair.'),
     scene('derry-max',12,'Balcony','A quiet balcony with two chairs and a side table.'),
     scene('derry-max',15,'Bathroom','A marble-tiled bathroom with a glass shower.')
@@ -583,7 +595,7 @@ const walkScenes = {
     scene('westmont-max',1,'Living room'),
     scene('westmont-max',2,'Lounge','Leather chairs and a sofa under a lit ceiling.'),
     scene('westmont-max',3,'Kitchen','A fitted kitchen with a marble splashback, a gas hob and a built-in oven.'),
-    scene('westmont-max',4,'Bedrooms','Bedrooms with 5×6 beds, armchairs and air conditioning.'),
+    landscapeScene('westmont-max-photo-04','Bedrooms','Bedrooms with 5×6 beds, armchairs and air conditioning.'),
     scene('westmont-max',6,'Studio','The studio joins the apartment through a connecting door.'),
     scene('westmont-max',8,'Bathrooms','Marble-tiled bathrooms with glass showers and lit mirrors.')
   ],
@@ -591,7 +603,7 @@ const walkScenes = {
     scene('westmont-max',2,'Living room'),
     scene('westmont-max',1,'Fireplace','A 65-inch smart TV over a fireplace, with a home theatre.'),
     scene('westmont-max',3,'Kitchen','A fitted kitchen with a marble splashback, a gas hob and a built-in oven.'),
-    scene('westmont-max',4,'Bedrooms','Two bedrooms with 5×6 beds, armchairs and air conditioning.'),
+    landscapeScene('westmont-max-photo-04','Bedrooms','Two bedrooms with 5×6 beds, armchairs and air conditioning.'),
     scene('westmont-max',5,'Second bedroom','Soft lighting, a rug and blackout curtains.')
   ],
   'westmont-studio': [
@@ -602,14 +614,14 @@ const walkScenes = {
   'streamwood-max': [
     scene('streamwood-max',1,'Living room'),
     scene('streamwood-max',2,'Kitchen','A fitted kitchen with a gas hob, a built-in oven and microwave.'),
-    scene('streamwood-max',3,'Bedrooms','Bedrooms with 5×6 beds, armchairs and air conditioning.'),
+    landscapeScene('streamwood-bedroom','Bedrooms','Bedrooms with 5×6 beds, armchairs and air conditioning.'),
     scene('streamwood-max',6,'Studio','The studio joins the apartment through a connecting door.'),
     scene('streamwood-max',5,'Bathrooms','Marble-tiled bathrooms with lit mirrors.')
   ],
   'streamwood': [
     scene('streamwood-max',1,'Living room'),
     scene('streamwood-max',2,'Kitchen','A fitted kitchen with a gas hob, a built-in oven and microwave.'),
-    scene('streamwood-max',3,'Bedrooms','Two bedrooms with 5×6 beds, armchairs and air conditioning.'),
+    landscapeScene('streamwood-bedroom','Bedrooms','Two bedrooms with 5×6 beds, armchairs and air conditioning.'),
     scene('streamwood-max',4,'Second bedroom','A wall-mounted TV, a desk and warm bedside lights.'),
     scene('streamwood-max',5,'Bathroom','A marble-tiled bathroom with a lit mirror.')
   ],
@@ -623,7 +635,8 @@ const walkScenes = {
     scene('plydon-hills',1,'Bedroom'),
     scene('plydon-hills',2,'Bed and TV','A 5×6 bed facing a wall-mounted smart TV.'),
     scene('plydon-hills',3,'TV wall','A 55-inch smart TV with warm accent lighting and a shelf.'),
-    scene('plydon-hills',4,'Bathroom','A marble-tiled bathroom with a shower.')
+    scene('plydon-hills',4,'Bathroom','A marble-tiled bathroom with a shower.'),
+    landscapeScene('clarendon-hills-outdoor-lounge','Outdoor lounge','An outdoor seating area with views over the neighbourhood.')
   ]
 };
 const scenesFor = room => walkScenes[room.id] ?? (room.photo ? [{label:'Inside', tall:room.photo}] : []);
@@ -807,7 +820,7 @@ function reservationSection(room) {
     <ol class="booking-steps" aria-label="Booking steps"><li aria-current="step">Dates</li><li>Guest and ID</li><li>Review</li></ol>
     <div id="booking-dates" class="booking-step">
       <dl class="reservation-dates"><div><dt>Check-in</dt><dd id="summary-arrival">Select a date</dd><small>From 11 a.m.</small></div>
-        <div><dt>Checkout</dt><dd id="summary-departure">Select a date</dd><small>By 2 p.m.</small></div></dl>
+        <div><dt>Checkout</dt><dd id="summary-departure">Select a date</dd><small>By 11 a.m.</small></div></dl>
       <a class="date-link" id="dates-link" href="#dates">Choose dates</a>
       <p class="muted" id="stay-length" aria-live="polite"></p>
       <label>Guests<select name="guestCount">${Array.from({length:room.capacity ?? maximumGuests},(_,index)=>`<option value="${index+1}">${guestLabel(index+1)}</option>`).join('')}</select></label>
@@ -1050,7 +1063,7 @@ async function wireAvailability(room) {
         return;
       }
       document.getElementById('review-arrival').textContent = dateLabel.format(new Date(arrival))+' from 11 a.m.';
-      document.getElementById('review-departure').textContent = dateLabel.format(new Date(departure))+' by 2 p.m.';
+      document.getElementById('review-departure').textContent = dateLabel.format(new Date(departure))+' by 11 a.m.';
       document.getElementById('review-stay').textContent = nightLabel(nights(departure))+' · '+guestLabel(Number(fields.guestCount.value));
       document.getElementById('review-guest').textContent = fields.guestName.value.trim()+' · '+documentLabels[fields.idType.value];
       document.getElementById('review-whatsapp').textContent = fields.whatsapp.value.trim();
@@ -1146,7 +1159,7 @@ function apartmentFacts(room) {
     room.bedrooms!==undefined && ['Bedrooms', room.bedrooms ? String(room.bedrooms) : 'Studio'],
     room.capacity && ['Guests', 'Up to '+room.capacity],
     ['Check-in', 'From 11 a.m.'],
-    ['Checkout', 'By 2 p.m.']
+    ['Checkout', 'By 11 a.m.']
   ].filter(Boolean);
   return `<dl class="apartment-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${amenityList(room)}${featureList(room)}`;
 }
@@ -1175,9 +1188,9 @@ function amenityList(room) {
 }
 function panelRate(room, compact=false) {
   if (room.retired) return '';
-  const {current, previous, next} = rateChanges(room,today);
+  const {current, comparison, next, offer} = displayRate(room);
   if (!current) return '';
-  return `<div class="panel-rate"><p>${priceNow(current,previous)}</p>${compact ? '' : upcomingChip(next)}</div>`;
+  return `<div class="panel-rate"><p>${priceNow(current,comparison,offer ? 'Regular December rate from 16 December' : undefined)}</p>${compact ? '' : offer ? promoNote(offer) : upcomingChip(next)}</div>`;
 }
 function wireBookBar() {
   const bar = document.getElementById('mobile-book-bar');
@@ -1287,7 +1300,7 @@ function stayCard(b) {
       <dl class="stay-dates">
         <div><dt>Check-in</dt><dd>${shortDate.format(new Date(b.arrival))}</dd><small>From 11 a.m.</small></div>
         <span class="stay-nights" aria-hidden="true">${nightLabel(nights)}</span>
-        <div><dt>Checkout</dt><dd>${shortDate.format(new Date(b.departure))}</dd><small>By 2 p.m.</small></div>
+        <div><dt>Checkout</dt><dd>${shortDate.format(new Date(b.departure))}</dd><small>By 11 a.m.</small></div>
       </dl>
       <p class="stay-meta">${[b.guest_count && guestLabel(b.guest_count), b.guest_name && 'Staying guest '+esc(b.guest_name)+(b.booked_for==='someone_else'?' (booked by you)':'')].filter(Boolean).join(' · ')}</p>
       ${money.length ? `<dl class="stay-money">${money.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''}
@@ -1422,11 +1435,18 @@ async function services(preferRoom='', feedback='') {
   const room = roomFor(stay.room);
   const name = stay.roomName ?? roomName(stay.room);
   const mine = data.reports.filter(r=>r.room===stay.room);
+  const extension = await api('extend?id='+encodeURIComponent(stay.id)).catch(()=>null);
+  const firstCheckout = addDays(stay.departure,1);
+  const extendFields = extension?.maxDeparture
+    ? form('extend',input('New checkout','departure','date',`min="${esc(firstCheckout)}" max="${esc(extension.maxDeparture)}" value="${esc(firstCheckout)}"`)+
+      '<p class="extend-quote" aria-live="polite"></p>','Continue to payment')
+    : extension ? '<p class="panel-note">This stay can’t be extended. Your current checkout date still applies.</p>'
+      : '<p class="panel-note">We couldn’t check availability. <button type="button" class="outline small" id="retry-extension">Try again</button></p>';
   main.innerHTML = `${servicesBar()}<section class="frame room-page">${serviceHero(room,'Room services',name,room?.type ? typeLabel(room.type) : '')}
     ${active.length>1 ? `<div class="segmented room-switch" role="group" aria-label="Your apartments">${active.map(b=>`<button type="button" data-stay="${esc(b.id)}" aria-pressed="${b.id===stay.id}">${esc(b.roomName ?? roomName(b.room))}</button>`).join('')}</div>` : ''}
-    <div class="room-stay"><div><span>Your stay</span><strong>${esc(dayMonth.format(new Date(stay.arrival)))} – ${esc(dayMonth.format(new Date(stay.departure)))}</strong><small>${plural(nightsBetween(stay.arrival,stay.departure),'night')}</small></div><div><span>Checkout</span><strong>${esc(shortDate.format(new Date(stay.departure)))}</strong><small>By 2 p.m.</small></div></div>
+    <div class="room-stay"><div><span>Your stay</span><strong>${esc(dayMonth.format(new Date(stay.arrival)))} – ${esc(dayMonth.format(new Date(stay.departure)))}</strong><small>${plural(nightsBetween(stay.arrival,stay.departure),'night')}</small></div><div><span>Checkout</span><strong>${esc(shortDate.format(new Date(stay.departure)))}</strong><small>By 11 a.m.</small></div></div>
     ${amountDue(stay) ? `<section class="panel extension-due">${panelHead('Pay for your extra nights')}${extensionNote(stay)}${payButton(stay)}</section>` : ''}
-    <section class="panel">${panelHead('Extend your stay')}<p class="panel-note">Pick a later checkout, then pay for the extra nights online. We’ll check the apartment is free first.</p>${form('extend',input('New checkout','departure','date',`min="${esc(addDays(stay.departure,1))}" value="${esc(addDays(stay.departure,1))}"`)+'<p class="extend-quote" aria-live="polite"></p>','Continue to payment')}</section>
+    <section class="panel">${panelHead('Extend your stay')}${extension?.maxDeparture ? '<p class="panel-note">Choose an available checkout date and pay online for the extra nights.</p>' : ''}${extendFields}</section>
     <section class="panel">${panelHead('Report an issue')}<p class="panel-note">Something not working in ${esc(name)}? It goes straight to management.</p>${form('report',reportFields('guest'),'Send report')}
       ${mine.length ? `<h3 class="sub-head">Your reports</h3><ul class="list room-reports">${mine.map(r=>`<li><div class="reservation-row"><strong>${esc(r.category)}</strong><span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></div><p>${esc(r.details)}</p></li>`).join('')}</ul>` : ''}</section>
   </section>`;
@@ -1439,8 +1459,11 @@ async function services(preferRoom='', feedback='') {
     const quote = room && quoteStay(room, stay.departure, extendForm.departure.value);
     extendForm.querySelector('.extend-quote').textContent = quote ? `${plural(nightsBetween(stay.departure, extendForm.departure.value),'extra night')} · ${naira(quote.totalKobo)}` : '';
   };
-  extendForm.departure.addEventListener('input', showQuote);
-  showQuote();
+  if (extendForm) {
+    extendForm.departure.addEventListener('input', showQuote);
+    showQuote();
+  }
+  document.getElementById('retry-extension')?.addEventListener('click',()=>services(preferRoom));
   wire('extend', async (values, status) => {
     const result = await api('extend',{...values,id:stay.id,room:stay.room});
     if (result.due < 10000) return services(preferRoom,'Checkout updated.');
