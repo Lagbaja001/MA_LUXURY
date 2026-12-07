@@ -91,3 +91,72 @@ export const legacyRooms = [
   {id:'301',name:'The Grand Suite',type:'two-bedroom'},
   {id:'101',name:'The Studio',type:'studio'}
 ].map(room => ({...layouts[room.type],...room,resources:[room.id],retired:true}));
+
+const picture = (file, label, text = '') => ({src:`/previews/${file}.webp`,label,text});
+const bathroom = picture('shared-bathroom-full','Bathroom','Marble-look tiling and a lit vanity mirror.');
+const studioKitchen = picture('shared-studio-kitchen-full','Kitchenette','A fitted kitchenette with a sink, gas hob and microwave.');
+const studioPhotos = (id) => [
+  picture(`${id}-studio-bedroom-full`,'Bedroom'),
+  picture(`${id}-studio-desk-full`,'TV and desk'),
+  studioKitchen,
+  bathroom
+];
+const layoutsForPhotos = (id, apartment, {photoPrefix = id, extras = []} = {}) => {
+  const studio = studioPhotos(photoPrefix);
+  return {
+    [id]: {scenes:[...apartment,bathroom],extras},
+    [id+'-max']: {
+      scenes:[...apartment,{...studio[0],label:'Studio bedroom'},bathroom],
+      extras:[...extras,{...studio[1],label:'Studio TV and desk'},{...studioKitchen,label:'Studio kitchenette'}]
+    },
+    [id+'-studio']: {scenes:studio}
+  };
+};
+
+export const roomPhotography = {
+  'countryside-max': {
+    scenes:[
+      picture('countryside-living-full','Living room','A sectional sofa and a wall-mounted TV.'),
+      picture('countryside-kitchen-full','Kitchen','A fitted kitchen with a gas hob, an oven and a microwave.'),
+      picture('countryside-bedroom-one-full','Bedroom','Three bedrooms with air conditioning and soft lighting.'),
+      picture('countryside-lounge-full','Lounge','A lounge with a swing chair and seating.'),
+      bathroom
+    ],
+    extras:[
+      picture('countryside-bedroom-two-full','Second bedroom'),
+      picture('countryside-bedroom-three-full','Third bedroom'),
+      picture('countryside-living-alt-full','Living room from the hallway'),
+      picture('countryside-tv-full','Living room TV'),
+      picture('countryside-kitchen-alt-full','Kitchen from the far end')
+    ]
+  },
+  ...layoutsForPhotos('westmont',[
+    picture('westmont-living-full','Living room'),
+    picture('westmont-kitchen-full','Kitchen'),
+    picture('westmont-bedroom-one-full','First bedroom'),
+    picture('westmont-bedroom-two-full','Second bedroom')
+  ]),
+  ...layoutsForPhotos('streamwood',[
+    picture('streamwood-living-full','Living room'),
+    picture('streamwood-kitchen-full','Kitchen'),
+    picture('streamwood-bedroom-full','First bedroom'),
+    picture('streamwood-bedroom-two-full','Second bedroom')
+  ]),
+  ...layoutsForPhotos('derry',[
+    picture('darien-living-full','Living room'),
+    picture('darien-kitchen-full','Kitchen'),
+    picture('darien-bedroom-one-full','First bedroom'),
+    picture('darien-bedroom-two-full','Second bedroom')
+  ],{photoPrefix:'darien',extras:[picture('darien-kitchen-alt-full','Kitchen from the entrance')]}),
+  'plydon-hills': {
+    scenes:[
+      picture('clarendon-bedroom-full','Bedroom'),
+      picture('clarendon-television-full','TV wall'),
+      picture('clarendon-kitchen-full','Kitchenette'),
+      bathroom,
+      picture('clarendon-hills-outdoor-lounge','Outdoor lounge','An outdoor seating area with views over the neighbourhood.')
+    ],
+    extras:[picture('clarendon-bedroom-alt-full','Bedroom from the other side')]
+  },
+  'test-apartment': {scenes:[picture('clarendon-bedroom-full','Bedroom')]}
+};

@@ -1,5 +1,5 @@
 import {quoteStay, shiftDate} from './pricing.js';
-import { apartmentTypes, legacyRooms, rooms } from './rooms.mjs';
+import { apartmentTypes, legacyRooms, roomPhotography, rooms } from './rooms.mjs';
 import { assets, houseRules, media, qrMatrix } from './assets.mjs';
 import { receiptFromLink, whatsappNumber, whatsappReceipt } from './whatsapp.mjs';
 
@@ -374,27 +374,6 @@ function serveMedia(request, [type, encoded]) {
   headers.set('Content-Length',String(end-start+1));
   return new Response(bytes.subarray(start,end+1),{status:206,headers});
 }
-// Apartments photographed together: Darien Max is the two-bedroom plus the studio (the grey-headboard bedroom),
-// so those two listings show the matching Darien Max photos instead of keeping copies of their own.
-const dmax = n => `/previews/derry-max-photo-${n}.webp`;
-const wmax = n => `/previews/westmont-max-photo-${n}.webp`;
-const smax = n => `/previews/streamwood-max-photo-${n}.webp`;
-const sharedPhotos = {
-  // Darien's two bedrooms and kitchen also belong to the Max layout. The studio keeps its own photos.
-  'derry-max': {photo:'/previews/darien-bedroom-one.webp', gallery:['/previews/derry-max.jpg','/previews/darien-bedroom-two.webp',...['02','11','12','13','14','15'].map(dmax)]},
-  derry: {photo:'/previews/darien-bedroom-one.webp', gallery:['/previews/derry-max.jpg','/previews/darien-bedroom-two.webp',...['02','11','12','15'].map(dmax)]},
-  'derry-studio': {photo:dmax('13'), gallery:['14','15'].map(dmax)},
-  // Westmont: 01 TV and fireplace, 02 lounge, 03 kitchen, 04–05 bedrooms; studio 06 bed, 07 kitchenette, 08 bathroom
-  'westmont-max': {photo:'/previews/westmont-max.jpg', gallery:[wmax('02'),wmax('03'),wmax('04'),wmax('05'),'/previews/westmont-bedroom-angle.webp',wmax('06'),'/previews/westmont-studio-kitchenette.webp',wmax('08')]},
-  westmont: {photo:wmax('02'), gallery:['/previews/westmont-max.jpg',wmax('03'),wmax('04'),wmax('05'),'/previews/westmont-bedroom-angle.webp']},
-  'westmont-studio': {photo:wmax('06'), gallery:['/previews/westmont-studio-kitchenette.webp',wmax('08')]},
-  // Streamwood: 01 living room, 02 kitchen, 03–04 bedrooms, 05 bathroom; studio 06 bed, 07 desk, 08 kitchenette, 09 bathroom
-  'streamwood-max': {photo:'/previews/streamwood-max.jpg', gallery:[smax('02'),'/previews/streamwood-bedroom.webp',...['04','05','06','07','08','09'].map(smax)]},
-  streamwood: {photo:'/previews/streamwood-max.jpg', gallery:[smax('02'),'/previews/streamwood-bedroom.webp',...['04','05'].map(smax)]},
-  'streamwood-studio': {photo:smax('06'), gallery:['07','08','09'].map(smax)},
-  'plydon-hills': {photo:'/previews/plydon-hills.jpg', gallery:['02','03','04'].map(n=>`/previews/plydon-hills-photo-${n}.webp`).concat('/previews/clarendon-hills-outdoor-lounge.webp')},
-  'test-apartment': {photo:'/previews/plydon-hills.jpg', gallery:[]}
-};
 // Public address printed on QR codes, whichever address the owner opened the dashboard from.
 const SITE = 'https://www.maluxuryapartments.com';
 
@@ -740,15 +719,12 @@ async function api(request, env, url) {
     apartmentTypes,
     rooms:[...rooms.map(room => {
       const video = '/previews/'+room.id+'.mp4';
-      const shared = sharedPhotos[room.id];
-      const photo = shared?.photo ?? '/previews/'+room.id+'.jpg';
-      const gallery = shared?.gallery ?? Object.keys(media).filter(path => path.startsWith('/previews/'+room.id+'-photo-')).sort();
-      return {
-        ...room,
-        video:Object.hasOwn(media,video) ? video : null,
-        photo:Object.hasOwn(media,photo) ? photo : null,
-        gallery
-      };
+      const photography = roomPhotography[room.id] ?? {scenes:[]};
+      const scenes = photography.scenes.filter(({src})=>Object.hasOwn(media,src));
+      const extras = (photography.extras ?? []).filter(({src})=>Object.hasOwn(media,src));
+      const photo = scenes[0]?.src ?? null;
+      const gallery = [...new Set([...scenes.slice(1),...extras].map(({src})=>src))].filter(src=>src!==photo);
+      return {...room,video:Object.hasOwn(media,video) ? video : null,photo,gallery,scenes};
     }), ...(await all(partnerSelect+' WHERE p.published=1 ORDER BY p.name')).map(partnerRoom)],
     legacyRooms,today:today(),demo:true
   });

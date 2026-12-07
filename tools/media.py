@@ -1,20 +1,24 @@
-"""Make every site photo load fast: smaller copies, a tiny blurred preview and a version fingerprint.
+"""Make every site photo load fast: responsive copies and a version fingerprint.
 
 Run after adding or changing anything in public/previews (tools/photos.py runs it for you):
   python3 tools/media.py
 
+To prepare new originals without cropping, stretching, or zooming:
+  python3 tools/media.py --full-frame name.webp=/path/to/photo.jpg ...
+
 For each photo in public/previews it writes
   public/previews/<width>/<name>.webp for widths 600, 900, 1400 and 1800 (only when the photo is wider)
 and public/media.json, which the site reads to choose the right size for each screen:
-  {"/previews/<file>": {"v": <fingerprint>, "w": width, "h": height, "sizes": [600, 1200], "lqip": "data:image/webp;base64,…"}}
+  {"/previews/<file>": {"v": <fingerprint>, "w": width, "h": height, "sizes": [600, 1200]}}
 Videos only get a fingerprint. The fingerprint changes whenever the file changes, so browsers can
 keep photos for a year and still fetch a replaced one at once. build.mjs refuses to build if
 media.json is out of date.
 
 Needs: pip install pillow
 """
-import base64, hashlib, io, json, os
-from PIL import Image
+import argparse, hashlib, io, json, os, subprocess, tempfile
+from pathlib import Path
+from PIL import Image, ImageCms, ImageFilter, ImageOps
 
 ROOT = os.path.join(os.path.dirname(__file__), '..', 'public')
 PREVIEWS = os.path.join(ROOT, 'previews')
@@ -27,6 +31,28 @@ def fingerprint(path):
 
 def webp_bytes(im, quality):
     out = io.BytesIO(); im.save(out, 'WEBP', quality=quality, method=6); return out.getvalue()
+
+
+def prepare_full_frame(spec):
+    name, delimiter, source = spec.partition('=')
+    if not delimiter or Path(name).name != name or not name.endswith('.webp'):
+        raise ValueError('Use name.webp=/path/to/photo for each original')
+    with tempfile.TemporaryDirectory() as temporary:
+        if Path(source).suffix.lower() in ('.heic', '.heif'):
+            decoded = str(Path(temporary) / 'original.png')
+            subprocess.run(['sips', '-s', 'format', 'png', source, '--out', decoded], check=True, capture_output=True)
+            source = decoded
+        with Image.open(source) as original:
+            image = ImageOps.exif_transpose(original).convert('RGB')
+            if profile := original.info.get('icc_profile'):
+                image = ImageCms.profileToProfile(image, io.BytesIO(profile), ImageCms.createProfile('sRGB'))
+        image.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
+        # Sharpen edges in the luminance channel to preserve the original framing and colours.
+        lightness, blue_difference, red_difference = image.convert('YCbCr').split()
+        lightness = lightness.filter(ImageFilter.UnsharpMask(radius=1.1, percent=110, threshold=3))
+        image = Image.merge('YCbCr', (lightness, blue_difference, red_difference)).convert('RGB')
+        image.save(os.path.join(PREVIEWS, name), 'WEBP', quality=91, method=6)
+        print(f'{name}: {image.width} × {image.height}')
 
 
 def main():
@@ -51,11 +77,9 @@ def main():
             target = os.path.join(folder, stem); wanted[width].add(stem)
             if not (os.path.exists(target) and previous.get('/previews/' + name, {}).get('v') == v):
                 small = im.resize((width, round(h * width / w)), Image.LANCZOS)
-                with open(target, 'wb') as f: f.write(webp_bytes(small, 80))
+                with open(target, 'wb') as f: f.write(webp_bytes(small, 86))
                 made += 1
             entry['sizes'].append(width)
-        tiny = im.resize((16, max(1, round(h * 16 / w))), Image.LANCZOS)
-        entry['lqip'] = 'data:image/webp;base64,' + base64.b64encode(webp_bytes(tiny, 45)).decode()
         manifest['/previews/' + name] = entry
     # Remove copies of photos that no longer exist.
     for width in WIDTHS:
@@ -69,4 +93,9 @@ def main():
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--full-frame', nargs='+', metavar='NAME=SOURCE')
+    args = parser.parse_args()
+    for spec in args.full_frame or []:
+        prepare_full_frame(spec)
     main()

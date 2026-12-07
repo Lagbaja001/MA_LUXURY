@@ -81,8 +81,8 @@ function syncAppNav() {
 }
 new MutationObserver(syncAppNav).observe(main, {childList:true});
 const options = (partnerRooms=[]) => [...rooms.filter(room=>!room.partner),...partnerRooms].map(r => `<option value="${r.id}">${esc(r.name)} · ${esc(typeLabel(r.type))}</option>`).join('');
-/* ── Photos: right size for each screen, cached by fingerprint, tiny blurred preview while loading ──
-   /media.json (made by tools/media.py) lists each photo's fingerprint, width, smaller copies and preview. */
+/* ── Photos: responsive sizes cached by fingerprint ──
+   /media.json (made by tools/media.py) lists each photo's fingerprint, dimensions, and available sizes. */
 let mediaInfo = {};
 const mediaUrl = path => mediaInfo[path]?.v ? `${path}?v=${mediaInfo[path].v}` : path;
 const sizedUrl = (path, width) => `/previews/${width}/${path.split('/').pop().replace(/\.\w+$/,'.webp')}?v=${mediaInfo[path].v}`;
@@ -91,11 +91,12 @@ const srcsetFor = path => {
   return info?.sizes?.length ? [...info.sizes.map(width=>`${sizedUrl(path,width)} ${width}w`), `${mediaUrl(path)} ${info.w}w`].join(', ') : '';
 };
 const smallUrl = path => mediaInfo[path]?.sizes?.length ? sizedUrl(path, mediaInfo[path].sizes[0]) : mediaUrl(path);
-const previewStyle = path => mediaInfo[path]?.lqip ? `style="background:#ddd5d0 url(${mediaInfo[path].lqip}) center/cover no-repeat"` : '';
-// src, srcset and sizes for an <img>; `prefix` 'data-' defers loading (see wireWalk).
-function imageAttrs(path, sizes, {prefix='', preview=true}={}) {
+// Use matching full-frame sizes. Solid backdrops keep uncropped margins clear while a photo loads.
+function imageAttrs(path, sizes, {prefix=''}={}) {
   const srcset = srcsetFor(path);
-  return `${prefix}src="${esc(mediaUrl(path))}"${srcset ? ` ${prefix}srcset="${esc(srcset)}" sizes="${sizes}"` : ''}${preview ? ' '+previewStyle(path) : ''} decoding="async"`;
+  const {w,h} = mediaInfo[path] ?? {};
+  const dimensions = w && h ? ` width="${w}" height="${h}"` : '';
+  return `${prefix}src="${esc(mediaUrl(path))}"${srcset ? ` ${prefix}srcset="${esc(srcset)}" sizes="${sizes}"` : ''}${dimensions} decoding="async"`;
 }
 function setImage(img, path, sizes) {
   const srcset = srcsetFor(path);
@@ -104,7 +105,7 @@ function setImage(img, path, sizes) {
 }
 const cardSizes = '(max-width: 560px) 72vw, (max-width: 1100px) 46vw, 400px';
 const photo = (room, attributes = '', sizes = cardSizes) => room?.photo
-  ? `<img ${imageAttrs(room.photo,sizes)} referrerpolicy="no-referrer" alt="${room.partner || room.gallery?.length ? esc(room.name)+' interior' : 'Interior from a temporarily assigned property video'}" ${attributes}>`
+  ? `<img ${imageAttrs(room.photo,sizes)} referrerpolicy="no-referrer" alt="${esc(room.scenes?.[0]?.label ? room.name+' — '+room.scenes[0].label : room.name+' interior')}" ${attributes}>`
   : '';
 const svg = (body, extra='') => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${body}</svg>`;
 const chevron = direction => svg(direction==='left' ? '<path d="M15 18l-6-6 6-6"/>' : '<path d="M9 18l6-6-6-6"/>');
@@ -273,11 +274,11 @@ function catalog() {
 /* ── Scroll story: a stay at MA Luxury, from check-in to checkout ── */
 const words = text => `<span class="words">${String(text).split(' ').map((word,i)=>`<span class="word"><span style="--w:${i}">${esc(word)}</span></span>`).join(' ')}</span>`;
 const storyRooms = [
-  {time:'11:00', label:'Living room', text:'A sectional sofa and a wall-mounted TV.'},
-  {time:'13:00', label:'Kitchen', text:'Gas hob, oven and microwave.'},
-  {time:'22:00', label:'Bedrooms', text:'Three bedrooms, beds made, towels laid out.'},
-  {time:'07:30', label:'Bathrooms', text:'Walk-in showers and lit mirrors.'}
-].map((room,index)=>({...room, src:`/previews/countryside-max-tall-${[3,2,1,7][index]}.webp`}));
+  {time:'11:00', label:'Living room', text:'A sectional sofa and a wall-mounted TV.', src:'/previews/countryside-living-full.webp'},
+  {time:'13:00', label:'Kitchen', text:'Gas hob, oven and microwave.', src:'/previews/countryside-kitchen-full.webp'},
+  {time:'22:00', label:'Bedrooms', text:'Three bedrooms with beds made and towels laid out.', src:'/previews/countryside-bedroom-one-full.webp'},
+  {time:'07:30', label:'Bathroom', text:'Marble-look tiling and a lit vanity mirror.', src:'/previews/shared-bathroom-full.webp'}
+];
 const bookingSteps = [
   ['Pick your dates','Choose check-in and checkout on the calendar.'],
   ['Add the guest','The staying guest’s name and one ID.'],
@@ -378,7 +379,6 @@ function wireStayScroll() {
   const steps = [...story.querySelectorAll('.story-step')];
   const stage = story.querySelector('.story-stage');
   const stageImages = [...stage.querySelectorAll('img')];
-  const figures = steps.map(step=>step.querySelector('.story-figure img'));
   const osdTime = document.getElementById('osd-time');
   const osdRoom = document.getElementById('osd-room');
   const ready = document.getElementById('ready');
@@ -389,7 +389,6 @@ function wireStayScroll() {
   const readyHeading = document.getElementById('ready-heading');
   const darkSections = [story, ready];
   const fmt = minutes => `${String(Math.floor(minutes/60)%24).padStart(2,'0')}:${String(Math.round(minutes%60)).padStart(2,'0')}`;
-  const lights = g => `brightness(${(0.32+0.68*g).toFixed(3)}) saturate(${(0.35+0.65*g).toFixed(3)})`;
   const still = reducedMotion();
   let activeStep = -1;
 
@@ -402,10 +401,8 @@ function wireStayScroll() {
     const heroRect = hero.getBoundingClientRect();
     const howRect = how.getBoundingClientRect();
     const stepRects = steps.map(step=>step.getBoundingClientRect());
-    const figureRects = figures.map(img=>img.getBoundingClientRect());
     const readyRect = ready.getBoundingClientRect();
     const darkRects = darkSections.map(section=>section.getBoundingClientRect());
-    const stageVisible = stage.offsetParent!==null;
 
     // ---- clock: interpolate between anchors passing the middle of the screen ----
     let minutes = anchors[0].minutes, chapter = anchors[0].chapter;
@@ -444,15 +441,6 @@ function wireStayScroll() {
       osdRoom.textContent = storyRooms[current].label;
     }
     osdTime.textContent = fmt(minutes);
-    if (!still) {
-      if (stageVisible) {
-        const rect = stepRects[current];
-        const g = clamp((marker-rect.top+vh*0.25)/(vh*0.45));
-        stageImages[current].style.filter = lights(g);
-      } else {
-        figureRects.forEach((rect,i)=>{ figures[i].style.filter = lights(clamp((vh*0.92-rect.top)/(vh*0.5))); });
-      }
-    }
 
     const atBottom = scrollY+vh >= document.documentElement.scrollHeight-4;
     const readyProgress = atBottom ? 1 : clamp((vh*0.9-readyRect.top)/(vh*0.45));
@@ -489,103 +477,16 @@ function renderCatalog(home) {
   </section>`;
 }
 function signInLink(label='Sign in') { return `<a class="button" href="/account?next=${encodeURIComponent(path)}">${label}</a>`; }
-/* ── Apartment walk-through: the room fills the screen and moves forward as you scroll ── */
-const scene = (prefix, n, label, text) => ({label, text, wide:`/previews/${prefix}-wide-${n}.webp`, tall:`/previews/${prefix}-tall-${n}.webp`});
-const landscapeScene = (file, label, text, portrait) => {
-  const photoPath = '/previews/'+file+'.webp';
-  return {label,text,wide:photoPath,tall:portrait ?? photoPath};
-};
-const walkScenes = {
-  'countryside-max': [
-    scene('countryside-max',3,'Living room'),
-    scene('countryside-max',2,'Kitchen','A fitted kitchen with a gas hob, a built-in oven and microwave, and plenty of cupboards.'),
-    scene('countryside-max',1,'Bedrooms','Three bedrooms with 5×6 beds, air conditioning and soft lighting.'),
-    scene('countryside-max',5,'TV and desk','Each bedroom has a 55-inch smart TV and a desk with an office chair.'),
-    landscapeScene('countryside-max-photo-09','Lounge','An open lounge by the stairs, with a swing chair and lounge chairs.','/previews/countryside-max-tall-9.webp'),
-    scene('countryside-max',7,'Bathrooms','Marble-tiled bathrooms with lit mirrors.')
-  ],
-  'derry-max': [
-    scene('derry-max',1,'Living room'),
-    scene('derry-max',2,'Kitchen','A fitted kitchen along the hallway, with a built-in oven and microwave.'),
-    landscapeScene('darien-bedroom-one','Bedrooms','Bedrooms with 5×6 beds, air conditioning and soft lighting.'),
-    scene('derry-max',11,'Work desks','Each bedroom has a 55-inch smart TV and a desk with an office chair.'),
-    scene('derry-max',13,'Studio','The studio bedroom joins the apartment through a connecting door.'),
-    scene('derry-max',12,'Balcony','A quiet balcony with two chairs and a side table.'),
-    scene('derry-max',15,'Bathrooms','Marble-tiled bathrooms with glass showers.')
-  ],
-  'derry': [
-    scene('derry-max',1,'Living room'),
-    scene('derry-max',2,'Kitchen','A fitted kitchen along the hallway, with a built-in oven and microwave.'),
-    landscapeScene('darien-bedroom-one','Bedrooms','Two bedrooms with 5×6 beds, air conditioning and soft lighting.'),
-    scene('derry-max',11,'Work desk','A 55-inch smart TV and a desk with an office chair.'),
-    scene('derry-max',12,'Balcony','A quiet balcony with two chairs and a side table.'),
-    scene('derry-max',15,'Bathroom','A marble-tiled bathroom with a glass shower.')
-  ],
-  'derry-studio': [
-    scene('derry-max',13,'Bedroom'),
-    scene('derry-max',14,'TV and desk','A wall-mounted TV over a work desk, and a full-length mirror.'),
-    scene('derry-max',15,'Bathroom','A marble-tiled bathroom with a glass shower.')
-  ],
-  'westmont-max': [
-    scene('westmont-max',1,'Living room'),
-    scene('westmont-max',2,'Lounge','Leather chairs and a sofa under a lit ceiling.'),
-    scene('westmont-max',3,'Kitchen','A fitted kitchen with a marble splashback, a gas hob and a built-in oven.'),
-    landscapeScene('westmont-max-photo-04','Bedrooms','Bedrooms with 5×6 beds, armchairs and air conditioning.'),
-    scene('westmont-max',6,'Studio','The studio joins the apartment through a connecting door.'),
-    scene('westmont-max',8,'Bathrooms','Marble-tiled bathrooms with glass showers and lit mirrors.')
-  ],
-  'westmont': [
-    scene('westmont-max',2,'Living room'),
-    scene('westmont-max',1,'Fireplace','A 65-inch smart TV over a fireplace, with a home theatre.'),
-    scene('westmont-max',3,'Kitchen','A fitted kitchen with a marble splashback, a gas hob and a built-in oven.'),
-    landscapeScene('westmont-max-photo-04','Bedrooms','Two bedrooms with 5×6 beds, armchairs and air conditioning.'),
-    scene('westmont-max',5,'Second bedroom','Soft lighting, a rug and blackout curtains.')
-  ],
-  'westmont-studio': [
-    scene('westmont-max',6,'Studio'),
-    scene('westmont-max',7,'Kitchenette','A kitchenette with a sink, a gas hob and a microwave, beside a full-length mirror.'),
-    scene('westmont-max',8,'Bathroom','A marble-tiled bathroom with a glass shower and a lit mirror.')
-  ],
-  'streamwood-max': [
-    scene('streamwood-max',1,'Living room'),
-    scene('streamwood-max',2,'Kitchen','A fitted kitchen with a gas hob, a built-in oven and microwave.'),
-    landscapeScene('streamwood-bedroom','Bedrooms','Bedrooms with 5×6 beds, armchairs and air conditioning.'),
-    scene('streamwood-max',6,'Studio','The studio joins the apartment through a connecting door.'),
-    scene('streamwood-max',5,'Bathrooms','Marble-tiled bathrooms with lit mirrors.')
-  ],
-  'streamwood': [
-    scene('streamwood-max',1,'Living room'),
-    scene('streamwood-max',2,'Kitchen','A fitted kitchen with a gas hob, a built-in oven and microwave.'),
-    landscapeScene('streamwood-bedroom','Bedrooms','Two bedrooms with 5×6 beds, armchairs and air conditioning.'),
-    scene('streamwood-max',4,'Second bedroom','A wall-mounted TV, a desk and warm bedside lights.'),
-    scene('streamwood-max',5,'Bathroom','A marble-tiled bathroom with a lit mirror.')
-  ],
-  'streamwood-studio': [
-    scene('streamwood-max',6,'Studio'),
-    scene('streamwood-max',7,'TV and desk','A wall-mounted 55-inch smart TV over a work desk.'),
-    scene('streamwood-max',8,'Kitchenette','A kitchenette with a sink, a hob and a microwave.'),
-    scene('streamwood-max',9,'Bathroom','A marble-tiled bathroom with a glass shower and a lit mirror.')
-  ],
-  'plydon-hills': [
-    scene('plydon-hills',1,'Bedroom'),
-    scene('plydon-hills',2,'Bed and TV','A 5×6 bed facing a wall-mounted smart TV.'),
-    scene('plydon-hills',3,'TV wall','A 55-inch smart TV with warm accent lighting and a shelf.'),
-    scene('plydon-hills',4,'Bathroom','A marble-tiled bathroom with a shower.'),
-    landscapeScene('clarendon-hills-outdoor-lounge','Outdoor lounge','An outdoor seating area with views over the neighbourhood.')
-  ]
-};
-const scenesFor = room => walkScenes[room.id] ?? (room.photo ? [{label:'Inside', tall:room.photo}] : []);
-// Portrait-only photos fill a wide screen with a soft blurred copy behind the sharp photo.
+/* ── Apartment walk-through ── */
+const scenesFor = room => room.scenes?.length ? room.scenes : room.photo ? [{label:'Inside',src:room.photo}] : [];
+const walkInline = (scene, room) => scene ? `<figure class="walk-inline">
+  <img ${imageAttrs(scene.src,'calc(100vw - 32px)')} alt="${esc(room.name+', '+scene.label.toLowerCase())}" loading="lazy">
+</figure>` : '';
 const walkScene = (scene, index, room) => {
-  // The first room loads straight away; the others wait until it has arrived (see wireWalk).
   const prefix = index ? 'data-' : '';
-  const main = scene.wide ?? scene.tall;
-  // Blurred previews behind the photo: the tall one on phones, the wide one on bigger screens.
-  const preview = [mediaInfo[scene.tall]?.lqip && `--preview-tall:url(${mediaInfo[scene.tall].lqip})`, mediaInfo[main]?.lqip && `--preview-wide:url(${mediaInfo[main].lqip})`].filter(Boolean).join(';');
-  return `<figure class="walk-scene${scene.wide ? '' : ' ambient'}" data-label="${esc(scene.label)}"${preview ? ` style="${preview}"` : ''}>
-  ${scene.wide ? '' : `<img class="walk-fill" ${prefix}src="${esc(smallUrl(scene.tall))}" alt="" aria-hidden="true" decoding="async">`}
-  <picture>${scene.wide ? `<source media="(max-width: 899px)" ${prefix}srcset="${esc(srcsetFor(scene.tall) || mediaUrl(scene.tall))}" sizes="100vw">` : ''}<img class="walk-img" ${imageAttrs(main,'100vw',{prefix,preview:false})} alt="${esc(room.name+', '+scene.label.toLowerCase())}" ${index ? '' : 'fetchpriority="high"'}></picture>
-</figure>`;
+  return `<figure class="walk-scene" data-label="${esc(scene.label)}">
+    <img class="walk-img" ${imageAttrs(scene.src,'(max-width: 899px) calc(100vw - 32px), 55vw',{prefix})} alt="${esc(room.name+', '+scene.label.toLowerCase())}" ${index ? '' : 'fetchpriority="high"'}>
+  </figure>`;
 };
 function mediaDialogs(room) {
   const name = esc(room.name);
@@ -640,20 +541,19 @@ function wireWalk() {
   const scenes = [...walk.querySelectorAll('.walk-scene')];
   const label = document.getElementById('walk-label');
   const count = document.getElementById('walk-count');
+  const desktop = matchMedia('(min-width: 900px)');
   const clamp = value => Math.min(1,Math.max(0,value));
-  const still = reducedMotion();
   let frame = 0;
   let active = -1;
   const update = () => {
     frame = 0;
+    if (!desktop.matches) return;
     const rect = walk.getBoundingClientRect();
     const progress = clamp(-rect.top / Math.max(1, rect.height - innerHeight));
     const position = progress * (scenes.length-1);
     scenes.forEach((scene,i) => {
       // Each room fades in over the last part of the one before it.
       scene.style.opacity = i ? clamp((position-(i-1)-.5)/.5) : 1;
-      // Push in slowly, like stepping forward into the room.
-      if (!still) scene.style.transform = `scale(${1 + .05*(scenes.length>1 ? clamp((position-i+1)/2) : progress)})`;
     });
     const now = Math.round(position);
     if (now!==active && label) {
@@ -663,6 +563,7 @@ function wireWalk() {
     }
   };
   const loadRest = () => {
+    if (!desktop.matches) return;
     for (const el of walk.querySelectorAll('[data-src],[data-srcset]')) {
       if (el.dataset.srcset) { el.srcset = el.dataset.srcset; delete el.dataset.srcset; }
       if (el.dataset.src) { el.src = el.dataset.src; delete el.dataset.src; }
@@ -671,7 +572,8 @@ function wireWalk() {
   const first = scenes[0]?.querySelector('.walk-img');
   if (!first || first.complete) loadRest();
   else { first.addEventListener('load',loadRest,{once:true}); first.addEventListener('error',loadRest,{once:true}); setTimeout(loadRest,3000); }
-  const request = () => { if (!frame) frame = requestAnimationFrame(update); };
+  desktop.addEventListener('change',loadRest);
+  const request = () => { if (desktop.matches && !frame) frame = requestAnimationFrame(update); };
   addEventListener('scroll', request, {passive:true});
   addEventListener('resize', request);
   update();
@@ -1054,7 +956,7 @@ function apartment(room) {
       </div>
     </div>
     <div class="walk-track">
-      <div class="walk-step"><article class="walk-card walk-intro" id="walk-intro">
+      <div class="walk-step">${walkInline(scenes[0], room)}<article class="walk-card walk-intro" id="walk-intro">
         <a class="back" href="/stays">All apartments</a>
         <p class="walk-kicker">${facts}</p>
         <h1>${esc(room.name)}</h1>
@@ -1063,8 +965,8 @@ function apartment(room) {
         ${bookable ? `<div class="walk-actions">${book('Book now')}</div>` : ''}
         ${scenes.length>1 ? '<p class="walk-hint">Scroll down to look around</p>' : ''}
       </article></div>
-      ${scenes.slice(1).map((scene,i)=>`<div class="walk-step"><article class="walk-card"${i===scenes.length-2 ? ' id="walk-last"' : ''}>
-        <p class="walk-kicker">${i+2} of ${scenes.length}</p><h2>${esc(scene.label)}</h2><p>${esc(scene.text ?? '')}</p>
+      ${scenes.slice(1).map((scene,i)=>`<div class="walk-step">${walkInline(scene, room)}<article class="walk-card"${i===scenes.length-2 ? ' id="walk-last"' : ''}>
+        <p class="walk-kicker">${i+2} of ${scenes.length}</p><h2>${esc(scene.label)}</h2>${scene.text ? `<p>${esc(scene.text)}</p>` : ''}
         ${i===scenes.length-2 && bookable ? `<div class="walk-actions">${book('Book this apartment')}</div>` : ''}
       </article></div>`).join('')}
     </div>
