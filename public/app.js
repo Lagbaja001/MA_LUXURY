@@ -479,13 +479,12 @@ function renderCatalog(home) {
 function signInLink(label='Sign in') { return `<a class="button" href="/account?next=${encodeURIComponent(path)}">${label}</a>`; }
 /* ── Apartment walk-through ── */
 const scenesFor = room => room.scenes?.length ? room.scenes : room.photo ? [{label:'Inside',src:room.photo}] : [];
-const walkInline = (scene, room) => scene ? `<figure class="walk-inline">
-  <img ${imageAttrs(scene.src,'calc(100vw - 32px)')} alt="${esc(room.name+', '+scene.label.toLowerCase())}" loading="lazy">
-</figure>` : '';
 const walkScene = (scene, index, room) => {
   const prefix = index ? 'data-' : '';
+  const {w,h} = mediaInfo[scene.src] ?? {};
+  const sizes = w && h ? `max(100vw, ${Math.ceil(100*w/h)}svh)` : '100vw';
   return `<figure class="walk-scene" data-label="${esc(scene.label)}">
-    <img class="walk-img" ${imageAttrs(scene.src,'(max-width: 899px) calc(100vw - 32px), 55vw',{prefix})} alt="${esc(room.name+', '+scene.label.toLowerCase())}" ${index ? '' : 'fetchpriority="high"'}>
+    <img class="walk-img" ${imageAttrs(scene.src,sizes,{prefix})} alt="${esc(room.name+', '+scene.label.toLowerCase())}" ${index ? '' : 'fetchpriority="high"'}>
   </figure>`;
 };
 function mediaDialogs(room) {
@@ -538,18 +537,17 @@ function wireMediaDialogs(room) {
 }
 function wireWalk() {
   const walk = main.querySelector('.walk');
-  const scenes = [...walk.querySelectorAll('.walk-scene')];
+  const stage = walk.querySelector('.walk-stage');
+  const scenes = [...stage.querySelectorAll('.walk-scene')];
   const label = document.getElementById('walk-label');
   const count = document.getElementById('walk-count');
-  const desktop = matchMedia('(min-width: 900px)');
   const clamp = value => Math.min(1,Math.max(0,value));
   let frame = 0;
   let active = -1;
   const update = () => {
     frame = 0;
-    if (!desktop.matches) return;
     const rect = walk.getBoundingClientRect();
-    const progress = clamp(-rect.top / Math.max(1, rect.height - innerHeight));
+    const progress = clamp(-rect.top / Math.max(1, rect.height - stage.clientHeight));
     const position = progress * (scenes.length-1);
     scenes.forEach((scene,i) => {
       // Each room fades in over the last part of the one before it.
@@ -563,7 +561,6 @@ function wireWalk() {
     }
   };
   const loadRest = () => {
-    if (!desktop.matches) return;
     for (const el of walk.querySelectorAll('[data-src],[data-srcset]')) {
       if (el.dataset.srcset) { el.srcset = el.dataset.srcset; delete el.dataset.srcset; }
       if (el.dataset.src) { el.src = el.dataset.src; delete el.dataset.src; }
@@ -572,8 +569,7 @@ function wireWalk() {
   const first = scenes[0]?.querySelector('.walk-img');
   if (!first || first.complete) loadRest();
   else { first.addEventListener('load',loadRest,{once:true}); first.addEventListener('error',loadRest,{once:true}); setTimeout(loadRest,3000); }
-  desktop.addEventListener('change',loadRest);
-  const request = () => { if (desktop.matches && !frame) frame = requestAnimationFrame(update); };
+  const request = () => { if (!frame) frame = requestAnimationFrame(update); };
   addEventListener('scroll', request, {passive:true});
   addEventListener('resize', request);
   update();
@@ -956,7 +952,7 @@ function apartment(room) {
       </div>
     </div>
     <div class="walk-track">
-      <div class="walk-step">${walkInline(scenes[0], room)}<article class="walk-card walk-intro" id="walk-intro">
+      <div class="walk-step"><article class="walk-card walk-intro" id="walk-intro">
         <a class="back" href="/stays">All apartments</a>
         <p class="walk-kicker">${facts}</p>
         <h1>${esc(room.name)}</h1>
@@ -965,7 +961,7 @@ function apartment(room) {
         ${bookable ? `<div class="walk-actions">${book('Book now')}</div>` : ''}
         ${scenes.length>1 ? '<p class="walk-hint">Scroll down to look around</p>' : ''}
       </article></div>
-      ${scenes.slice(1).map((scene,i)=>`<div class="walk-step">${walkInline(scene, room)}<article class="walk-card"${i===scenes.length-2 ? ' id="walk-last"' : ''}>
+      ${scenes.slice(1).map((scene,i)=>`<div class="walk-step"><article class="walk-card"${i===scenes.length-2 ? ' id="walk-last"' : ''}>
         <p class="walk-kicker">${i+2} of ${scenes.length}</p><h2>${esc(scene.label)}</h2>${scene.text ? `<p>${esc(scene.text)}</p>` : ''}
         ${i===scenes.length-2 && bookable ? `<div class="walk-actions">${book('Book this apartment')}</div>` : ''}
       </article></div>`).join('')}

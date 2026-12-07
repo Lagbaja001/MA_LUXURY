@@ -182,7 +182,7 @@ button.glass {
 }
 .home-photos { position: absolute; inset: 0; z-index: -1; }
 .hero-cover { position: absolute; inset: 0; overflow: hidden; }
-.hero-cover > img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: right center; }
+.hero-cover > img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 58%; }
 .hero-cover::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background:
@@ -240,7 +240,7 @@ button.glass {
   background: var(--canvas-2);
 }
 .card-image::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(28 20 24 / .06); pointer-events: none; }
-.card-image img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.card-image img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 55%; }
 .listing-caption { padding: 12px 2px 0; }
 .listing-caption :is(h2, h3, h4) { font-size: 1.02rem; font-weight: 700; letter-spacing: -.012em; }
 .listing-caption p { margin: 2px 0 0; font-size: .9rem; color: var(--muted); }
@@ -271,7 +271,7 @@ button.glass {
 .media-stage { background: #171315; }
 .still { overflow: hidden; }
 .media-stage img, .media-stage video { display: block; width: 100%; height: clamp(310px, 38vw, 520px); background: #171315; }
-.media-stage img { object-fit: contain; }
+.media-stage img { object-fit: cover; object-position: center 55%; }
 .media-stage video { object-fit: contain; }
 .apartment-media figcaption { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 12px; color: var(--muted); font-size: .875rem; }
 .property-mosaic {
@@ -283,7 +283,7 @@ button.photo-tile, button.gallery-thumb {
 }
 button.photo-tile:active, button.gallery-thumb:active { transform: none; }
 .photo-tile:first-child { grid-row: span 2; }
-.photo-tile img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.photo-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .media-actions { position: absolute; right: 16px; bottom: 16px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
 .apartment-description { grid-area: description; }
@@ -373,16 +373,13 @@ button.calendar-day.range-end { border-radius: 0 10px 10px 0; }
 #date-quote:empty { display: none; }
 
 /* ── Apartment walk-through ─────────────────────────────────── */
-/* Keep the whole photo in view beside the apartment details. */
+/* The apartment photos fill the pinned stage while the details scroll over them. */
 .walk { position: relative; margin-top: calc(-1 * (var(--header-h) + env(safe-area-inset-top, 0px))); background: #120d10; }
 .walk-stage { position: sticky; top: 0; height: 100svh; overflow: hidden; background: #120d10; }
 .walk-scene { position: absolute; inset: 0; margin: 0; opacity: 0; background: #120d10; }
 .walk-scene:first-child { opacity: 1; }
-.walk-inline { display: none; }
-.walk-img {
-  position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain;
-  padding: calc(var(--header-h) + 74px) max(24px, calc((100vw - 1200px) / 2)) 88px calc(max(24px, (100vw - 1200px) / 2) + 458px);
-}
+.walk-img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 55%; }
+.walk-stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to bottom, transparent 72%, rgb(12 8 10 / .42)); }
 .walk-hud { position: absolute; z-index: 2; top: calc(var(--header-h) + env(safe-area-inset-top, 0px) + 18px); right: max(24px, calc((100vw - 1200px) / 2)); display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
 .walk-where { display: inline-flex; align-items: center; gap: 10px; min-height: 38px; margin: 0; padding: 8px 15px; border-radius: 999px; background: var(--glass-dark); border: 1px solid var(--glass-edge-dark); box-shadow: var(--glass-shine-dark); color: var(--white); font-size: .875rem; font-weight: 650; -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
 #walk-count { color: rgb(255 255 255 / .7); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -420,17 +417,12 @@ button.calendar-day.range-end { border-radius: 0 10px 10px 0; }
 body:has(.book-bar) .site-footer { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
 
 @media (max-width: 899px) {
-  .walk-stage { position: static; height: auto; padding-top: calc(var(--header-h) + env(safe-area-inset-top, 0px) + 12px); }
-  .walk-scene, .walk-where { display: none; }
-  .walk-hud { position: static; padding: 0 16px 12px; }
-  .walk-hud:not(:has(.walk-media)) { display: none; }
-  .walk-track { margin-top: 0; }
-  .walk-step { flex-direction: column; align-items: stretch; gap: 12px; min-height: 0; padding: 0 16px 28px; }
-  .walk-inline { display: block; margin: 0; }
-  .walk-inline img { display: block; width: 100%; height: auto; max-height: 70svh; object-fit: contain; }
+  .walk-step { align-items: flex-end; padding: calc(var(--header-h) + 76px) 16px calc(104px + env(safe-area-inset-bottom, 0px)); }
   .walk-card { width: 100%; padding: 22px 20px; border-radius: 20px; }
   .walk-card h1 { font-size: 2.3rem; }
   .walk-card h2 { font-size: 1.7rem; }
+  .walk-hud { top: calc(var(--header-h) + env(safe-area-inset-top, 0px) + 12px); right: 16px; left: 16px; justify-content: space-between; }
+  #walk-count { display: none; }
   .after-walk { padding-top: 32px; }
   .after-walk .apartment-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "description" "calendar" "booking"; }
   .after-walk .booking-panel { position: static; }
@@ -536,8 +528,12 @@ body:has(.book-bar) .site-footer { padding-bottom: calc(96px + env(safe-area-ins
 .dialog-bar form { margin: 0; }
 #photo-count { color: rgb(255 255 255 / .6); font-size: .875rem; font-variant-numeric: tabular-nums; }
 .property-dialog button.icon-button { background: rgb(255 255 255 / .1); border-color: transparent; color: var(--white); }
-.gallery-stage { position: relative; flex: 1; min-height: 0; }
-.gallery-image, .tour-video { display: block; width: 100%; height: min(68dvh, 720px); object-fit: contain; background: #121011; }
+.gallery-stage {
+  position: relative; flex: 0 0 min(68dvh, 720px); min-height: 0;
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
+}
+.gallery-image { display: block; max-width: 100%; max-height: 100%; object-fit: cover; }
+.tour-video { display: block; width: 100%; height: min(68dvh, 720px); object-fit: contain; background: #121011; }
 .property-dialog button.gallery-nav {
   position: absolute; top: 50%; translate: 0 -50%; width: 44px; height: 44px;
   background: rgb(255 255 255 / .92); color: var(--ink); box-shadow: 0 2px 12px rgb(0 0 0 / .25);
@@ -547,7 +543,7 @@ body:has(.book-bar) .site-footer { padding-bottom: calc(96px + env(safe-area-ins
 .gallery-thumbs { display: flex; gap: 6px; overflow-x: auto; padding: 12px 14px 14px; scrollbar-width: none; overscroll-behavior-x: contain; }
 .gallery-thumbs::-webkit-scrollbar { display: none; }
 button.gallery-thumb { flex: 0 0 72px; height: 54px; border-radius: 8px; opacity: .5; outline: 2px solid transparent; outline-offset: -2px; transition: opacity 150ms ease, outline-color 150ms ease; }
-.gallery-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.gallery-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
 button.gallery-thumb[aria-current="true"] { opacity: 1; outline-color: var(--white); }
 .tour-video { flex: 1; }
 
@@ -762,7 +758,7 @@ button.danger { color: var(--danger); }
 .stay-cards { display: grid; gap: 16px; }
 .stay-card { display: grid; grid-template-columns: 300px minmax(0, 1fr); overflow: hidden; background: var(--white); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow-sm); }
 .stay-photo { display: block; min-height: 240px; background: var(--canvas-2); }
-.stay-photo img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.stay-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .stay-body { display: grid; align-content: start; gap: 12px; padding: 20px 22px 22px; }
 .stay-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .stay-top small { font-size: .8rem; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
@@ -809,7 +805,7 @@ button.danger { color: var(--danger); }
 
 /* ── Room services (QR landing) ─────────────────────────────── */
 .room-hero { position: relative; isolation: isolate; display: grid; align-items: end; min-height: 280px; margin-bottom: 20px; overflow: hidden; border-radius: 20px; background: #1d1418; color: var(--white); }
-.room-hero img { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: contain; object-position: right center; }
+.room-hero img { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; }
 .room-hero::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(to top, rgb(18 10 14 / .74), rgb(18 10 14 / .08) 70%); }
 .room-hero.no-photo { min-height: 170px; }
 .room-hero-copy { padding: 24px; }
@@ -876,7 +872,7 @@ button.danger { color: var(--danger); }
 .auth-alternate { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; margin-top: 16px; color: var(--muted); font-size: .92rem; }
 .auth-alternate button { min-height: 32px; }
 .auth-photo { position: relative; margin: 0; border-radius: 22px; overflow: hidden; }
-.auth-photo img { display: block; width: 100%; height: 480px; object-fit: contain; background: var(--canvas-2); }
+.auth-photo img { display: block; width: 100%; height: 480px; object-fit: cover; }
 .auth-photo figcaption {
   position: absolute; left: 16px; bottom: 16px; padding: 7px 12px; border-radius: 10px; color: var(--white); font-weight: 650; font-size: .88rem;
   background: var(--glass-dark); border: 1px solid var(--glass-edge-dark); box-shadow: var(--glass-shine-dark); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
@@ -1054,8 +1050,7 @@ button.danger { color: var(--danger); }
 
   .home-intro { margin-top: 10px; border-radius: 18px; min-height: 0; }
   .home-photos { position: relative; inset: auto; aspect-ratio: 4 / 3; }
-  .hero-cover > img { object-position: center; }
-  .hero-cover::after { display: none; }
+  .hero-cover::after { background: linear-gradient(to top, #1d1418, transparent 38%); }
   .home-copy { padding: 14px 20px 24px; }
 
   .home-copy h1 { font-size: clamp(2.7rem, 13vw, 3.6rem); }
@@ -1121,9 +1116,17 @@ button.danger { color: var(--danger); }
 
   .property-dialog { width: 100%; height: 100dvh; max-height: 100dvh; border-radius: 0; }
   .dialog-bar { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
-  .gallery-image { height: 100%; }
+  .gallery-stage { flex: 1; }
   .gallery-thumbs { padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
   .property-dialog button.gallery-nav { width: 38px; height: 38px; }
+}
+
+@media (max-width: 360px) {
+  .site-header nav { gap: 4px; }
+  .site-header .brand { gap: 6px; }
+  .site-header .brand-name { font-size: 1.05rem; }
+  .navlinks a { font-size: .83rem; padding-inline: 5px; }
+  .navlinks .account-link { padding-inline: 8px; margin-left: 0; white-space: nowrap; }
 }
 
 /* ── Reduced motion: keep fades, drop movement ──────────────── */
@@ -1203,7 +1206,7 @@ button.danger { color: var(--danger); }
   box-shadow: 0 40px 80px -30px rgb(0 0 0 / .7);
 }
 .story-stage img {
-  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
   opacity: 0; transition: opacity 600ms ease;
 }
 .story-stage img.on { opacity: 1; }
@@ -1266,8 +1269,8 @@ body:has(.ready) .site-footer { margin-top: 0; }
   .story-body { grid-template-columns: 1fr; }
   .story-stage { display: none; }
   .story-step { min-height: 0; opacity: 1; padding-bottom: 56px; }
-  .story-figure { display: block; margin: 0 0 20px; border-radius: 18px; overflow: hidden; background: #000; }
-  .story-figure img { width: 100%; height: auto; display: block; }
+  .story-figure { display: block; margin: 0 0 20px; aspect-ratio: 3 / 4; border-radius: 18px; overflow: hidden; background: #000; }
+  .story-figure img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .ready-list { grid-template-columns: 1fr 1fr; margin-bottom: 48px; }
   .ready { padding-bottom: 88px; }
 }
