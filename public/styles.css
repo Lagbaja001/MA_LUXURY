@@ -313,7 +313,7 @@ button.photo-tile:active, button.gallery-thumb:active { transform: none; }
 .panel-rate strong { color: var(--ink); font-size: 1.5rem; font-weight: 700; letter-spacing: -.02em; }
 
 /* ── Availability calendar ──────────────────────────────────── */
-.availability { grid-area: calendar; padding-top: 8px; scroll-margin-top: calc(var(--header-h) + 16px); }
+.availability { --unavailable-bg: #eee; --unavailable-ink: #5c5c5c; grid-area: calendar; padding-top: 8px; scroll-margin-top: calc(var(--header-h) + 16px); }
 .availability > p { color: var(--muted); margin: 6px 0 20px; }
 #calendar-body { position: relative; }
 .calendar-nav { position: absolute; top: -4px; left: 0; right: 0; display: flex; justify-content: space-between; pointer-events: none; z-index: 1; }
@@ -329,15 +329,15 @@ button.calendar-day {
   transition: transform 120ms var(--ease-out), background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 button.calendar-day:active:not(:disabled) { transform: scale(.92); }
-button.calendar-day:disabled { background: transparent; color: var(--faint); text-decoration: line-through; text-decoration-color: rgb(161 154 157 / .7); cursor: default; }
-button.calendar-day.past:disabled { color: #cdc6c9; text-decoration: none; }
+button.calendar-day:disabled, .calendar-swatch { background: var(--unavailable-bg); color: var(--unavailable-ink); }
+button.calendar-day:disabled { cursor: default; }
 button.calendar-day.in-range { background: var(--accent-soft); color: var(--accent); border-radius: 0; }
 button.calendar-day.boundary { background: var(--accent); color: var(--white); text-decoration: none; }
 button.calendar-day.range-start { border-radius: 10px 0 0 10px; }
 button.calendar-day.range-end { border-radius: 0 10px 10px 0; }
 .calendar-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; }
 .calendar-footer p { color: var(--muted); margin: 0; font-size: .875rem; display: flex; align-items: center; gap: 8px; }
-.calendar-swatch { font-weight: 600; color: var(--faint); text-decoration: line-through; font-size: .84rem; }
+.calendar-swatch { display: inline-grid; place-items: center; min-width: 26px; min-height: 24px; border-radius: 6px; font-size: .84rem; font-weight: 600; }
 
 /* ── Reservation form ───────────────────────────────────────── */
 .booking-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 4px; padding: 0; list-style: none; gap: 6px; }

@@ -956,9 +956,9 @@ async function wireAvailability(room) {
       const available = selectingEnd ? freeDeparture(iso) : freeArrival(iso);
       const boundary = iso===arrival || iso===departure;
       const inRange = departure && iso>arrival && iso<departure;
-      const status = iso===arrival ? ', check-in' : iso===departure ? ', checkout' : !available ? ', unavailable' : '';
+      const status = iso===arrival ? ', check-in' : iso===departure ? ', checkout' : available ? ', available' : ', unavailable';
       const edge = departure && arrival!==departure ? iso===arrival ? ' range-start' : iso===departure ? ' range-end' : '' : '';
-      return `<button type="button" class="calendar-day${boundary?' boundary'+edge:inRange?' in-range':''}${iso<start?' past':''}" data-date="${iso}" aria-label="${fullDateLabel.format(date)}${status}" aria-pressed="${Boolean(boundary)}" ${available?'':'disabled'}>${index+1}</button>`;
+      return `<button type="button" class="calendar-day${boundary?' boundary'+edge:inRange?' in-range':''}" data-date="${iso}" aria-label="${fullDateLabel.format(date)}${status}" aria-pressed="${Boolean(boundary)}" ${available?'':'disabled'}>${index+1}</button>`;
     }).join('');
     return `<section class="calendar-month" aria-label="${monthLabel.format(value)}">
       <h3>${monthLabel.format(value)}</h3>
