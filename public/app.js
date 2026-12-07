@@ -92,11 +92,11 @@ const srcsetFor = path => {
 };
 const smallUrl = path => mediaInfo[path]?.sizes?.length ? sizedUrl(path, mediaInfo[path].sizes[0]) : mediaUrl(path);
 // Use matching full-frame sizes. Solid backdrops keep uncropped margins clear while a photo loads.
-function imageAttrs(path, sizes, {prefix=''}={}) {
+function imageAttrs(path, sizes) {
   const srcset = srcsetFor(path);
   const {w,h} = mediaInfo[path] ?? {};
   const dimensions = w && h ? ` width="${w}" height="${h}"` : '';
-  return `${prefix}src="${esc(mediaUrl(path))}"${srcset ? ` ${prefix}srcset="${esc(srcset)}" sizes="${sizes}"` : ''}${dimensions} decoding="async"`;
+  return `src="${esc(mediaUrl(path))}"${srcset ? ` srcset="${esc(srcset)}" sizes="${sizes}"` : ''}${dimensions} decoding="async"`;
 }
 function setImage(img, path, sizes) {
   const srcset = srcsetFor(path);
@@ -479,14 +479,31 @@ function renderCatalog(home) {
 function signInLink(label='Sign in') { return `<a class="button" href="/account?next=${encodeURIComponent(path)}">${label}</a>`; }
 /* ── Apartment walk-through ── */
 const scenesFor = room => room.scenes?.length ? room.scenes : room.photo ? [{label:'Inside',src:room.photo}] : [];
-const walkScene = (scene, index, room) => {
-  const prefix = index ? 'data-' : '';
-  const {w,h} = mediaInfo[scene.src] ?? {};
-  const sizes = w && h ? `max(100vw, ${Math.ceil(100*w/h)}svh)` : '100vw';
-  return `<figure class="walk-scene" data-label="${esc(scene.label)}">
-    <img class="walk-img" ${imageAttrs(scene.src,sizes,{prefix})} alt="${esc(room.name+', '+scene.label.toLowerCase())}" ${index ? '' : 'fetchpriority="high"'}>
-  </figure>`;
-};
+function walkStory(room, scenes, book) {
+  const stageSizes = '(max-width: 1340px) 50vw, 650px';
+  const mobileSizes = '(max-width: 560px) calc(100vw - 32px), calc(100vw - 48px)';
+  const alt = scene => esc(room.name+' — '+scene.label);
+  return `<div class="story-body">
+    ${scenes.length>1 ? `<nav class="walk-rail" aria-label="Walkthrough rooms">
+      ${scenes.map((scene,i) => `<button type="button" aria-label="Show ${esc(scene.label)}"${i===0?' aria-current="step"':''}>${i+1}</button>`).join('')}
+    </nav>` : ''}
+    <div class="story-steps">
+      ${scenes.map((scene,i) => `<article class="story-step${i===0?' active':''}"${i===scenes.length-1 && i>0?' id="walk-last"':''}>
+        <figure class="story-figure"><img ${imageAttrs(scene.src,mobileSizes)} alt="${alt(scene)}" loading="lazy"></figure>
+        <h2>${esc(scene.label)}</h2>
+        ${scene.text ? `<p>${esc(scene.text)}</p>` : ''}
+        ${i===scenes.length-1 && i>0 ? book('Book this apartment') : ''}
+      </article>`).join('')}
+    </div>
+    <div class="story-stage">
+      ${scenes.map((scene,i) => `<img class="${i===0?'on':''}" ${imageAttrs(scene.src,stageSizes)} alt="${alt(scene)}" loading="lazy"${i>0?' aria-hidden="true"':''}>`).join('')}
+      <div class="walk-photo-caption" aria-hidden="true">
+        ${scenes.length>1 ? `<span id="walk-count" class="osd osd-top"><span>1</span> / ${scenes.length}</span>` : ''}
+        <span class="osd osd-name">${esc(room.name)}</span>
+      </div>
+    </div>
+  </div>`;
+}
 function mediaDialogs(room) {
   const name = esc(room.name);
   const photos = roomPhotos(room);
@@ -537,41 +554,40 @@ function wireMediaDialogs(room) {
 }
 function wireWalk() {
   const walk = main.querySelector('.walk');
-  const stage = walk.querySelector('.walk-stage');
-  const scenes = [...stage.querySelectorAll('.walk-scene')];
-  const label = document.getElementById('walk-label');
-  const count = document.getElementById('walk-count');
-  const clamp = value => Math.min(1,Math.max(0,value));
+  const steps = [...walk.querySelectorAll('.story-step')];
+  const photos = [...walk.querySelectorAll('.story-stage img')];
+  const count = walk.querySelector('#walk-count span');
+  const stops = [...walk.querySelectorAll('.walk-rail button')];
+  const desktop = matchMedia('(min-width: 901px)');
   let frame = 0;
-  let active = -1;
+  let active = 0;
+
   const update = () => {
     frame = 0;
-    const rect = walk.getBoundingClientRect();
-    const progress = clamp(-rect.top / Math.max(1, rect.height - stage.clientHeight));
-    const position = progress * (scenes.length-1);
-    scenes.forEach((scene,i) => {
-      // Each room fades in over the last part of the one before it.
-      scene.style.opacity = i ? clamp((position-(i-1)-.5)/.5) : 1;
-    });
-    const now = Math.round(position);
-    if (now!==active && label) {
-      active = now;
-      label.textContent = scenes[now].dataset.label;
-      count.textContent = `${now+1} of ${scenes.length}`;
+    if (!desktop.matches) return;
+    const marker = innerHeight * .5;
+    let next = 0;
+    for (let i=1; i<steps.length; i++) {
+      if (steps[i].getBoundingClientRect().top >= marker) break;
+      next = i;
     }
+    if (next===active) return;
+    steps[active].classList.remove('active');
+    photos[active].classList.remove('on');
+    photos[active].setAttribute('aria-hidden','true');
+    steps[next].classList.add('active');
+    photos[next].classList.add('on');
+    photos[next].removeAttribute('aria-hidden');
+    stops[active].removeAttribute('aria-current');
+    stops[next].setAttribute('aria-current','step');
+    count.textContent = next+1;
+    active = next;
   };
-  const loadRest = () => {
-    for (const el of walk.querySelectorAll('[data-src],[data-srcset]')) {
-      if (el.dataset.srcset) { el.srcset = el.dataset.srcset; delete el.dataset.srcset; }
-      if (el.dataset.src) { el.src = el.dataset.src; delete el.dataset.src; }
-    }
-  };
-  const first = scenes[0]?.querySelector('.walk-img');
-  if (!first || first.complete) loadRest();
-  else { first.addEventListener('load',loadRest,{once:true}); first.addEventListener('error',loadRest,{once:true}); setTimeout(loadRest,3000); }
-  const request = () => { if (!frame) frame = requestAnimationFrame(update); };
-  addEventListener('scroll', request, {passive:true});
-  addEventListener('resize', request);
+
+  stops.forEach((button,i) => { button.onclick = () => steps[i].scrollIntoView({block:'start'}); });
+  const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
+  addEventListener('scroll',schedule,{passive:true});
+  addEventListener('resize',schedule);
   update();
 }
 const dayMs = 86400000;
@@ -943,28 +959,18 @@ function apartment(room) {
   const book = label => bookable ? `<a class="button big" href="#dates">${label}</a>` : '';
   const mediaButtons = (photos.length>1 ? `<button type="button" class="glass" data-open-photo="0">${gridIcon}<span>All ${photos.length} photos</span></button>` : '')
     + (room.video ? `<button type="button" class="glass" data-open-tour>${playIcon}<span>Video</span></button>` : '');
-  main.innerHTML = `<section class="walk" style="--steps:${Math.max(1,scenes.length)}" aria-label="Look around ${esc(room.name)}">
-    <div class="walk-stage">
-      ${scenes.map((scene,i)=>walkScene(scene,i,room)).join('')}
-      <div class="walk-hud">
-        ${scenes.length>1 ? `<p class="walk-where"><span id="walk-label">${esc(scenes[0].label)}</span><span id="walk-count">1 of ${scenes.length}</span></p>` : ''}
-        ${mediaButtons ? `<div class="walk-media">${mediaButtons}</div>` : ''}
-      </div>
-    </div>
-    <div class="walk-track">
-      <div class="walk-step"><article class="walk-card walk-intro" id="walk-intro">
-        <a class="back" href="/stays">All apartments</a>
-        <p class="walk-kicker">${facts}</p>
-        <h1>${esc(room.name)}</h1>
+  main.innerHTML = `<section class="story walk" aria-labelledby="walk-heading">
+    <div class="frame">
+      <div class="section-head walk-intro" id="walk-intro">
+        <p class="story-kicker">${facts}</p>
+        <h1 id="walk-heading">${scenes.length ? 'Inside '+esc(room.name)+'.' : esc(room.name)}</h1>
         ${room.operator ? `<p class="listing-operator">Hosted by ${esc(room.operator)}</p>` : ''}
-        ${bookable ? listingRate(room) : '<p>This preview apartment has been retired.</p>'}
-        ${bookable ? `<div class="walk-actions">${book('Book now')}</div>` : ''}
-        ${scenes.length>1 ? '<p class="walk-hint">Scroll down to look around</p>' : ''}
-      </article></div>
-      ${scenes.slice(1).map((scene,i)=>`<div class="walk-step"><article class="walk-card"${i===scenes.length-2 ? ' id="walk-last"' : ''}>
-        <p class="walk-kicker">${i+2} of ${scenes.length}</p><h2>${esc(scene.label)}</h2>${scene.text ? `<p>${esc(scene.text)}</p>` : ''}
-        ${i===scenes.length-2 && bookable ? `<div class="walk-actions">${book('Book this apartment')}</div>` : ''}
-      </article></div>`).join('')}
+        <div class="walk-toolbar">
+          ${bookable ? listingRate(room) : '<p>This preview apartment has been retired.</p>'}
+          <div class="walk-actions">${book('Book now')}${mediaButtons}</div>
+        </div>
+      </div>
+      ${scenes.length ? walkStory(room,scenes,book) : ''}
     </div>
   </section>
   ${mediaDialogs(room)}
@@ -982,7 +988,7 @@ function apartment(room) {
     </div>
   </section>
   ${bookable ? `<div class="mobile-book-bar book-bar" id="mobile-book-bar"><div class="book-bar-info"><strong>${esc(room.name)}</strong>${panelRate(room,true)}</div><a class="button big" href="#dates">Book now</a></div>` : ''}`;
-  if (scenes.length) wireWalk();
+  if (scenes.length>1) wireWalk();
   wireMediaDialogs(room);
   wireBookBar();
   if (bookable) return wireAvailability(room);
