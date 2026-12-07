@@ -187,64 +187,6 @@ const panelHead = (title, extra='') => `<div class="panel-head"><h2>${title}</h2
 const statStrip = items => `<dl class="stats">${items.map(([label,value,hint])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd>${hint?`<small>${esc(hint)}</small>`:''}</div>`).join('')}</dl>`;
 const emptyState = (text, action='') => `<div class="empty">${icon.check}<p>${text}</p>${action}</div>`;
 const heroSizes = '(max-width: 1100px) 100vw, 1260px';
-function rotatingPhoto(photos, index, label, priority=false) {
-  return `<span class="rotating-frame" data-rotation-index="${index}">
-    <img class="rotation-visible" ${imageAttrs(photos[index],heroSizes)} alt="${esc(label)}" ${priority ? 'fetchpriority="high"' : ''}>
-    <img alt="">
-  </span>`;
-}
-function wirePhotoRotation(stage, photos, label, step=1) {
-  if (!stage || photos.length < 2) return;
-  const frames = [...stage.querySelectorAll('[data-rotation-index]')];
-  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let timer;
-  let loading = false;
-  let generation = 0;
-
-  const paused = () => document.hidden || !stage.isConnected ||
-    stage.matches(':hover, :focus-within') || document.querySelector('dialog[open]');
-  async function advance() {
-    if (loading || paused()) return;
-    loading = true;
-    const started = generation;
-    try {
-      const swaps = await Promise.all(frames.map(async frame => {
-        const index = (Number(frame.dataset.rotationIndex)+step)%photos.length;
-        const previous = frame.querySelector('.rotation-visible');
-        const next = frame.querySelector('img:not(.rotation-visible)');
-        setImage(next, photos[index], heroSizes);
-        await next.decode();
-        return {frame,index,previous,next};
-      }));
-      if (!timer || generation !== started || paused()) return;
-      for (const {frame,index,previous,next} of swaps) {
-        next.alt = label;
-        previous.alt = '';
-        next.classList.add('rotation-visible');
-        previous.classList.remove('rotation-visible');
-        frame.dataset.rotationIndex = index;
-        const tile = frame.closest('[data-open-photo]');
-        if (tile) {
-          tile.dataset.openPhoto = index;
-          tile.setAttribute('aria-label',`Open ${label} ${index+1}`);
-        }
-      }
-    } catch {
-      // Preserve the current photo if the next one fails to load.
-    } finally {
-      loading = false;
-    }
-  }
-
-  function setPlaying(playing) {
-    generation++;
-    clearInterval(timer);
-    timer = playing ? setInterval(advance,12000) : undefined;
-  }
-
-  reducedMotion.addEventListener('change',event=>setPlaying(!event.matches));
-  setPlaying(!reducedMotion.matches);
-}
 /* ── Prices: today's price, the old price after a change, and the next change before it happens ── */
 const rateDay = iso => dayMonth.format(new Date(iso));
 const rateRange = (from,to) => from.slice(0,7)===to.slice(0,7)
@@ -311,15 +253,11 @@ const listing = (room, eager, heading, order=0) => `<article class="apartment-ca
 function catalog() {
   const home = path === '/';
   const featured = roomFor('countryside-max');
-  const sourcePhotos = roomPhotos(featured);
-  const featuredPhotos = [0,1,2,3,8,7].map(index=>sourcePhotos[index]).filter(Boolean);
-  // Wide screens get 2400×1200 landscape crops of the same six photos; phones keep the portrait shots.
-  const heroPhotos = featuredPhotos.length===6 && matchMedia('(min-width: 700px)').matches
-    ? featuredPhotos.map((_,index)=>`/previews/countryside-max-hero-${index+1}.webp`) : featuredPhotos;
+  const exterior = '/previews/ma-luxury-exterior.webp';
   main.classList.toggle('home',home);
   main.innerHTML = (home ? `<section class="frame home-intro" data-chapter="Arrive" data-time="10:00">
-    <div class="home-photos" id="home-photos">
-      <div class="hero-cover">${heroPhotos.length>1 ? rotatingPhoto(heroPhotos,0,'Countryside Max interior',true) : photo(featured,'fetchpriority="high"',heroSizes)}</div>
+    <div class="home-photos">
+      <div class="hero-cover"><img ${imageAttrs(exterior,heroSizes)} alt="MA Luxury Apartments exterior at night" fetchpriority="high"></div>
     </div>
     <div class="home-copy">
       <h1 data-reveal="words">${words('Serviced apartments.')}</h1>
@@ -328,7 +266,6 @@ function catalog() {
     </div>
     ${featured ? `<a class="hero-property" href="/apartment/countryside-max"><span class="hero-property-title">Countryside Max<small>Three bedrooms · Up to ${guestLabel(featured.capacity ?? 6)}</small></span>${chevron('right')}</a>` : ''}
   </section>` : '') + renderCatalog(home) + (home ? howSection() + storySection(featured) + readySection() + stayRail() : '');
-  if (home) wirePhotoRotation(document.getElementById('home-photos'),heroPhotos,'Countryside Max interior',1);
   wireReveals(main);
   if (home) wireStayScroll();
 }
@@ -435,7 +372,6 @@ function wireStayScroll() {
   const railChapter = document.getElementById('rail-chapter');
   const hero = main.querySelector('.home-intro');
   const heroCopy = hero.querySelector('.home-copy');
-  const heroPhotos = hero.querySelector('.home-photos');
   const how = document.getElementById('how-track');
   const howSteps = [...how.querySelectorAll('.how-step')];
   const story = document.getElementById('story');
@@ -493,7 +429,6 @@ function wireStayScroll() {
       const heroProgress = clamp(-heroRect.top/(heroRect.height*0.9));
       heroCopy.style.transform = `translate3d(0,${(-heroProgress*70).toFixed(1)}px,0)`;
       heroCopy.style.opacity = (1-heroProgress*1.25).toFixed(3);
-      heroPhotos.style.transform = `translate3d(0,${(heroProgress*heroRect.height*0.18).toFixed(1)}px,0) scale(${(1+heroProgress*0.06).toFixed(4)})`;
     }
 
     const howProgress = clamp((vh*0.72-howRect.top)/(howRect.height+vh*0.12));
