@@ -52,7 +52,8 @@ const handler = async (req,res) => {
   const url = new URL(req.url,'http://'+req.headers.host);
   const init = {method:req.method,headers:req.headers};
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    const limit = url.pathname==='/api/bookings' ? 4*1024*1024+16000 : 12000;
+    const limit = url.pathname==='/api/bookings' ? 4*1024*1024+16000
+      : url.pathname==='/api/booking-workbook' ? 2*1024*1024 : 12000;
     const chunks = [];
     let size = 0;
     for await(const chunk of req) {

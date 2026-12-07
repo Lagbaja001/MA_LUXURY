@@ -66,3 +66,4 @@ await copyFile(new URL('./worker.mjs',import.meta.url),new URL('index.js',out));
 await copyFile(new URL('./rooms.mjs',import.meta.url),new URL('rooms.mjs',out));
 await copyFile(new URL('./whatsapp.mjs',import.meta.url),new URL('whatsapp.mjs',out));
 await copyFile(new URL('./public/pricing.js',import.meta.url),new URL('pricing.js',out));
+await copyFile(new URL('./booking-workbook.mjs',import.meta.url),new URL('booking-workbook.mjs',out));

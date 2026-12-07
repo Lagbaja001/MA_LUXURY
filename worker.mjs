@@ -155,7 +155,7 @@ function bookingInsert(stmt, id, account, room, arrival, departure, status, reas
   const holdUntil = status==='pending' ? new Date(Date.now()+holdMs).toISOString() : null;
   return stmt(`INSERT INTO bookings (id,account,room,arrival,departure,status,reason,hold_until)
      SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS
-     (SELECT 1 FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying}
+     (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(conflicts)}) AND ${occupying}
       AND arrival ${status==='blocked'?'<':'<='} ?
       AND (departure>? OR (departure=? AND status<>'blocked')))${status==='pending' && room.partner
         ? ' AND EXISTS (SELECT 1 FROM partner_listings WHERE id=? AND published=1)' : ''}`,
@@ -167,6 +167,81 @@ async function reserveDates(stmt, account, room, arrival, departure, status, rea
   const result = await bookingInsert(stmt,id,account,room,arrival,departure,status,reason).run();
   if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
   return id;
+}
+
+// Imported holds cover the marked nights. A website reservation also reserves its checkout day.
+const overlapsHold = (arrival,departure,other) => other.arrival < departure &&
+  (other.departure > arrival || (other.departure===arrival && other.status!=='blocked'));
+
+async function importBookings(request, env, stmt, all, url, user) {
+  if (request.method!=='POST' || request.headers.get('Origin')!==url.origin) fail('Invalid request.',403);
+  if (user?.role!=='owner') fail('Owner access required.',403);
+  const month = url.searchParams.get('month') ?? '';
+  if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) fail('Choose the month and year from the workbook.');
+  if (request.headers.get('Content-Type')!=='application/octet-stream') fail('Select an Excel .xlsx file.');
+  const {readBookingWorkbook,maxWorkbookBytes} = await import('./booking-workbook.mjs');
+  if (Number(request.headers.get('Content-Length'))>maxWorkbookBytes) fail('The workbook must be under 2 MB.',413);
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength>maxWorkbookBytes) fail('The workbook must be under 2 MB.',413);
+  let parsed;
+  try { parsed = await readBookingWorkbook(bytes,month,rooms); }
+  catch (error) { fail(error.message); }
+  const current = today();
+  const relevant = parsed.bookings.filter(stay=>stay.departure>current);
+  const first = relevant.reduce((first,stay)=>stay.arrival < first ? stay.arrival : first,current);
+  const last = relevant.reduce((last,stay)=>stay.departure > last ? stay.departure : last,current);
+  const reservations = relevant.length ? await all(`SELECT id,room,arrival,departure,status FROM calendar_reservations
+    WHERE ${occupying} AND departure>=? AND arrival<? ORDER BY room,arrival,departure,id`,first,last) : [];
+  const imported = relevant.length ? await all(`SELECT id,guest_name FROM imported_booking_holds WHERE departure>? AND arrival<?`,current,last) : [];
+  const importedNames = new Map(imported.map(row=>[row.id,row.guest_name]));
+  const normalName = name => name.trim().replace(/\s+/g,' ').toUpperCase();
+  const byId = new Map(rooms.map(room=>[room.id,room]));
+  const candidates = relevant.map(stay=>({...stay,conflicting:conflictingRooms(byId.get(stay.room))}));
+  const bookings = parsed.bookings.map(stay=>{
+    if (stay.departure<=current) return {...stay,result:'past'};
+    const arrival = stay.arrival < current ? current : stay.arrival;
+    const related = conflictingRooms(byId.get(stay.room));
+    const duplicate = reservations.find(row=>row.room===stay.room && row.arrival===stay.arrival && row.departure===stay.departure &&
+      importedNames.has(row.id) && normalName(importedNames.get(row.id))===normalName(stay.guest));
+    if (duplicate) return {...stay,result:'already added'};
+    const existing = reservations.find(row=>related.includes(row.room) && overlapsHold(arrival,stay.departure,row));
+    const inFile = candidates.find(row=>related.includes(row.room) && !(row.room===stay.room && row.arrival===stay.arrival) &&
+      overlapsHold(arrival,stay.departure,{...row,status:'blocked'}));
+    const conflict = existing ?? inFile;
+    if (!conflict) return {...stay,result:'ready'};
+    return {...stay,result:'conflict',conflict:{
+      name:byId.get(conflict.room)?.name ?? conflict.room,
+      arrival:conflict.arrival,departure:conflict.departure,
+      source:inFile && !existing ? 'Workbook booking' : importedNames.has(conflict.id) ? 'Previously imported booking'
+        : conflict.status==='blocked' ? 'Existing room block' : 'Website booking'
+    }};
+  });
+  const ready = bookings.filter(stay=>stay.result==='ready');
+  const snapshot = hex(await crypto.subtle.digest('SHA-256',bytes));
+  const token = await digest(JSON.stringify({owner:user.id,month,current,snapshot,bookings}));
+  const confirm = request.headers.get('X-Booking-Preview');
+  if (!confirm) return json({...parsed,bookings,token});
+  if (confirm!==token) fail('Availability or the file changed since preview. Preview again before publishing.',409);
+  if (!ready.length) fail('There are no new bookings to publish.',409);
+
+  const importedAt = new Date().toISOString();
+  // If any new conflict appears while publishing, abort the whole batch. No partial update.
+  try {
+    await env.DB.batch(ready.map(stay=>{
+      const related = conflictingRooms(byId.get(stay.room));
+      const arrival = stay.arrival < current ? current : stay.arrival;
+      return stmt(`INSERT INTO imported_booking_holds(id,room,arrival,departure,guest_name,imported_at)
+        SELECT CASE WHEN NOT EXISTS (
+          SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(related)}) AND ${occupying}
+          AND arrival<? AND (departure>? OR (departure=? AND status<>'blocked'))
+        ) THEN ? END,?,?,?,?,?`,
+        ...related,stay.departure,arrival,arrival,'import-'+crypto.randomUUID(),stay.room,stay.arrival,stay.departure,stay.guest,importedAt);
+    }));
+  } catch (error) {
+    if (String(error.message).includes('imported_booking_holds.id')) fail('Availability changed while publishing. Preview again.',409);
+    throw error;
+  }
+  return json({published:ready.length});
 }
 
 const identityTypes = ['nin','passport','drivers_license'];
@@ -684,7 +759,7 @@ async function api(request, env, url) {
     const conflicts = conflictingRooms(room);
     const start = today();
     const reservations = await all(
-      `SELECT arrival, departure, status FROM bookings
+      `SELECT arrival, departure, status FROM calendar_reservations
        WHERE room IN (${placeholders(conflicts)}) AND ${occupying}
        AND (departure>? OR (departure=? AND status<>'blocked'))
        ORDER BY arrival, departure`, ...conflicts, start, start
@@ -713,6 +788,8 @@ async function api(request, env, url) {
     if (user.role!=='guest') fail('Guest account required.',403);
     return submitBooking(request,env,stmt,user);
   }
+
+  if (path==='/api/booking-workbook') return importBookings(request,env,stmt,all,url,user);
 
   let data = {};
   if (!get) {
@@ -1329,7 +1406,7 @@ async function api(request, env, url) {
     const current = today();
     if ((!get && data.room !== room.id) || booking.arrival > current || booking.departure < current) fail('An active booking for this room is required.');
     const conflicts = conflictingRooms(room);
-    const conflictQuery = `FROM bookings WHERE room IN (${placeholders(conflicts)}) AND ${occupying} AND id<>?
+    const conflictQuery = `FROM calendar_reservations WHERE room IN (${placeholders(conflicts)}) AND ${occupying} AND id<>?
       AND (departure>? OR (departure=? AND status<>'blocked'))`;
     const conflictArgs = [...conflicts,booking.id,booking.departure,booking.departure];
     if (get) {

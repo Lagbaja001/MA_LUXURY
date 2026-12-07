@@ -1815,6 +1815,102 @@ async function owner(feedback='') {
   toast(feedback);
 }
 
+function workbookImportPanel() {
+  return `<section class="panel booking-import">
+    ${panelHead('Import bookings from Excel')}
+    <p class="muted">Upload your Booking Record workbook. Review the reservations and any conflicts before adding dates to the guest calendar.</p>
+    ${form('preview-workbook',`<div class="workbook-fields">
+      ${input('Month and year','month','month',`value="${esc(today.slice(0,7))}" min="2000-01" max="2099-12"`)}
+      ${input('Booking workbook','workbook','file','accept=".xlsx"')}
+    </div>`,'Preview bookings')}
+    <div id="workbook-preview" hidden></div>
+  </section>`;
+}
+
+const workbookStatus = {occupied:'Occupied',paid:'Paid future booking',clean:'Clean and ready',unclean:'Unclean'};
+const workbookResult = {ready:'Ready to publish',conflict:'Conflict',past:'Past stay','already added':'Already imported'};
+const workbookDates = (arrival,departure) => `${dateLabel.format(new Date(arrival))} to ${dateLabel.format(new Date(departure))}`;
+
+function renderWorkbookPreview(data) {
+  const {bookings,readiness,issues,missingDays} = data;
+  const count = status => bookings.filter(stay=>stay.result===status).length;
+  const ready = count('ready');
+  const conflicts = count('conflict');
+  return `<h3>Import preview</h3>
+    <p class="muted">${plural(ready,'booking')} ready to publish · ${plural(conflicts,'conflict')} · ${count('already added')} already imported · ${plural(count('past'),'past booking')}</p>
+    ${missingDays.length ? `<p class="workbook-warning">Missing day columns: ${missingDays.join(', ')}. This upload won’t change those dates.</p>` : ''}
+    ${issues.length ? `<details class="workbook-notes"><summary>${plural(issues.length,'cell')} to review</summary>
+      <p class="muted">These cells need a guest name and a recognised booking colour before they can be imported.</p>
+      <ul>${issues.map(item=>`<li>${esc(item.room)} · ${esc(rateDay(item.night))} · Excel cell ${esc(item.cell)}</li>`).join('')}</ul>
+    </details>` : ''}
+    ${bookings.length ? `<div class="workbook-table" role="region" aria-label="Bookings in this workbook" tabindex="0"><table>
+      <thead><tr><th scope="col">Apartment and guest</th><th scope="col">Check-in to checkout</th><th scope="col">Workbook status</th><th scope="col">Preview result</th></tr></thead>
+      <tbody>${[...bookings].sort((a,b)=>(a.result==='conflict'?-1:0)-(b.result==='conflict'?-1:0) || a.arrival.localeCompare(b.arrival)).map(stay=>`<tr>
+        <td><strong>${esc(stay.name)}</strong><small>${esc(stay.guest)}</small></td>
+        <td>${esc(workbookDates(stay.arrival,stay.departure))}</td>
+        <td>${stay.statuses.map(status=>`<span class="workbook-status" data-color="${esc(status)}">${esc(workbookStatus[status])}</span>`).join('')}</td>
+        <td><strong>${esc(workbookResult[stay.result])}</strong>
+          ${stay.conflict ? `<small>${esc(stay.conflict.source)} · ${esc(stay.conflict.name)} · ${esc(workbookDates(stay.conflict.arrival,stay.conflict.departure))}</small>` : ''}
+        </td></tr>`).join('')}</tbody>
+    </table></div>` : '<p>No bookings were recognised for this month.</p>'}
+    ${readiness.length ? `<details class="workbook-notes"><summary>Room readiness · ${plural(readiness.length,'marked date')}</summary>
+      <p class="muted">Cleaning colours are shown here for reference. They do not change guest availability.</p>
+      <ul>${readiness.map(item=>`<li>${esc(item.room)} · ${esc(rateDay(item.night))} · <span class="workbook-status" data-color="${esc(item.status)}">${esc(workbookStatus[item.status])}</span></li>`).join('')}</ul>
+    </details>` : ''}
+    ${ready ? `<p class="muted">Publishing adds the ready bookings only. Existing bookings and calendar blocks stay in place.</p>
+      <button type="button" id="publish-workbook">Publish ${plural(ready,'booking')}</button>` : ''}
+    <p class="notice" id="workbook-result" role="status" aria-live="polite"></p>`;
+}
+
+function wireWorkbookImport() {
+  const preview = document.getElementById('workbook-preview');
+  const uploadForm = document.getElementById('preview-workbook');
+  let version = 0;
+  uploadForm.addEventListener('change',()=>{
+    version++;
+    preview.hidden = true;
+    preview.replaceChildren();
+  });
+  async function upload(file,month,token) {
+    const response = await fetch('/api/booking-workbook?month='+encodeURIComponent(month),{
+      method:'POST',headers:{'Content-Type':'application/octet-stream',...(token ? {'X-Booking-Preview':token} : {})},body:file
+    });
+    const result = await response.json().catch(()=>null);
+    if (!response.ok || !result) throw new Error(result?.error ?? 'The workbook could not be processed. Please try again.');
+    return result;
+  }
+  wire('preview-workbook', async ({workbook,month},status) => {
+    const revision = ++version;
+    preview.hidden = true;
+    preview.replaceChildren();
+    if (!workbook?.name.toLowerCase().endsWith('.xlsx')) throw new Error('Choose an Excel .xlsx file.');
+    if (workbook.size>2*1024*1024) throw new Error('The workbook must be under 2 MB.');
+    status.textContent = 'Reading the workbook…';
+    const data = await upload(workbook,month);
+    if (revision!==version) { status.textContent = ''; return; }
+    preview.innerHTML = renderWorkbookPreview(data);
+    preview.hidden = false;
+    status.textContent = '';
+    preview.querySelector('#publish-workbook')?.addEventListener('click',async event=>{
+      const button = event.currentTarget;
+      const notice = preview.querySelector('#workbook-result');
+      button.disabled = true;
+      for (const field of uploadForm.elements) field.disabled = true;
+      notice.removeAttribute('data-error');
+      notice.textContent = 'Publishing bookings…';
+      try {
+        const result = await upload(workbook,month,data.token);
+        await ownerBookings(`${plural(result.published,'booking')} published to the guest calendar.`);
+      } catch (error) {
+        notice.setAttribute('data-error','');
+        notice.textContent = error.message;
+        button.disabled = false;
+        for (const field of uploadForm.elements) field.disabled = false;
+      }
+    });
+  });
+}
+
 async function ownerBookings(feedback='') {
   const data = await loadOwnerBookings();
   const tabs = [['all','All'],['pending','Awaiting payment'],['upcoming','Upcoming'],['in-house','In house'],['past','Checked out'],['cancelled','Cancelled']];
@@ -1823,6 +1919,7 @@ async function ownerBookings(feedback='') {
   for (const b of data.stays) counts[groupOf(b)] = (counts[groupOf(b)] ?? 0)+1;
   const tests = data.stays.filter(b => b.room==='test-apartment');
   main.innerHTML = ownerShell('Reservations',`
+    ${workbookImportPanel()}
     ${tests.length ? `<section class="panel test-records"><p><strong>Test apartment</strong> ${plural(tests.length,'test booking')} with their payments and receipts.</p>
       <button type="button" class="outline small" id="clear-tests">Clear test records</button></section>` : ''}
     <section class="panel filtered-panel">
@@ -1832,6 +1929,7 @@ async function ownerBookings(feedback='') {
     </section>`,{detail:plural(data.stays.length,'reservation')});
   wireLogout();
   wireFilter(main.querySelector('.filtered-panel'),params.get('view') ?? 'all','bookings-empty');
+  wireWorkbookImport();
   wireBookingActions(main.querySelector('.app-main'),ownerBookings);
   document.getElementById('clear-tests')?.addEventListener('click',async event=>{
     const button = event.currentTarget;
