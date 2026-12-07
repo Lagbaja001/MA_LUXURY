@@ -94,6 +94,7 @@ export const legacyRooms = [
 
 const picture = (file, label, text = '') => ({src:`/previews/${file}.webp`,label,text});
 const bathroom = picture('shared-bathroom-full','Bathroom','Marble-look tiling and a lit vanity mirror.');
+const darienKitchen = picture('darien-kitchen-full','Kitchen');
 const studioKitchen = picture('shared-studio-kitchen-full','Kitchenette','A fitted kitchenette with a sink, gas hob and microwave.');
 const studioPhotos = (id) => [
   picture(`${id}-studio-bedroom-full`,'Bedroom'),
@@ -101,12 +102,13 @@ const studioPhotos = (id) => [
   studioKitchen,
   bathroom
 ];
-const layoutsForPhotos = (id, apartment, {photoPrefix = id, extras = []} = {}) => {
+const layoutsForPhotos = (id, apartment, {photoPrefix = id, extras = [], maxKitchen} = {}) => {
   const studio = studioPhotos(photoPrefix);
+  const maxApartment = apartment.map(scene => maxKitchen && scene.label === 'Kitchen' ? maxKitchen : scene);
   return {
     [id]: {scenes:[...apartment,bathroom],extras},
     [id+'-max']: {
-      scenes:[...apartment,{...studio[0],label:'Studio bedroom'},bathroom],
+      scenes:[...maxApartment,{...studio[0],label:'Studio bedroom'},bathroom],
       extras:[...extras,{...studio[1],label:'Studio TV and desk'},{...studioKitchen,label:'Studio kitchenette'}]
     },
     [id+'-studio']: {scenes:studio}
@@ -135,7 +137,7 @@ export const roomPhotography = {
     picture('westmont-kitchen-full','Kitchen'),
     picture('westmont-bedroom-one-full','First bedroom'),
     picture('westmont-bedroom-two-full','Second bedroom')
-  ]),
+  ],{maxKitchen:darienKitchen}),
   ...layoutsForPhotos('streamwood',[
     picture('streamwood-living-full','Living room'),
     picture('streamwood-kitchen-full','Kitchen'),
@@ -144,7 +146,7 @@ export const roomPhotography = {
   ]),
   ...layoutsForPhotos('derry',[
     picture('darien-living-full','Living room'),
-    picture('darien-kitchen-full','Kitchen'),
+    darienKitchen,
     picture('darien-bedroom-one-full','First bedroom'),
     picture('darien-bedroom-two-full','Second bedroom')
   ],{photoPrefix:'darien',extras:[picture('darien-kitchen-alt-full','Kitchen from the entrance')]}),
