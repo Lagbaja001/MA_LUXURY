@@ -41,7 +41,8 @@ async function migrate() {
   for (const [file, check] of migrations) {
     if (await applied(check)) continue;
     try {
-      await client.executeMultiple(await readFile(new URL('../drizzle/' + file, import.meta.url), 'utf8'));
+      const sql = await readFile(new URL('../drizzle/' + file, import.meta.url), 'utf8');
+      await client.executeMultiple(file==='0020_marketplace_calendar.sql' ? 'BEGIN IMMEDIATE;\n'+sql+'\nCOMMIT;' : sql);
     } catch (error) {
       // Another instance may have applied it at the same moment.
       if (!(await applied(check))) throw error;

@@ -1759,6 +1759,11 @@ async function ownerBookings(feedback='') {
   const tests = data.stays.filter(b => b.room==='test-apartment');
   main.innerHTML = ownerShell('Reservations',`
     ${workbookImportPanel()}
+    ${data.marketplaceBookings?.length ? `<section class="panel">
+      ${panelHead('Make It Sell reservations','<a class="back" href="https://www.makeitsell.ng/vendor/stays">Manage on Make It Sell</a>')}
+      <ul class="list">${data.marketplaceBookings.map(row=>`<li><div><strong>${esc(roomName(row.room))}</strong>
+        <p>${dateLabel.format(new Date(row.arrival))} – ${dateLabel.format(new Date(row.departure))}</p></div><span class="pill">${row.state==='confirmed' ? 'Confirmed' : 'Awaiting payment'}</span></li>`).join('')}</ul>
+    </section>` : ''}
     ${tests.length ? `<section class="panel test-records"><p><strong>Test apartment</strong> ${plural(tests.length,'test booking')} with their payments and receipts.</p>
       <button type="button" class="outline small" id="clear-tests">Clear test records</button></section>` : ''}
     <section class="panel filtered-panel">

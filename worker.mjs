@@ -169,6 +169,62 @@ async function reserveDates(stmt, account, room, arrival, departure, status, rea
   return id;
 }
 
+// Make It Sell holds inventory here before offering checkout. Using the same view and a single
+// conditional write keeps this atomic with direct room reservations, extensions and Excel imports.
+const marketplacePublicKey = 'rWolnwNe0x4WGCLGg1hhoBH2bwf-SxiMjsHDO-PlVG8';
+const decodeUrlBytes = value => Uint8Array.from(atob(value.replaceAll('-','+').replaceAll('_','/')), c=>c.charCodeAt(0));
+async function marketplaceReservation(request, env, stmt) {
+  if (request.method!=='POST') fail('Method not allowed.',405);
+  const raw = await request.text();
+  if (raw.length>2000) fail('Invalid reservation.');
+  const timestamp = request.headers.get('X-Marketplace-Timestamp') ?? '';
+  const signature = request.headers.get('X-Marketplace-Signature') ?? '';
+  if (!/^\d{10}$/.test(timestamp) || !/^[A-Za-z0-9_-]{86}$/.test(signature) ||
+      Math.abs(Date.now()/1000-Number(timestamp))>120) fail('Invalid signature.',401);
+  const key = await crypto.subtle.importKey('raw',decodeUrlBytes(env.MAKE_IT_SELL_BRIDGE_PUBLIC_KEY || marketplacePublicKey),
+    'Ed25519',false,['verify']);
+  const valid = await crypto.subtle.verify('Ed25519',key,decodeUrlBytes(signature),encode(timestamp+'.'+raw));
+  if (!valid) fail('Invalid signature.',401);
+  let data; try { data = JSON.parse(raw); } catch { fail('Invalid reservation.'); }
+  if (data?.action==='status') return json({ok:true});
+  if (!data || !/^[a-f0-9]{24}$/.test(data.id) ||
+      !['hold','confirm','release'].includes(data.action)) fail('Invalid reservation.');
+  const room = rooms.find(room=>room.id===data.room && !room.unlisted);
+  if (!room) fail('Apartment not found.',404);
+  const {arrival,departure} = data;
+  dates(arrival,departure);
+  if (data.action==='release') {
+    await stmt(`UPDATE marketplace_calendar SET state='released',expires_at=NULL
+      WHERE id=? AND room=? AND arrival=? AND departure=?`, data.id,room.id,arrival,departure).run();
+    return json({ok:true});
+  }
+
+  if (arrival<today()) fail('Check-in has passed.',409);
+  let expiry = null;
+  if (data.action==='hold') {
+    const ms = Date.parse(data.expiresAt);
+    if (!Number.isFinite(ms) || ms<=Date.now() || ms>Date.now()+2*60*60*1000) fail('Invalid hold expiry.');
+    expiry = new Date(ms).toISOString();
+  }
+  await expireHolds(stmt, env);
+  const conflicts = conflictingRooms(room);
+  const status = data.action==='confirm' ? 'confirmed' : 'held';
+  const result = await stmt(`INSERT INTO marketplace_calendar(id,room,arrival,departure,expires_at,state)
+    SELECT ?,?,?,?,?,? WHERE NOT EXISTS (
+      SELECT 1 FROM calendar_reservations WHERE id<>? AND room IN (${placeholders(conflicts)})
+        AND ${occupying} AND arrival<=? AND (departure>? OR (departure=? AND status<>'blocked'))
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      state=CASE WHEN marketplace_calendar.state='confirmed' THEN 'confirmed' ELSE excluded.state END,
+      expires_at=CASE WHEN marketplace_calendar.state='confirmed' OR excluded.state='confirmed' THEN NULL
+        ELSE max(marketplace_calendar.expires_at, excluded.expires_at) END
+    WHERE marketplace_calendar.room=excluded.room AND marketplace_calendar.arrival=excluded.arrival
+      AND marketplace_calendar.departure=excluded.departure AND marketplace_calendar.state<>'released'`,
+    data.id,room.id,arrival,departure,expiry,status,'marketplace-'+data.id,...conflicts,departure,arrival,arrival).run();
+  if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
+  return json({ok:true});
+}
+
 // Imported holds cover the marked nights. A website reservation also reserves its checkout day.
 const overlapsHold = (arrival,departure,other) => other.arrival < departure &&
   (other.departure > arrival || (other.departure===arrival && other.status!=='blocked'));
@@ -213,7 +269,7 @@ async function importBookings(request, env, stmt, all, url, user) {
       name:byId.get(conflict.room)?.name ?? conflict.room,
       arrival:conflict.arrival,departure:conflict.departure,
       source:inFile && !existing ? 'Workbook booking' : importedNames.has(conflict.id) ? 'Previously imported booking'
-        : conflict.status==='blocked' ? 'Existing room block' : 'Website booking'
+        : conflict.id.startsWith('marketplace-') ? 'Make It Sell booking' : conflict.status==='blocked' ? 'Existing room block' : 'Website booking'
     }};
   });
   const ready = bookings.filter(stay=>stay.result==='ready');
@@ -699,6 +755,7 @@ async function api(request, env, url) {
   const get = request.method === 'GET';
   const stmt = (sql, ...args) => env.DB.prepare(sql).bind(...args);
   const all = async (sql, ...args) => (await stmt(sql, ...args).all()).results;
+  if (path==='/api/integrations/make-it-sell/reservations') return marketplaceReservation(request,env,stmt);
   if (path==='/api/bachs/webhook') {
     if (request.method!=='POST') fail('Method not allowed.',405);
     if (!env.BACHS_SECRET_KEY || !env.BACHS_WEBHOOK_SECRET) fail('Payments are not configured.',503);
@@ -1328,6 +1385,7 @@ async function api(request, env, url) {
         LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id ORDER BY b.arrival DESC`),
       reports:await all('SELECT r.*,a.email,a.role,p.name AS roomName FROM reports r JOIN accounts a ON r.account=a.id LEFT JOIN partner_listings p ON p.id=r.room ORDER BY r.created DESC'),
       partnerRooms:await operationalRooms(),
+      marketplaceBookings:await all("SELECT room,arrival,departure,state FROM marketplace_calendar WHERE departure>=? AND (state='confirmed' OR (state='held' AND julianday(expires_at)>julianday('now'))) ORDER BY arrival",today()),
       additionalGuests:await all('SELECT booking,person,guest_name,id_type FROM additional_booking_guests ORDER BY booking,person')
     });
     return json({

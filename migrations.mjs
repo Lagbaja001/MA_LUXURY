@@ -21,4 +21,5 @@ export const migrations = [
   ['0017_whatsapp_receipt_sent.sql', "SELECT name FROM pragma_table_info('stay_transactions') WHERE name='whatsapp_sent'"],
   ['0018_stay_extensions.sql', "SELECT name FROM sqlite_master WHERE name='stay_extensions'"],
   ['0019_imported_booking_holds.sql', "SELECT name FROM sqlite_master WHERE name='calendar_reservations'"],
+  ['0020_marketplace_calendar.sql', "SELECT name FROM sqlite_master WHERE name='calendar_reservations' AND sql LIKE '%marketplace_calendar%'"],
 ];
