@@ -42,7 +42,7 @@ async function migrate() {
     if (await applied(check)) continue;
     try {
       const sql = await readFile(new URL('../drizzle/' + file, import.meta.url), 'utf8');
-      await client.executeMultiple(file==='0020_marketplace_calendar.sql' ? 'BEGIN IMMEDIATE;\n'+sql+'\nCOMMIT;' : sql);
+      await client.executeMultiple(['0020_marketplace_calendar.sql','0021_booking_sheet_sync.sql'].includes(file) ? 'BEGIN IMMEDIATE;\n'+sql+'\nCOMMIT;' : sql);
     } catch (error) {
       // Another instance may have applied it at the same moment.
       if (!(await applied(check))) throw error;

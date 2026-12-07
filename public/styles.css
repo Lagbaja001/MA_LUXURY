@@ -1588,6 +1588,9 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .workbook-fields input { min-width: 0; width: 100%; }
 #workbook-preview { margin-top: 20px; }
 #workbook-preview > h3 { margin-bottom: 6px; }
+.booking-sheet-preview { margin-top: 18px; }
+.booking-sheet-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.booking-sheet-problems { max-height: 180px; overflow: auto; }
 .workbook-warning { color: var(--warning); }
 .workbook-table { overflow-x: auto; margin: 12px 0; }
 .workbook-table table { width: 100%; border-collapse: collapse; text-align: left; }

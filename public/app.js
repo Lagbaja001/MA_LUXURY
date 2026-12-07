@@ -1670,6 +1670,90 @@ const workbookStatus = {occupied:'Occupied',paid:'Paid future booking',clean:'Cl
 const workbookResult = {ready:'Ready to publish',conflict:'Conflict',past:'Past stay','already added':'Already imported'};
 const workbookDates = (arrival,departure) => `${dateLabel.format(new Date(arrival))} to ${dateLabel.format(new Date(departure))}`;
 
+function bookingSheetPanel(settings) {
+  const ready = settings?.viewerEmail && settings.schedulerReady;
+  return `<section class="panel booking-import">
+    ${panelHead('Sync bookings from Google Sheets',settings?.enabled ? '<span class="pill">Nightly sync on</span>' : '')}
+    ${!ready ? '<p class="muted">Google Sheets setup is pending. You can still upload Excel files below.</p>' : `
+      <p class="muted">Share your Booking Record sheet with <strong>${emailHtml(settings.viewerEmail)}</strong> as a Viewer. Paste the Google Sheets link and preview it to turn on nightly sync.</p>
+      <p class="muted">Sync is scheduled for 4:00 AM Lagos time. Include the year in new month headings, for example <strong>MA Booking Management Sheet January 2027</strong>.</p>
+      ${form('preview-booking-sheet',input('Google Sheets link','link','url',`value="${esc(settings.link)}" placeholder="https://docs.google.com/spreadsheets/d/…/edit" maxlength="2048"`),'Preview Google Sheet')}
+      <div id="booking-sheet-preview" class="booking-sheet-preview" hidden></div>`}
+    ${settings?.lastSuccess ? `<p class="muted">Last successful sync: ${esc(new Date(settings.lastSuccess).toLocaleString('en-NG',{timeZone:'Africa/Lagos'}))} Lagos time</p>` : ''}
+    ${settings?.message ? `<p class="workbook-warning" role="status">${esc(settings.message)}</p>` : ''}
+    ${settings?.enabled ? `<div class="booking-sheet-actions">
+      <button type="button" class="outline small" id="sync-sheet-now">Sync now</button>
+      <button type="button" class="outline small" id="pause-sheet-sync">Pause nightly sync</button>
+    </div><p class="notice" id="booking-sheet-status" role="status" aria-live="polite"></p>` : ''}
+  </section>`;
+}
+
+function wireBookingSheet() {
+  const sheetForm = document.getElementById('preview-booking-sheet');
+  const preview = document.getElementById('booking-sheet-preview');
+  let revision = 0;
+  sheetForm?.addEventListener('input',()=>{
+    revision++;
+    preview.hidden = true;
+    preview.replaceChildren();
+  });
+  wire('preview-booking-sheet',async ({link},status)=>{
+    const attempt = ++revision;
+    preview.hidden = true;
+    status.textContent = 'Reading Google Sheet…';
+    const result = await api('booking-sheet-sync',{action:'preview',link});
+    status.textContent = '';
+    if (attempt!==revision) return;
+    const blocked = result.conflicts.length || result.issues.length;
+    preview.innerHTML = `<h3>Calendar preview</h3>
+      <p class="muted">${plural(result.added,'night')} to block · ${plural(result.removed,'sheet-managed night')} to reopen</p>
+      ${result.months.map(month=>`<details class="workbook-notes"><summary>${esc(month.month)} · ${plural(month.bookings.length,'booking')}</summary>
+        <ul>${month.bookings.map(stay=>`<li>${esc(stay.name)} · ${esc(stay.guest)} · ${esc(workbookDates(stay.arrival,stay.departure))}</li>`).join('')}</ul>
+        ${month.missingDays.length ? `<p class="muted">Dates outside the sheet stay as they are. Missing day columns: ${month.missingDays.join(', ')}.</p>` : ''}
+      </details>`).join('')}
+      ${blocked ? `<p class="workbook-warning">Review these entries in Google Sheets and preview again.</p>
+        <ul class="booking-sheet-problems">
+          ${result.conflicts.map(item=>`<li>${esc(item.room)} · ${esc(rateDay(item.night))} · ${esc(item.source)}</li>`).join('')}
+          ${result.issues.map(item=>`<li>${esc(item.room)} · ${esc(rateDay(item.night))} · Check cell ${esc(item.cell)}</li>`).join('')}
+        </ul>` : '<button type="button" id="connect-booking-sheet">Turn on nightly sync</button>'}
+      <p class="notice" id="booking-sheet-confirm-status" role="status" aria-live="polite"></p>`;
+    preview.hidden = false;
+    preview.querySelector('#connect-booking-sheet')?.addEventListener('click',async event=>{
+      const button = event.currentTarget;
+      const notice = document.getElementById('booking-sheet-confirm-status');
+      button.disabled = true;
+      notice.textContent = 'Connecting and updating availability…';
+      try {
+        await api('booking-sheet-sync',{action:'connect',link,previewToken:result.previewToken});
+        await ownerBookings('Google Sheet connected. Nightly sync is on.');
+      } catch (error) {
+        notice.setAttribute('data-error','');
+        notice.textContent = error.message;
+        button.disabled = false;
+      }
+    });
+  });
+  for (const [id,action] of [['sync-sheet-now','sync'],['pause-sheet-sync','pause']]) {
+    document.getElementById(id)?.addEventListener('click',async event=>{
+      const button = event.currentTarget;
+      const status = document.getElementById('booking-sheet-status');
+      button.disabled = true;
+      status.removeAttribute('data-error');
+      status.textContent = action==='sync' ? 'Syncing the sheet…' : 'Pausing the nightly schedule…';
+      try {
+        const result = await api('booking-sheet-sync',{action});
+        await ownerBookings(action==='sync' && result.status!=='paused'
+          ? `Sheet synced. ${plural(result.added,'night')} blocked and ${plural(result.removed,'night')} released.`
+          : 'Nightly sync is paused. Published calendar dates are still in place.');
+      } catch (error) {
+        status.setAttribute('data-error','');
+        status.textContent = error.message;
+        button.disabled = false;
+      }
+    });
+  }
+}
+
 function renderWorkbookPreview(data) {
   const {bookings,readiness,issues,missingDays} = data;
   const count = status => bookings.filter(stay=>stay.result===status).length;
@@ -1751,13 +1835,14 @@ function wireWorkbookImport() {
 }
 
 async function ownerBookings(feedback='') {
-  const data = await loadOwnerBookings();
+  const [data,sheetSettings] = await Promise.all([loadOwnerBookings(),api('booking-sheet-sync').catch(()=>null)]);
   const tabs = [['all','All'],['pending','Awaiting payment'],['upcoming','Upcoming'],['in-house','In house'],['past','Checked out'],['cancelled','Cancelled']];
   const groupOf = b => ({pending:'pending',confirmed:'upcoming',checked_in:'in-house',checked_out:'past',cancelled:'cancelled'})[b.status];
   const counts = {all:data.stays.length};
   for (const b of data.stays) counts[groupOf(b)] = (counts[groupOf(b)] ?? 0)+1;
   const tests = data.stays.filter(b => b.room==='test-apartment');
   main.innerHTML = ownerShell('Reservations',`
+    ${bookingSheetPanel(sheetSettings)}
     ${workbookImportPanel()}
     ${data.marketplaceBookings?.length ? `<section class="panel">
       ${panelHead('Make It Sell reservations','<a class="back" href="https://www.makeitsell.ng/vendor/stays">Manage on Make It Sell</a>')}
@@ -1773,6 +1858,7 @@ async function ownerBookings(feedback='') {
     </section>`,{detail:plural(data.stays.length,'reservation')});
   wireLogout();
   wireFilter(main.querySelector('.filtered-panel'),params.get('view') ?? 'all','bookings-empty');
+  wireBookingSheet();
   wireWorkbookImport();
   wireBookingActions(main.querySelector('.app-main'),ownerBookings);
   document.getElementById('clear-tests')?.addEventListener('click',async event=>{

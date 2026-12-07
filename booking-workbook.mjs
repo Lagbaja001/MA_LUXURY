@@ -52,7 +52,7 @@ function statusFor(cell, theme) {
   return colorCodes[(color.argb?.slice(-6) ?? themeColor)?.toUpperCase()] ?? null;
 }
 
-export async function readBookingWorkbook(bytes, month, rooms) {
+async function openBookingWorkbook(bytes) {
   const workbook = new ExcelJS.Workbook();
   try {
     await checkArchive(bytes);
@@ -64,11 +64,38 @@ export async function readBookingWorkbook(bytes, month, rooms) {
   if (!sheet) throw new Error('This workbook needs a Booking Record tab.');
   if (sheet.rowCount>2000 || sheet.columnCount>100) throw new Error('The Booking Record tab is too large.');
   const theme = workbook.model.themes?.theme1 ?? '';
+  return {sheet,theme};
+}
+
+export async function readBookingWorkbook(bytes, month, rooms) {
+  const {sheet,theme} = await openBookingWorkbook(bytes);
+  const {coverage,...parsed} = parseBookingMonth(sheet,theme,month,rooms,true);
+  return parsed;
+}
+
+export async function readLinkedBookingWorkbook(bytes, year, current, rooms) {
+  const {sheet,theme} = await openBookingWorkbook(bytes);
+  const months = new Set();
+  sheet.eachRow(row=>{
+    const heading = normalize(stringValue(row.getCell(1).value));
+    const found = heading.match(/^MA BOOKING MANAGEMENT SHEET ([A-Z]+)( 20\d{2})?$/);
+    if (!found || !monthNames.includes(found[1])) return;
+    const name = (found[2]?.trim() ?? year)+'-'+String(monthNames.indexOf(found[1])+1).padStart(2,'0');
+    if (name>=current.slice(0,7)) months.add(name);
+  });
+  if (!months.size) throw new Error('No current or upcoming month was found. Add its month and year to the Booking Record heading.');
+  return [...months].sort().map(month=>({
+    month,
+    ...parseBookingMonth(sheet,theme,month,rooms,month.slice(0,4)===year)
+  }));
+}
+
+function parseBookingMonth(sheet, theme, month, rooms, includeUndated) {
   const monthName = monthNames[Number(month.slice(-2))-1];
   const headings = [];
   sheet.eachRow(row=>{
     const heading = normalize(stringValue(row.getCell(1).value));
-    if (heading===`MA BOOKING MANAGEMENT SHEET ${monthName}` || heading===`MA BOOKING MANAGEMENT SHEET ${monthName} ${month.slice(0,4)}`) headings.push(row.number);
+    if ((includeUndated && heading===`MA BOOKING MANAGEMENT SHEET ${monthName}`) || heading===`MA BOOKING MANAGEMENT SHEET ${monthName} ${month.slice(0,4)}`) headings.push(row.number);
   });
   if (headings.length!==1) throw new Error(`Expected one ${monthName.toLowerCase()} section in Booking Record.`);
   const heading = headings[0];
@@ -124,5 +151,7 @@ export async function readBookingWorkbook(bytes, month, rooms) {
     }
   }
   if (!seen.size) throw new Error('No recognised apartments were found in the selected month.');
-  return {bookings,readiness,issues,missingDays};
+  return {bookings,readiness,issues,missingDays,coverage:{
+    rooms:[...seen], dates:days.map(day=>shiftDate(first,day-1))
+  }};
 }

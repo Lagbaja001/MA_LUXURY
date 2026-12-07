@@ -300,6 +300,99 @@ async function importBookings(request, env, stmt, all, url, user) {
   return json({published:ready.length});
 }
 
+const sheetSettings = stmt => stmt('SELECT * FROM booking_sheet_sync WHERE id=1').first();
+
+async function buildSheetPreview(settings, sheet, account, fileId, monthYear, all) {
+  const current = today();
+  let months;
+  try { months = await sheet.googleBookingMonths(fileId,account,monthYear,current,rooms); }
+  catch (error) { fail(error.message,422); }
+  const end = dateShift(months.at(-1).coverage.dates.at(-1),1);
+  const reservations = await all(`SELECT r.id,r.room,r.arrival,r.departure,r.status,i.guest_name
+    FROM calendar_reservations r LEFT JOIN imported_booking_holds i ON i.id=r.id
+    WHERE r.${occupying} AND r.departure>=? AND r.arrival<? ORDER BY r.room,r.arrival,r.id`,current,end);
+  const roomsById = new Map(rooms.map(room=>[room.id,room]));
+  const plan = sheet.planSheetUpdates(months,reservations,current,id=>conflictingRooms(roomsById.get(id)));
+  return {plan,months,previewData:{revision:settings.revision,fileId,monthYear,current,months,plan}};
+}
+
+async function publishSheetPreview(env, stmt, settings, fileId, monthYear, plan) {
+  if (plan.conflicts.length || plan.issues.length) fail('Review the conflicts and marked cells before syncing. The calendar was kept as it was.',409);
+  const revision = crypto.randomUUID();
+  const now = new Date().toISOString();
+  let result;
+  try {
+    [result] = await env.DB.batch([
+      stmt(`UPDATE booking_sheet_sync SET file_id=?,sheet_year=?,enabled=1,revision=?,
+        last_attempt=?,last_success=?,status='synced',message=NULL WHERE id=1 AND revision=?`,
+      fileId,monthYear,revision,now,now,settings.revision),
+      stmt(`DELETE FROM imported_booking_holds WHERE id LIKE 'sheet-%' AND id IN (SELECT value FROM json_each(?))
+        AND (SELECT revision FROM booking_sheet_sync WHERE id=1)=?`,JSON.stringify(plan.removeIds),revision),
+      stmt(`INSERT INTO imported_booking_holds(id,room,arrival,departure,guest_name,imported_at)
+        SELECT CASE WHEN NOT EXISTS (
+          SELECT 1 FROM calendar_reservations WHERE room IN (SELECT value FROM json_each(n.value,'$.related'))
+          AND ${occupying} AND arrival<=json_extract(n.value,'$.night')
+          AND (departure>json_extract(n.value,'$.night') OR (departure=json_extract(n.value,'$.night') AND status<>'blocked'))
+        ) THEN json_extract(n.value,'$.id') END,
+        json_extract(n.value,'$.room'),json_extract(n.value,'$.night'),json_extract(n.value,'$.departure'),
+        json_extract(n.value,'$.guest'),?
+        FROM json_each(?) n WHERE (SELECT revision FROM booking_sheet_sync WHERE id=1)=?`,
+      now,JSON.stringify(plan.additions),revision)
+    ]);
+  } catch (error) {
+    if (String(error.message).includes('imported_booking_holds.id')) fail('Availability changed while syncing. The previous calendar was kept. Preview again.',409);
+    throw error;
+  }
+  if (!result.meta.changes) fail('The sheet connection changed at the same time. Preview again.',409);
+  return {added:plan.additions.length,removed:plan.removeIds.length,syncedAt:now};
+}
+
+async function syncConnectedSheet(env, stmt, all, sheet, settings) {
+  if (!settings.enabled) return json({status:'paused'});
+  const account = sheet.sheetServiceAccount(env);
+  try {
+    if (!account) fail('Google Sheets credentials are missing from the website.',503);
+    const {plan} = await buildSheetPreview(settings,sheet,account,settings.file_id,settings.sheet_year,all);
+    return json(await publishSheetPreview(env,stmt,settings,settings.file_id,settings.sheet_year,plan));
+  } catch (error) {
+    const message = error.status ? error.message : 'The sheet could not sync. The previous calendar was kept.';
+    await stmt(`UPDATE booking_sheet_sync SET last_attempt=?,status='review',message=?
+      WHERE id=1 AND revision=?`,new Date().toISOString(),message,settings.revision).run();
+    fail(message,error.status ?? 500);
+  }
+}
+
+async function bookingSheet(request, env, stmt, all, user, data) {
+  if (user?.role!=='owner') fail('Owner access required.',403);
+  const sheet = await import('./google-booking-sheet.mjs');
+  const settings = await sheetSettings(stmt);
+  const account = sheet.sheetServiceAccount(env);
+  if (request.method==='GET') {
+    return json({viewerEmail:account?.client_email ?? null, schedulerReady:Boolean(env.CRON_SECRET),
+      link:settings.file_id ? 'https://docs.google.com/spreadsheets/d/'+settings.file_id+'/edit' : '',
+      enabled:Boolean(settings.enabled),lastAttempt:settings.last_attempt,lastSuccess:settings.last_success,
+      status:settings.status,message:settings.message});
+  }
+  if (data.action==='pause') {
+    await stmt(`UPDATE booking_sheet_sync SET enabled=0,revision=?,status='paused',message=NULL WHERE id=1`,crypto.randomUUID()).run();
+    return json({status:'paused'});
+  }
+  if (data.action==='sync') return syncConnectedSheet(env,stmt,all,sheet,settings);
+  if (!account) fail('Google Sheets credentials are missing from the website.',503);
+  if (!['preview','connect'].includes(data.action)) fail('Choose a sheet action.');
+  let fileId;
+  try { fileId = sheet.googleSheetId(data.link); }
+  catch (error) { fail(error.message); }
+  const monthYear = settings.file_id===fileId && settings.sheet_year ? settings.sheet_year : today().slice(0,4);
+  const {plan,months,previewData} = await buildSheetPreview(settings,sheet,account,fileId,monthYear,all);
+  const previewToken = await digest(JSON.stringify({owner:user.id,...previewData}));
+  if (data.action==='preview') return json({months,previewToken,added:plan.additions.length,removed:plan.removeIds.length,
+    conflicts:plan.conflicts,issues:plan.issues,year:monthYear});
+  if (!env.CRON_SECRET) fail('The nightly schedule needs to be configured before connecting the sheet.',503);
+  if (data.previewToken!==previewToken) fail('The sheet or calendar changed since preview. Preview it again.',409);
+  return json(await publishSheetPreview(env,stmt,settings,fileId,monthYear,plan));
+}
+
 const identityTypes = ['nin','passport','drivers_license'];
 const maxIdentityBytes = 4*1024*1024;
 const maxGuests = 12;
@@ -756,6 +849,13 @@ async function api(request, env, url) {
   const stmt = (sql, ...args) => env.DB.prepare(sql).bind(...args);
   const all = async (sql, ...args) => (await stmt(sql, ...args).all()).results;
   if (path==='/api/integrations/make-it-sell/reservations') return marketplaceReservation(request,env,stmt);
+  if (path==='/api/booking-sheet-sync/cron') {
+    if (!get || !env.CRON_SECRET || !await matches(request.headers.get('Authorization') ?? '',`Bearer ${env.CRON_SECRET}`)) {
+      fail('Unauthorised.',401);
+    }
+    const sheet = await import('./google-booking-sheet.mjs');
+    return syncConnectedSheet(env,stmt,all,sheet,await sheetSettings(stmt));
+  }
   if (path==='/api/bachs/webhook') {
     if (request.method!=='POST') fail('Method not allowed.',405);
     if (!env.BACHS_SECRET_KEY || !env.BACHS_WEBHOOK_SECRET) fail('Payments are not configured.',503);
@@ -833,6 +933,7 @@ async function api(request, env, url) {
     try { data = JSON.parse(raw); } catch { fail('Invalid request format.'); }
     if (!data || typeof data !== 'object' || Array.isArray(data)) fail('Invalid request format.');
   }
+  if (path==='/api/booking-sheet-sync') return bookingSheet(request,env,stmt,all,user,data);
   if (!get && path === '/api/logout') {
     if (session) await stmt('DELETE FROM sessions WHERE id=?', await digest(session)).run();
     return json({},200,cookie('',0));

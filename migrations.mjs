@@ -22,4 +22,5 @@ export const migrations = [
   ['0018_stay_extensions.sql', "SELECT name FROM sqlite_master WHERE name='stay_extensions'"],
   ['0019_imported_booking_holds.sql', "SELECT name FROM sqlite_master WHERE name='calendar_reservations'"],
   ['0020_marketplace_calendar.sql', "SELECT name FROM sqlite_master WHERE name='calendar_reservations' AND sql LIKE '%marketplace_calendar%'"],
+  ['0021_booking_sheet_sync.sql', "SELECT name FROM sqlite_master WHERE name='booking_sheet_sync'"],
 ];

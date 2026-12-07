@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import {generateKeyPairSync} from 'node:crypto';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {test} from 'node:test';
+import ExcelJS from 'exceljs';
+import {rooms} from '../rooms.mjs';
+
+test('owner previews a private Google Sheet and nightly sync safely updates the shared calendar', async t=>{
+  const directory = await mkdtemp(join(tmpdir(),'luxury-sheet-test-'));
+  t.after(()=>rm(directory,{force:true,recursive:true}));
+  const email = 'owner@example.test', password = 'isolated-fixture-password';
+  const viewerEmail = 'calendar-fixture@calendar-tests.iam.gserviceaccount.com';
+  const {privateKey} = generateKeyPairSync('rsa',{modulusLength:2048});
+  const dbPath = join(directory,'booking.sqlite');
+  Object.assign(process.env,{
+    ME_TEST:'1',ME_DATABASE:dbPath,OWNER_EMAIL:email,OWNER_PASSWORD:password,CRON_SECRET:'isolated-cron-secret',
+    BOOKING_SHEET_SERVICE_ACCOUNT:JSON.stringify({
+      type:'service_account',client_email:viewerEmail,private_key:privateKey.export({type:'pkcs8',format:'pem'}),
+    }),
+  });
+  const {fetchLocal} = await import('../local.mjs');
+  const sqlite = new DatabaseSync(dbPath);
+  t.after(()=>sqlite.close());
+  const origin = 'http://localhost:4421';
+  const sheetId = 'PrivateBookingFixture_Book01';
+  const link = 'https://docs.google.com/spreadsheets/d/'+sheetId+'/edit?gid=0#gid=0';
+  const today = new Date();
+  const first = new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth()+1,1));
+  const month = first.toISOString().slice(0,7);
+  const next = day=>month+'-'+String(day).padStart(2,'0');
+  const room = rooms.find(room=>room.id==='westmont');
+  let workbookBookings = [[2,'Fixture Guest A','FFFFC000'],[3,'Fixture Guest B','FF00B050']];
+  let exports = 0;
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    if (String(url)==='https://oauth2.googleapis.com/token') {
+      const assertion = options.body.get('assertion');
+      const payload = JSON.parse(Buffer.from(assertion.split('.')[1],'base64url'));
+      assert.equal(payload.iss,viewerEmail);
+      assert.equal(payload.scope,'https://www.googleapis.com/auth/drive.readonly');
+      return Response.json({access_token:'fixture-token',expires_in:3600});
+    }
+    const target = new URL(url);
+    assert.equal(target.origin,'https://www.googleapis.com');
+    assert.equal(target.pathname,'/drive/v3/files/'+sheetId+'/export');
+    assert.equal(options.headers.Authorization,'Bearer fixture-token');
+    exports++;
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Booking Record');
+    sheet.getCell('A1').value = 'MA Booking Management Sheet '+first.toLocaleString('en',{month:'long',timeZone:'UTC'})+' '+month.slice(0,4);
+    const days = new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+1,0)).getUTCDate();
+    for (let day=1;day<=days;day++) sheet.getRow(2).getCell(day+3).value=day;
+    sheet.getCell('C3').value = room.name;
+    function cell(day,value,argb) {
+      const entry = sheet.getRow(3).getCell(day+3);
+      entry.value = value;
+      entry.fill = {type:'pattern',pattern:'solid',fgColor:{argb}};
+    }
+    cell(1,null,'FFFF0000'); // Cleaning status only
+    cell(6,null,'FFFFFF00');
+    for (const values of workbookBookings) cell(...values);
+    return new Response(await workbook.xlsx.writeBuffer());
+  });
+  let cookie;
+  const send = (path,data,headers={}) => fetchLocal(new Request(origin+path,{
+    method:data ? 'POST' : 'GET',
+    headers:{...(cookie ? {Cookie:cookie} : {}),...(data ? {Origin:origin,'Content-Type':'application/json'} : {}),...headers},
+    ...(data ? {body:JSON.stringify(data)} : {}),
+  }));
+  const read = async(path,data,headers)=> {
+    const r = await send(path,data,headers);
+    assert.equal(r.status,200,await r.clone().text());
+    return r.json();
+  };
+  const endpoint = '/api/booking-sheet-sync';
+  const cron = endpoint+'/cron';
+  const cronHeaders = {Authorization:'Bearer isolated-cron-secret'};
+  const availability = '/api/availability?room='+room.id;
+  assert.equal((await send(endpoint)).status,403);
+  assert.equal((await send(cron)).status,401);
+  const login = await send('/api/login',{email,password});
+  assert.equal(login.status,200);
+  cookie = login.headers.get('Set-Cookie').split(';')[0];
+
+  assert.equal((await read(endpoint)).viewerEmail,viewerEmail);
+  assert.equal((await send(endpoint,{action:'preview',link:'https://example.test/spreadsheets/d/'+sheetId})).status,400);
+  assert.equal(exports,0);
+  const preview = await read(endpoint,{action:'preview',link});
+  assert.equal(preview.added,2);
+  assert.equal(preview.conflicts.length,0);
+  assert.deepEqual((await read(availability)).blocked,[]);
+  assert.equal((await send(endpoint,{action:'connect',link,previewToken:'old-preview'})).status,409);
+  assert.equal((await read(endpoint,{action:'connect',link,previewToken:preview.previewToken})).added,2);
+  assert.deepEqual((await read(availability)).blocked,[{arrival:next(2),departure:next(4)}]);
+  assert.equal((await read(endpoint)).enabled,true);
+
+  sqlite.prepare('INSERT INTO marketplace_calendar (id,room,arrival,departure,state) VALUES (?,?,?,?,?)')
+    .run('market-test',room.id,next(8),next(9),'confirmed');
+  workbookBookings = [[8,'Fixture Guest A','FFFFC000']];
+  assert.equal((await send(cron,undefined,cronHeaders)).status,409);
+  assert.equal((await read(endpoint)).status,'review');
+  assert.deepEqual((await read(availability)).blocked,[{arrival:next(2),departure:next(4)},{arrival:next(8),departure:next(10)}]);
+
+  workbookBookings = [[5,'Fixture Guest A','FFFFC000']];
+  const synced = await read(cron,undefined,cronHeaders);
+  assert.equal(synced.added,1);
+  assert.equal(synced.removed,2);
+  assert.deepEqual((await read(availability)).blocked,[{arrival:next(5),departure:next(6)},{arrival:next(8),departure:next(10)}]);
+  assert.equal((await read(cron,undefined,cronHeaders)).added,0);
+  await read(endpoint,{action:'pause'});
+  assert.equal((await read(cron,undefined,cronHeaders)).status,'paused');
+  assert.equal((await read(availability)).blocked.length,2);
+});
