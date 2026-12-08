@@ -275,7 +275,7 @@ function catalog() {
 const words = text => `<span class="words">${String(text).split(' ').map((word,i)=>`<span class="word"><span style="--w:${i}">${esc(word)}</span></span>`).join(' ')}</span>`;
 const storyRooms = [
   {time:'11:00', label:'Living room', text:'A sectional sofa and a wall-mounted TV.', src:'/previews/countryside-living-full.webp'},
-  {time:'13:00', label:'Kitchen', text:'Gas hob, oven and microwave.', src:'/previews/countryside-kitchen-full.webp'},
+  {time:'13:00', label:'Kitchen', text:'Gas hob, oven and microwave.', src:'/previews/darien-kitchen-alt-full.webp'},
   {time:'22:00', label:'Bedrooms', text:'Three bedrooms with beds made and towels laid out.', src:'/previews/countryside-bedroom-one-full.webp'},
   {time:'07:30', label:'Bathroom', text:'Marble-look tiling and a lit vanity mirror.', src:'/previews/shared-bathroom-full.webp'}
 ];

@@ -119,7 +119,7 @@ export const roomPhotography = {
   'countryside-max': {
     scenes:[
       picture('countryside-living-full','Living room','A sectional sofa and a wall-mounted TV.'),
-      picture('countryside-kitchen-full','Kitchen','A fitted kitchen with a gas hob, an oven and a microwave.'),
+      picture('darien-kitchen-alt-full','Kitchen','A fitted kitchen with a gas hob, an oven and a microwave.'),
       picture('countryside-bedroom-one-full','Bedroom','Three bedrooms with air conditioning and soft lighting.'),
       picture('countryside-lounge-full','Lounge','A lounge with a swing chair and seating.'),
       bathroom
