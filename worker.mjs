@@ -915,6 +915,22 @@ async function api(request, env, url) {
   const cookie = (value, age) => ({'Set-Cookie':`me_session=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`});
   let user = session ? await stmt('SELECT a.id, a.email, a.role FROM accounts a JOIN sessions s ON s.account=a.id WHERE s.id=? AND s.expires>?', await digest(session), Date.now()).first() : null;
   if (get && path === '/api/session') return json({user});
+  if (get && path === '/api/owner/payout-preview') {
+    if (user?.role!=='owner') fail('Owner access required.',403);
+    if (!env.BACHS_SECRET_KEY) fail('Payments are not configured.',503);
+    const {payoutPreview} = await import('./bachs-payout-preview.mjs');
+    const preview = await payoutPreview(async path=>{
+      const response = await fetch(bachsBase(env)+path, {headers:{Authorization:`Bearer ${env.BACHS_SECRET_KEY}`},
+        redirect:'error', signal:AbortSignal.timeout(10000)});
+      if (!response.ok) fail('Bachs payout information could not be read.',502);
+      return response.json();
+    }, async references=>{
+      if (!references.length) return new Set();
+      const rows = await all(`SELECT reference FROM bachs_checkouts WHERE reference IN (${references.map(()=>'?').join(',')})`, ...references);
+      return new Set(rows.map(row=>row.reference));
+    });
+    return json(preview);
+  }
   if (!get && path==='/api/bookings') {
     if (request.method !== 'POST' || request.headers.get('Origin') !== url.origin) fail('Invalid request.',403);
     if (!user) fail('Sign in to request this booking.',401);
@@ -999,7 +1015,7 @@ async function api(request, env, url) {
       // An extension is paid from room services (the QR code), so the guest goes back there.
       success_url:`${SITE}/${extension ? 'services' : 'account'}`, cancel_url:`${SITE}/${extension ? 'services' : 'account'}`,
       reference, expires_in_minutes:60, payment_method_types:['NGN_CARD','NGN_BANK_TRANSFER'],
-      metadata:{booking:booking.id, apartment:room?.name ?? booking.room, arrival:booking.arrival, departure:booking.departure, ...(extension ? {extension:'yes'} : {})}
+      metadata:{payout_site:'ma-luxury', booking:booking.id, apartment:room?.name ?? booking.room, arrival:booking.arrival, departure:booking.departure, ...(extension ? {extension:'yes'} : {})}
     }, reference);
     if (typeof session.checkout_url!=='string' || !/^https:\/\//.test(session.checkout_url) || typeof session.checkout_id!=='string') {
       console.error('Bachs checkout response without a URL', JSON.stringify(session).slice(0,500));
