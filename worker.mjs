@@ -347,9 +347,9 @@ async function publishSheetPreview(env, stmt, settings, fileId, monthYear, plan)
   return {added:plan.additions.length,removed:plan.removeIds.length,syncedAt:now};
 }
 
-async function syncConnectedSheet(env, stmt, all, sheet, settings) {
+async function syncConnectedSheet(request, env, stmt, all, sheet, settings) {
   if (!settings.enabled) return json({status:'paused'});
-  const account = sheet.sheetServiceAccount(env);
+  const account = sheet.sheetServiceAccount(env,request);
   try {
     if (!account) fail('Google Sheets credentials are missing from the website.',503);
     const {plan} = await buildSheetPreview(settings,sheet,account,settings.file_id,settings.sheet_year,all);
@@ -366,9 +366,9 @@ async function bookingSheet(request, env, stmt, all, user, data) {
   if (user?.role!=='owner') fail('Owner access required.',403);
   const sheet = await import('./google-booking-sheet.mjs');
   const settings = await sheetSettings(stmt);
-  const account = sheet.sheetServiceAccount(env);
+  const account = sheet.sheetServiceAccount(env,request);
   if (request.method==='GET') {
-    return json({viewerEmail:account?.client_email ?? null, schedulerReady:Boolean(env.CRON_SECRET),
+    return json({viewerEmail:account?.email ?? null, schedulerReady:Boolean(env.CRON_SECRET),
       link:settings.file_id ? 'https://docs.google.com/spreadsheets/d/'+settings.file_id+'/edit' : '',
       enabled:Boolean(settings.enabled),lastAttempt:settings.last_attempt,lastSuccess:settings.last_success,
       status:settings.status,message:settings.message});
@@ -377,7 +377,7 @@ async function bookingSheet(request, env, stmt, all, user, data) {
     await stmt(`UPDATE booking_sheet_sync SET enabled=0,revision=?,status='paused',message=NULL WHERE id=1`,crypto.randomUUID()).run();
     return json({status:'paused'});
   }
-  if (data.action==='sync') return syncConnectedSheet(env,stmt,all,sheet,settings);
+  if (data.action==='sync') return syncConnectedSheet(request,env,stmt,all,sheet,settings);
   if (!account) fail('Google Sheets credentials are missing from the website.',503);
   if (!['preview','connect'].includes(data.action)) fail('Choose a sheet action.');
   let fileId;
@@ -854,7 +854,7 @@ async function api(request, env, url) {
       fail('Unauthorised.',401);
     }
     const sheet = await import('./google-booking-sheet.mjs');
-    return syncConnectedSheet(env,stmt,all,sheet,await sheetSettings(stmt));
+    return syncConnectedSheet(request,env,stmt,all,sheet,await sheetSettings(stmt));
   }
   if (path==='/api/bachs/webhook') {
     if (request.method!=='POST') fail('Method not allowed.',405);

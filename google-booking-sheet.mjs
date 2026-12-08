@@ -1,21 +1,17 @@
-import {sign} from 'node:crypto';
 import {maxWorkbookBytes,readLinkedBookingWorkbook} from './booking-workbook.mjs';
 import {shiftDate} from './pricing.js';
 
-const tokenEndpoint = 'https://oauth2.googleapis.com/token';
 const excelFormat = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const encoded = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+const driveScope = 'https://www.googleapis.com/auth/drive.readonly';
+const providerPath = /^projects\/\d+\/locations\/global\/workloadIdentityPools\/[a-z0-9-]+\/providers\/[a-z0-9-]+$/;
 const normalName = name => String(name ?? '').trim().replace(/\s+/g,' ').toUpperCase();
 const slotKey = (room,night) => room+'|'+night;
 const linkedHold = row => row.id.startsWith('sheet-');
 
-export function sheetServiceAccount(env) {
-  try {
-    const account = JSON.parse(env.BOOKING_SHEET_SERVICE_ACCOUNT ?? '{}');
-    if (account.type==='service_account' && /^[^@\s]+@[^@\s]+\.gserviceaccount\.com$/.test(account.client_email ?? '') &&
-        /^-----BEGIN PRIVATE KEY-----/.test(account.private_key ?? '')) return account;
-  } catch {}
-  return null;
+export function sheetServiceAccount(env, request) {
+  const {BOOKING_SHEET_WIF_PROVIDER:provider, BOOKING_SHEET_VIEWER_EMAIL:email} = env;
+  if (!providerPath.test(provider ?? '') || !/^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(email ?? '')) return null;
+  return {provider,email,oidcToken:request.headers.get('x-vercel-oidc-token')};
 }
 
 export function googleSheetId(link) {
@@ -30,23 +26,32 @@ export function googleSheetId(link) {
   return match[1];
 }
 
-let cachedToken;
 async function readonlyDriveToken(account) {
-  const now = Math.floor(Date.now()/1000);
-  if (cachedToken?.email===account.client_email && cachedToken.expires>now+60) return cachedToken.value;
-  const unsigned = encoded({alg:'RS256',typ:'JWT'})+'.'+encoded({
-    iss:account.client_email,scope:'https://www.googleapis.com/auth/drive.readonly',
-    aud:tokenEndpoint,iat:now,exp:now+3600,
-  });
-  const assertion = unsigned+'.'+sign('RSA-SHA256',Buffer.from(unsigned),account.private_key).toString('base64url');
-  const response = await fetch(tokenEndpoint,{
+  if (!account.oidcToken) throw new Error('The website’s Google connection is available only on its production deployment.');
+  const exchange = await fetch('https://sts.googleapis.com/v1/token',{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),
-    body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion}),
+    body:new URLSearchParams({
+      grant_type:'urn:ietf:params:oauth:grant-type:token-exchange',
+      audience:'//iam.googleapis.com/'+account.provider,
+      scope:'https://www.googleapis.com/auth/cloud-platform',
+      requested_token_type:'urn:ietf:params:oauth:token-type:access_token',
+      subject_token_type:'urn:ietf:params:oauth:token-type:jwt',
+      subject_token:account.oidcToken,
+    }),
+  });
+  const federated = exchange.ok ? await exchange.json() : null;
+  if (!federated?.access_token) throw new Error('Google could not verify the production website’s identity.');
+
+  // Use the federated identity only to get a short-lived, read-only Drive token.
+  const url = 'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/'+encodeURIComponent(account.email)+':generateAccessToken';
+  const response = await fetch(url,{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),
+    headers:{Authorization:'Bearer '+federated.access_token,'Content-Type':'application/json'},
+    body:JSON.stringify({scope:[driveScope],lifetime:'900s'}),
   });
   const result = response.ok ? await response.json() : null;
-  if (typeof result?.access_token!=='string') throw new Error('Google could not verify the website’s read-only connection.');
-  cachedToken = {email:account.client_email,value:result.access_token,expires:now+Math.min(Number(result.expires_in)||0,3600)};
-  return cachedToken.value;
+  if (!result?.accessToken) throw new Error('Google has not granted the website access to the booking sync account.');
+  return result.accessToken;
 }
 
 async function downloadBookingSheet(id, account) {

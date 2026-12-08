@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import {generateKeyPairSync} from 'node:crypto';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -13,13 +12,12 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
   t.after(()=>rm(directory,{force:true,recursive:true}));
   const email = 'owner@example.test', password = 'isolated-fixture-password';
   const viewerEmail = 'calendar-fixture@calendar-tests.iam.gserviceaccount.com';
-  const {privateKey} = generateKeyPairSync('rsa',{modulusLength:2048});
+  const provider = 'projects/123456/locations/global/workloadIdentityPools/booking-sync/providers/vercel-production';
+  const vercelIdentity = 'fixture-production-oidc-token';
   const dbPath = join(directory,'booking.sqlite');
   Object.assign(process.env,{
     ME_TEST:'1',ME_DATABASE:dbPath,OWNER_EMAIL:email,OWNER_PASSWORD:password,CRON_SECRET:'isolated-cron-secret',
-    BOOKING_SHEET_SERVICE_ACCOUNT:JSON.stringify({
-      type:'service_account',client_email:viewerEmail,private_key:privateKey.export({type:'pkcs8',format:'pem'}),
-    }),
+    BOOKING_SHEET_WIF_PROVIDER:provider,BOOKING_SHEET_VIEWER_EMAIL:viewerEmail,
   });
   const {fetchLocal} = await import('../local.mjs');
   const sqlite = new DatabaseSync(dbPath);
@@ -35,12 +33,16 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
   let workbookBookings = [[2,'Fixture Guest A','FFFFC000'],[3,'Fixture Guest B','FF00B050']];
   let exports = 0;
   t.mock.method(globalThis,'fetch',async (url,options)=>{
-    if (String(url)==='https://oauth2.googleapis.com/token') {
-      const assertion = options.body.get('assertion');
-      const payload = JSON.parse(Buffer.from(assertion.split('.')[1],'base64url'));
-      assert.equal(payload.iss,viewerEmail);
-      assert.equal(payload.scope,'https://www.googleapis.com/auth/drive.readonly');
-      return Response.json({access_token:'fixture-token',expires_in:3600});
+    if (String(url)==='https://sts.googleapis.com/v1/token') {
+      assert.equal(options.body.get('audience'),'//iam.googleapis.com/'+provider);
+      assert.equal(options.body.get('subject_token'),vercelIdentity);
+      return Response.json({access_token:'fixture-federated-token'});
+    }
+    if (String(url).startsWith('https://iamcredentials.googleapis.com/')) {
+      assert.equal(url,'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/'+encodeURIComponent(viewerEmail)+':generateAccessToken');
+      assert.equal(options.headers.Authorization,'Bearer fixture-federated-token');
+      assert.deepEqual(JSON.parse(options.body),{scope:['https://www.googleapis.com/auth/drive.readonly'],lifetime:'900s'});
+      return Response.json({accessToken:'fixture-token'});
     }
     const target = new URL(url);
     assert.equal(target.origin,'https://www.googleapis.com');
@@ -66,7 +68,7 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
   let cookie;
   const send = (path,data,headers={}) => fetchLocal(new Request(origin+path,{
     method:data ? 'POST' : 'GET',
-    headers:{...(cookie ? {Cookie:cookie} : {}),...(data ? {Origin:origin,'Content-Type':'application/json'} : {}),...headers},
+    headers:{'x-vercel-oidc-token':vercelIdentity,...(cookie ? {Cookie:cookie} : {}),...(data ? {Origin:origin,'Content-Type':'application/json'} : {}),...headers},
     ...(data ? {body:JSON.stringify(data)} : {}),
   }));
   const read = async(path,data,headers)=> {
@@ -86,6 +88,7 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
 
   assert.equal((await read(endpoint)).viewerEmail,viewerEmail);
   assert.equal((await send(endpoint,{action:'preview',link:'https://example.test/spreadsheets/d/'+sheetId})).status,400);
+  assert.equal((await send(endpoint,{action:'preview',link},{'x-vercel-oidc-token':''})).status,422);
   assert.equal(exports,0);
   const preview = await read(endpoint,{action:'preview',link});
   assert.equal(preview.added,2);
