@@ -610,7 +610,7 @@ function availabilitySection() {
     <div id="calendar-body" hidden>
       <div class="calendar-nav"><button type="button" class="icon-button" id="previous-month" aria-label="Previous month">${chevron('left')}</button><button type="button" class="icon-button" id="next-month" aria-label="Next month">${chevron('right')}</button></div>
       <div id="calendar-months" class="calendar-months"></div>
-      <div class="calendar-footer"><p><span class="calendar-swatch" aria-hidden="true">12</span> Unavailable</p><button type="button" class="text-button" id="clear-dates" disabled>Clear dates</button></div>
+      <div class="calendar-footer"><p><span class="calendar-swatch" aria-hidden="true"></span> Booked</p><button type="button" class="text-button" id="clear-dates" disabled>Clear dates</button></div>
     </div>
     <button type="button" id="retry-availability" class="outline" hidden>Retry</button>
   </section>`;
@@ -803,11 +803,12 @@ async function wireAvailability(room) {
       const iso = date.toISOString().slice(0,10);
       const selectingEnd = arrival && !departure && iso>arrival;
       const available = selectingEnd ? freeDeparture(iso) : freeArrival(iso);
+      const isBooked = iso>=start && booked(iso);
       const boundary = iso===arrival || iso===departure;
       const inRange = departure && iso>arrival && iso<departure;
-      const status = iso===arrival ? ', check-in' : iso===departure ? ', checkout' : available ? ', available' : ', unavailable';
+      const status = iso===arrival ? ', check-in' : iso===departure ? ', checkout' : isBooked ? ', booked' : available ? ', available' : ', unavailable';
       const edge = departure && arrival!==departure ? iso===arrival ? ' range-start' : iso===departure ? ' range-end' : '' : '';
-      return `<button type="button" class="calendar-day${boundary?' boundary'+edge:inRange?' in-range':''}" data-date="${iso}" aria-label="${fullDateLabel.format(date)}${status}" aria-pressed="${Boolean(boundary)}" ${available?'':'disabled'}>${index+1}</button>`;
+      return `<button type="button" class="calendar-day${isBooked?' booked':''}${boundary?' boundary'+edge:inRange?' in-range':''}" data-date="${iso}" aria-label="${fullDateLabel.format(date)}${status}" aria-pressed="${Boolean(boundary)}" ${available?'':'disabled'}>${index+1}</button>`;
     }).join('');
     return `<section class="calendar-month" aria-label="${monthLabel.format(value)}">
       <h3>${monthLabel.format(value)}</h3>
@@ -1676,7 +1677,7 @@ function bookingSheetPanel(settings) {
     ${panelHead('Sync bookings from Google Sheets',settings?.enabled ? '<span class="pill">Nightly sync on</span>' : '')}
     ${!ready ? '<p class="muted">Google Sheets setup is pending. You can still upload Excel files below.</p>' : `
       <p class="muted">Share your Booking Record sheet with <strong>${emailHtml(settings.viewerEmail)}</strong> as a Viewer. Paste the Google Sheets link and preview it to turn on nightly sync.</p>
-      <p class="muted">Sync is scheduled for 4:00 AM Lagos time. Include the year in new month headings, for example <strong>MA Booking Management Sheet January 2027</strong>.</p>
+      <p class="muted">Sync is scheduled for 1:00 AM Lagos time. Include the year in new month headings, for example <strong>MA Booking Management Sheet January 2027</strong>.</p>
       ${form('preview-booking-sheet',input('Google Sheets link','link','url',`value="${esc(settings.link)}" placeholder="https://docs.google.com/spreadsheets/d/…/edit" maxlength="2048"`),'Preview Google Sheet')}
       <div id="booking-sheet-preview" class="booking-sheet-preview" hidden></div>`}
     ${settings?.lastSuccess ? `<p class="muted">Last successful sync: ${esc(new Date(settings.lastSuccess).toLocaleString('en-NG',{timeZone:'Africa/Lagos'}))} Lagos time</p>` : ''}

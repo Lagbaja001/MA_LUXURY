@@ -8,7 +8,7 @@
   "functions": {
     "api/server.mjs": {"includeFiles": "drizzle/**", "maxDuration": 30}
   },
-  "crons": [{"path":"/api/booking-sheet-sync/cron","schedule":"0 3 * * *"}],
+  "crons": [{"path":"/api/booking-sheet-sync/cron","schedule":"0 0 * * *"}],
   "headers": [
     {"source": "/previews/(.*)", "has": [{"type": "query", "key": "v"}],
      "headers": [{"key": "Cache-Control", "value": "public, max-age=31536000, immutable"}]},
