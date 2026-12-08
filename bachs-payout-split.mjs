@@ -108,18 +108,29 @@ function readCredits(rows, start, releases) {
       row.settlement_currency==='NGN','A new naira payment needs settlement or refund review.');
     const site = row.meta?.payout_site;
     requireMatch(Object.hasOwn(credits,site),'A new naira payment could not be matched to a website.');
+    const marketplaceStay = row.meta?.payout_kind==='marketplace-stay-v1';
     const requested = amountInKobo(row.amount);
     const received = amountInKobo(row.amount_paid);
     const grossOrNet = amountInKobo(row.settlement_amount);
     const fee = amountInKobo(row.fee);
     const vat = row.vat==null ? 0 : amountInKobo(row.vat);
     requireMatch(requested!==null && received!==null && grossOrNet!==null && fee!==null && vat!==null &&
-      row.fee_paid_by!=='platform' && !row.platform_fee && !row.destination_amount,
+      (marketplaceStay || row.fee_paid_by!=='platform') && !row.platform_fee && !row.destination_amount,
     'A new naira payment has an unsupported fee or settlement.');
     const net = received-fee-vat;
     requireMatch(net>0 && (received===requested || net===requested) &&
       [received,requested,net].includes(grossOrNet),
     'A new naira payment has amounts that do not reconcile.');
+    if (marketplaceStay) {
+      const {booking_id:booking,order_id:order,checkout_total_kobo:totalText} = row.meta;
+      requireMatch(site==='make-it-sell' && typeof booking==='string' && /^[a-f0-9]{24}$/.test(booking) &&
+        order===`mis_stay_${booking}` && row.reference===order && !seenBookings.has(booking) &&
+        received===requested && totalText===String(requested),
+      'A marketplace stay collection does not match its booking or total.');
+      seenBookings.add(booking);
+      credits['make-it-sell'] += net;
+      continue;
+    }
     if (row.meta?.payout_kind!==undefined) {
       const {booking_id:booking,order_id:order,ma_luxury_base_kobo:baseText,checkout_total_kobo:totalText} = row.meta;
       const base = Number(baseText);

@@ -200,3 +200,34 @@ test('requires owner or cron authentication and leaves live activation off until
     'Content-Type':'application/json'},body:JSON.stringify({action:'start'})}));
   assert.equal(start.status,409);
 });
+
+test('marketplace stay collections with merchant-paid processing settle only to Moniepoint', async t=>{
+  const {split,state,collect} = fixture(t);
+  await split.start();
+  const id = 'abcdef012345abcdef012345';
+  const reference = `mis_stay_${id}`;
+  collect('make-it-sell',7000000,105000);
+  Object.assign(state.sales[0],{
+    reference, fee_paid_by:'platform', settlement_amount:'68950.00',
+    meta:{payout_site:'make-it-sell',payout_kind:'marketplace-stay-v1',booking_id:id,order_id:reference,checkout_total_kobo:'7000000'},
+  });
+  assert.equal((await split.run()).state,'tracking');
+  assert.equal(state.requests.length,1);
+  assert.equal(state.requests[0].destination,legacyDestinationId);
+  assert.equal(state.requests[0].amount,'68900.00');
+  state.payouts[0].status='completed';
+  assert.equal((await split.run()).state,'balanced');
+  assert.equal(state.money,0);
+});
+
+test('rejects a tagged marketplace stay that could be paid to the wrong site', async t=>{
+  const {split,state,collect} = fixture(t);
+  await split.start();
+  const id = 'abcdef012345abcdef012345';
+  const reference = `mis_stay_${id}`;
+  collect('ma-luxury',7000000,105000);
+  Object.assign(state.sales[0],{reference,meta:{payout_site:'ma-luxury',payout_kind:'marketplace-stay-v1',
+    booking_id:id,order_id:reference,checkout_total_kobo:'7000000'}});
+  assert.equal((await split.run()).state,'review');
+  assert.equal(state.requests.length,0);
+});
