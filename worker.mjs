@@ -188,11 +188,23 @@ async function marketplaceReservation(request, env, stmt) {
   let data; try { data = JSON.parse(raw); } catch { fail('Invalid reservation.'); }
   if (data?.action==='status') return json({ok:true});
   if (!data || !/^[a-f0-9]{24}$/.test(data.id) ||
-      !['hold','confirm','release'].includes(data.action)) fail('Invalid reservation.');
+      !['hold','confirm','release','release-payout'].includes(data.action)) fail('Invalid reservation.');
   const room = rooms.find(room=>room.id===data.room && !room.unlisted);
   if (!room) fail('Apartment not found.',404);
   const {arrival,departure} = data;
   dates(arrival,departure);
+  if (data.action==='release-payout') {
+    const amount = data.maLuxuryKobo;
+    if (!Number.isSafeInteger(amount) || amount<0) fail('Invalid payout share.');
+    const row = await stmt(`SELECT id FROM marketplace_calendar WHERE id=? AND room=? AND arrival=? AND departure=?`,
+      data.id,room.id,arrival,departure).first();
+    if (!row) fail('Reservation not found.',404);
+    await stmt(`INSERT INTO marketplace_payout_releases(booking_id,ma_luxury_kobo,released_at) VALUES (?,?,?)
+      ON CONFLICT(booking_id) DO NOTHING`,data.id,amount,Date.now()).run();
+    const release = await stmt('SELECT ma_luxury_kobo FROM marketplace_payout_releases WHERE booking_id=?',data.id).first();
+    if (release?.ma_luxury_kobo!==amount) fail('The saved payout share is different.',409);
+    return json({ok:true});
+  }
   if (data.action==='release') {
     await stmt(`UPDATE marketplace_calendar SET state='released',expires_at=NULL
       WHERE id=? AND room=? AND arrival=? AND departure=?`, data.id,room.id,arrival,departure).run();

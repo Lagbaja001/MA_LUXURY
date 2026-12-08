@@ -7,6 +7,7 @@ import {test} from 'node:test';
 import {payoutSplit} from '../bachs-payout-split.mjs';
 
 const schema = await readFile(new URL('../drizzle/0022_bachs_payout_split.sql',import.meta.url),'utf8');
+const releaseSchema = await readFile(new URL('../drizzle/0023_marketplace_payout_releases.sql',import.meta.url),'utf8');
 const account = (id,bank_name,account_number)=>({id,bank_name,account_number, type:'bank_account',
   status:'approved',is_usable:true,currency:'NGN'});
 const startingTime = Date.parse('2026-12-08T13:00:00.000Z');
@@ -15,7 +16,9 @@ const legacyDestinationId = '48fde38d-9b12-4d76-9e60-e1375c3a5c44';
 function fixture(t) {
   const db = new DatabaseSync(':memory:');
   t.after(()=>db.close());
+  db.exec('CREATE TABLE marketplace_calendar (id TEXT PRIMARY KEY)');
   db.exec(schema);
+  db.exec(releaseSchema);
   const adapter = {prepare:sql=>({bind:(...args)=>({
     first:()=>db.prepare(sql).get(...args), all:()=>({results:db.prepare(sql).all(...args)}),
     run:()=>({meta:db.prepare(sql).run(...args)}),
@@ -55,7 +58,11 @@ function fixture(t) {
       fee:format(feeKobo),vat:null,meta:site ? {payout_site:site} : {},completed_at:new Date(state.clock).toISOString()});
     state.money+=totalPaid-feeKobo;
   }
-  return {split,state,collect};
+  const release = (booking,maKobo)=>{
+    db.prepare('INSERT INTO marketplace_calendar VALUES (?)').run(booking);
+    db.prepare('INSERT INTO marketplace_payout_releases VALUES (?,?,?)').run(booking,maKobo,state.clock);
+  };
+  return {split,state,collect,release};
 }
 
 test('routes settled site payments to separate banks, covers the fee and reconciles both payouts',async t=>{
@@ -139,6 +146,32 @@ test('stops on a failed payout, a fee change or a payout created outside the spl
   state.payouts.push({...state.payouts[0],id:'pay_manual',reference:'manual-withdrawal',status:'completed'});
   assert.match((await split.run()).message,/outside the split/);
   assert.equal(state.requests.length,1);
+});
+
+test('keeps marketplace funds reserved until release and pays the full room rate to OPay',async t=>{
+  const {split,state,collect,release} = fixture(t);
+  await split.start();
+  const booking = '123456789abcdef123456789';
+  collect('make-it-sell',14280000,200000);
+  Object.assign(state.sales[0],{
+    reference:`ma_stay_${booking}`,
+    meta:{payout_site:'make-it-sell',payout_kind:'ma-luxury-stay-v1',booking_id:booking,order_id:`ma_stay_${booking}`,
+      ma_luxury_base_kobo:'12000000',checkout_total_kobo:'14280000'},
+  });
+  assert.match((await split.run()).message,/Waiting for marketplace stays/);
+  assert.equal(state.requests.length,0);
+  release(booking,12000000);
+  assert.equal((await split.run()).state,'tracking');
+  assert.equal(state.requests[0].destination,'pd_opay');
+  assert.equal(state.requests[0].amount,'120000.00');
+  state.payouts[0].status='completed';
+  assert.equal((await split.run()).state,'tracking');
+  assert.equal(state.requests[1].destination,legacyDestinationId);
+  assert.equal(state.requests[1].amount,'20700.00');
+  state.payouts[1].status='completed';
+  assert.equal((await split.run()).state,'balanced');
+  assert.equal(state.requests.length,2);
+  assert.equal(state.money,0);
 });
 
 test('requires owner or cron authentication and leaves live activation off until sandbox verification',async t=>{

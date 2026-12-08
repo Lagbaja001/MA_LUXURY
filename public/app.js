@@ -2322,7 +2322,7 @@ function payoutSplitPanel(split) {
     : split.mode==='active' ? form('pause-payout-split','','Pause payout split') : '';
   const labels = {'ma-luxury':'MA Luxury','make-it-sell':'Make It Sell'};
   return `<section class="panel" id="bachs-payout-split">${panelHead('Bachs payout split',`<span class="booking-status">${status}</span>`)}
-    <ul><li>MA Luxury → OPay ••••4092</li><li>Make It Sell → Moniepoint ••••6258</li></ul>
+    <ul><li>MA Luxury’s room rate → OPay ••••4092</li><li>Make It Sell’s share → Moniepoint ••••6258</li></ul>
     <p class="muted">${esc(split.lastResult ?? (split.enabled ? 'Ready for setup.' : 'Waiting for the end-to-end sandbox test.'))}</p>
     ${split.latest?.length ? `<ul class="list">${split.latest.map(row=>`<li>${esc(labels[row.site])} · ${esc(naira(row.amount_kobo))} · ${esc(row.status)}</li>`).join('')}</ul>` : ''}
     ${controls}</section>`;

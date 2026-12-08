@@ -8,6 +8,7 @@ const MAX_PAGES = 5;
 const tracking = ['pending','processing'];
 const openHistory = [...tracking,'requested','approved'];
 const noCollection = ['created','processing','failed','expired','cancelled'];
+const marketplaceReference = /^stay-base-([a-f0-9]{24})$/;
 const ngnPayout = payout => (payout.source_currency ?? payout.currency)==='NGN';
 const timestamp = value => typeof value==='string' ? Date.parse(value) : NaN;
 const naira = value => `${Math.trunc(value/100)}.${String(value%100).padStart(2,'0')}`;
@@ -89,8 +90,11 @@ function checkSchedule(schedule) {
   requireMatch(!ngn || ngn.interval==='manual','Switch off the Bachs automatic NGN withdrawal before starting the split.');
 }
 
-function readCredits(rows, start) {
+function readCredits(rows, start, releases) {
   const credits = totals();
+  const marketplace = new Map();
+  const seenBookings = new Set();
+  let reserved = 0;
   for (const row of rows) {
     if (row.settlement_currency && row.settlement_currency!=='NGN') continue;
     if (row.currency!=='NGN' && row.settlement_currency!=='NGN') continue;
@@ -114,11 +118,33 @@ function readCredits(rows, start) {
     'A new naira payment has an unsupported fee or settlement.');
     const net = received-fee-vat;
     requireMatch(net>0 && (received===requested || net===requested) &&
-      [received,requested,net].includes(grossOrNet) && Number.isSafeInteger(credits[site]+net),
+      [received,requested,net].includes(grossOrNet),
     'A new naira payment has amounts that do not reconcile.');
+    if (row.meta?.payout_kind!==undefined) {
+      const {booking_id:booking,order_id:order,ma_luxury_base_kobo:baseText,checkout_total_kobo:totalText} = row.meta;
+      const base = Number(baseText);
+      requireMatch(row.meta.payout_kind==='ma-luxury-stay-v1' && site==='make-it-sell' &&
+        typeof booking==='string' && /^[a-f0-9]{24}$/.test(booking) && order===`ma_stay_${booking}` &&
+        (!row.reference || row.reference===order) && !seenBookings.has(booking) &&
+        typeof baseText==='string' && /^[1-9]\d{0,12}$/.test(baseText) && base<requested && totalText===String(requested),
+      'A marketplace stay payment is missing its verified price split.');
+      seenBookings.add(booking);
+      if (!releases.has(booking)) {
+        reserved += net;
+        continue;
+      }
+      const share = releases.get(booking);
+      const budget = share>0 ? share+BANK_FEE_KOBO : 0;
+      requireMatch(Number.isSafeInteger(share) && share>=0 && share<=base && budget<=net,
+        'A marketplace stay payout is larger than its verified room amount or available funds.');
+      if (budget) marketplace.set(booking,budget);
+      credits['make-it-sell'] += net-budget;
+      continue;
+    }
     credits[site] += net;
   }
-  return credits;
+  requireMatch([reserved,...Object.values(credits)].every(Number.isSafeInteger),'The total of Bachs payments could not be verified.');
+  return {credits,marketplace,reserved};
 }
 
 function verifyPayout(row, plan) {
@@ -201,7 +227,11 @@ export function payoutSplit(db, api, {sandbox=false, now=Date.now}={}) {
       ]);
       requireMatch(balance.account===account_id && routes['ma-luxury']===opay_id && routes['make-it-sell']===moniepoint_id,
         'The Bachs account or verified destinations changed.');
-      const plans = (await stmt('SELECT * FROM bachs_split_payouts ORDER BY created_at').all()).results;
+      const [planList,releaseList] = await Promise.all([
+        stmt('SELECT * FROM bachs_split_payouts ORDER BY created_at').all(),
+        stmt('SELECT booking_id,ma_luxury_kobo FROM marketplace_payout_releases').all(),
+      ]);
+      const plans = planList.results;
       const providerPayouts = new Map();
       for (const payout of withdrawals.filter(ngnPayout)) {
         const created = timestamp(payout.created_at);
@@ -215,6 +245,7 @@ export function payoutSplit(db, api, {sandbox=false, now=Date.now}={}) {
         providerPayouts.set(payout.reference,payout);
       }
       const debits = totals();
+      const marketplaceDebits = new Map();
       let pending = false;
       for (const plan of plans) {
         const payout = providerPayouts.get(plan.reference);
@@ -224,21 +255,33 @@ export function payoutSplit(db, api, {sandbox=false, now=Date.now}={}) {
           payout.status,payout.id,debit,plan.reference).run();
         requireMatch(payout.status!=='failed','A Bachs withdrawal failed. Review the returned funds before continuing.');
         pending ||= tracking.includes(payout.status);
-        if (payout.status==='completed') debits[plan.site] += debit;
+        if (payout.status==='completed') {
+          const booking = marketplaceReference.exec(plan.reference)?.[1];
+          if (booking) {
+            requireMatch(plan.site==='ma-luxury' && plan.destination===opay_id,'A marketplace payout went to an unexpected bank.');
+            marketplaceDebits.set(booking,debit);
+          } else debits[plan.site] += debit;
+        }
       }
       if (pending) return await record('tracking','Waiting for Bachs to complete a withdrawal.');
-      const credits = readCredits(payments,activated_at);
+      const releases = new Map(releaseList.results.map(row=>[row.booking_id,row.ma_luxury_kobo]));
+      const {credits,marketplace,reserved} = readCredits(payments,activated_at,releases);
+      for (const [booking,debit] of marketplaceDebits) {
+        requireMatch(marketplace.get(booking)===debit,'A marketplace withdrawal no longer matches its booking.');
+        marketplace.delete(booking);
+      }
       const current = readNgnBalance(await api('/v1/balances'));
       const remaining = Object.entries(routes).map(([site,destination])=>({site,destination,kobo:credits[site]-debits[site]}));
+      for (const [booking,kobo] of marketplace) remaining.push({site:'ma-luxury',destination:opay_id,kobo,booking});
       requireMatch(current.account===account_id && current.pending===0 && current.reserve===0 &&
         current.available===balance.available && remaining.every(row=>row.kobo>=0) &&
-        remaining.reduce((sum,row)=>sum+row.kobo,0)===current.available,
+        remaining.reduce((sum,row)=>sum+row.kobo,reserved)===current.available,
       'The payment totals do not match the available Bachs naira balance.');
       const next = remaining.sort((a,b)=>b.kobo-a.kobo).find(row=>row.kobo>=BANK_FEE_KOBO+MINIMUM_RECEIPT_KOBO);
-      if (!next) return await record('balanced','Balances reconciled. No withdrawal is due.');
+      if (!next) return await record('balanced',reserved>0 ? 'Balances reconciled. Waiting for marketplace stays to be released.' : 'Balances reconciled. No withdrawal is due.');
       checkSchedule(await api('/v1/balance_settings'));
       // Save the exact request before submitting, under the active lease. A timeout is tracked by this reference.
-      const reference = `website-split-${next.site}-${crypto.randomUUID()}`;
+      const reference = next.booking ? `stay-base-${next.booking}` : `website-split-${next.site}-${crypto.randomUUID()}`;
       const amount = next.kobo-BANK_FEE_KOBO;
       const stored = await stmt(`INSERT INTO bachs_split_payouts (reference,site,destination,amount_kobo,fee_kobo,created_at,status)
         SELECT ?,?,?,?,?,?,'submitting' FROM bachs_split_settings WHERE id=1 AND mode='active' AND lease=? AND lease_until>?`,
