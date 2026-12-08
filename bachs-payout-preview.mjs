@@ -32,26 +32,34 @@ export async function payoutPreview(read, directCheckouts) {
   const recent = paymentPage.items.filter(row=>row.currency==='NGN' && row.settlement_currency==='NGN' && row.status==='succeeded');
   const directReferences = await directCheckouts(recent.map(row=>row.reference)
     .filter(reference=>typeof reference==='string' && /^MA-[0-9A-F]{12}-[0-9A-F]{6}$/.test(reference)));
-  let unverifiedPayments = 0;
+  const review = {unknownSite:0, unsupportedPayment:0, amountMismatch:0};
   for (const row of recent) {
     const direct = directReferences.has(row.reference);
     const taggedSite = row.meta?.payout_site;
     const site = direct && !taggedSite ? 'ma-luxury' : taggedSite;
     const route = routes.find(route=>route.site===site && (!direct || site==='ma-luxury'));
+    if (!route) {
+      review.unknownSite++;
+      continue;
+    }
+    if (!['NGN_BANK_TRANSFER','BANK_TRANSFER'].includes(row.payment_method?.toUpperCase?.()) ||
+        row.fee_paid_by==='platform' || row.platform_fee || row.destination_amount) {
+      review.unsupportedPayment++;
+      continue;
+    }
+    // The bank-transfer examples from Bachs list gross settlement and fees separately.
+    // Flag other cases for reconciliation instead of estimating their net amounts.
     const gross = amountInKobo(row.settlement_amount);
     const paid = amountInKobo(row.amount_paid);
     const fee = amountInKobo(row.fee);
     const vat = row.vat == null ? 0 : amountInKobo(row.vat);
-    // The bank-transfer examples from Bachs list gross settlement and fees separately.
-    // Flag other cases for reconciliation instead of estimating their net amounts.
-    if (!route || paid===null || gross!==paid || fee===null || vat===null || gross<=fee+vat ||
-        !['NGN_BANK_TRANSFER','BANK_TRANSFER'].includes(row.payment_method?.toUpperCase?.()) ||
-        row.fee_paid_by==='platform' || row.platform_fee || row.destination_amount) {
-      unverifiedPayments++;
+    if (paid===null || gross!==paid || fee===null || vat===null || gross<=fee+vat) {
+      review.amountMismatch++;
       continue;
     }
     route.paymentCount++;
     route.netCollectionsKobo += gross-fee-vat;
   }
-  return {routes, availableKobo, pendingKobo, reserveKobo, interval, recentNgnCollections:recent.length, unverifiedPayments};
+  const unverifiedPayments = review.unknownSite+review.unsupportedPayment+review.amountMismatch;
+  return {routes, availableKobo, pendingKobo, reserveKobo, interval, recentNgnCollections:recent.length, unverifiedPayments, review};
 }

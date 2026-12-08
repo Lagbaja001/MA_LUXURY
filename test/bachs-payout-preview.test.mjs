@@ -41,6 +41,7 @@ test('compares verified collections by checkout site and keeps them separate fro
   assert.equal(result.availableKobo,0);
   assert.equal(result.recentNgnCollections,6);
   assert.equal(result.unverifiedPayments,4);
+  assert.deepEqual(result.review,{unknownSite:2,unsupportedPayment:2,amountMismatch:0});
   assert.deepEqual(result.routes.map(row=>[row.site,row.default,row.usable,row.paymentCount,row.netCollectionsKobo]),[
     ['ma-luxury',false,true,1,50000], ['make-it-sell',true,true,1,49975],
   ]);
