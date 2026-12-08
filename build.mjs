@@ -69,3 +69,4 @@ await copyFile(new URL('./public/pricing.js',import.meta.url),new URL('pricing.j
 await copyFile(new URL('./booking-workbook.mjs',import.meta.url),new URL('booking-workbook.mjs',out));
 await copyFile(new URL('./google-booking-sheet.mjs',import.meta.url),new URL('google-booking-sheet.mjs',out));
 await copyFile(new URL('./bachs-payout-preview.mjs',import.meta.url),new URL('bachs-payout-preview.mjs',out));
+await copyFile(new URL('./bachs-payout-split.mjs',import.meta.url),new URL('bachs-payout-split.mjs',out));

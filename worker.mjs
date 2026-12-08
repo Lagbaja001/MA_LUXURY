@@ -544,6 +544,12 @@ async function sendEmail(env, to, subject, text, html, replyTo, bcc, attachments
    A guest pays on Bachs' hosted checkout; the booking is confirmed only after the server asks Bachs
    for the checkout (from the webhook, or when the guest returns), never on the browser's word. */
 const bachsBase = env => env.BACHS_SECRET_KEY?.startsWith('sk_sandbox_') ? 'https://sandbox-api.bachs.io' : 'https://api.bachs.io';
+async function bachsSplit(env) {
+  const {bachsSplitClient,payoutSplit,PayoutReview} = await import('./bachs-payout-split.mjs');
+  const sandbox = env.BACHS_SECRET_KEY?.startsWith('sk_sandbox_')===true;
+  return {split:payoutSplit(env.DB,bachsSplitClient(env.BACHS_SECRET_KEY),{sandbox}),PayoutReview,
+    enabled:sandbox || env.BACHS_SPLIT_LIVE_READY==='yes',sandbox};
+}
 async function bachs(env, method, path, body, idempotencyKey) {
   const response = await fetch(bachsBase(env)+path, {method, body:body ? JSON.stringify(body) : undefined, headers:{
     Authorization:`Bearer ${env.BACHS_SECRET_KEY}`, ...(body ? {'Content-Type':'application/json'} : {}),
@@ -856,6 +862,15 @@ async function api(request, env, url) {
     const sheet = await import('./google-booking-sheet.mjs');
     return syncConnectedSheet(request,env,stmt,all,sheet,await sheetSettings(stmt));
   }
+  if (path==='/api/owner/payout-split/cron') {
+    if (!get || !env.CRON_SECRET || !await matches(request.headers.get('Authorization') ?? '',`Bearer ${env.CRON_SECRET}`)) {
+      fail('Unauthorised.',401);
+    }
+    const {split,enabled} = await bachsSplit(env);
+    if (!enabled) return json({state:'off'});
+    const result = await split.run();
+    return json(result,result.state==='review' ? 409 : 200);
+  }
   if (path==='/api/bachs/webhook') {
     if (request.method!=='POST') fail('Method not allowed.',405);
     if (!env.BACHS_SECRET_KEY || !env.BACHS_WEBHOOK_SECRET) fail('Payments are not configured.',503);
@@ -950,6 +965,23 @@ async function api(request, env, url) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) fail('Invalid request format.');
   }
   if (path==='/api/booking-sheet-sync') return bookingSheet(request,env,stmt,all,user,data);
+  if (path==='/api/owner/payout-split') {
+    if (user?.role!=='owner') fail('Owner access required.',403);
+    const {split,PayoutReview,enabled,sandbox} = await bachsSplit(env);
+    if (!get) {
+      try {
+        if (data.action==='start') {
+          if (!enabled) fail('Live activation is waiting for the Bachs sandbox test.',409);
+          await split.start();
+        } else if (data.action==='pause') await split.pause();
+        else fail('Unknown payout action.');
+      } catch (error) {
+        if (error instanceof PayoutReview) fail(error.message,409);
+        throw error;
+      }
+    }
+    return json({...await split.status(),enabled,sandbox});
+  }
   if (!get && path === '/api/logout') {
     if (session) await stmt('DELETE FROM sessions WHERE id=?', await digest(session)).run();
     return json({},200,cookie('',0));

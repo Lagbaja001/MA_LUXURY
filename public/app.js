@@ -2314,10 +2314,23 @@ function whatsappQueue(items) {
       ${whatsappRow(item)}</li>`).join('')}</ul></section>`;
 }
 
+function payoutSplitPanel(split) {
+  if (!split) return '';
+  const status = {off:'Off',active:'On',paused:'Paused'}[split.mode];
+  const controls = split.mode==='off' && split.enabled
+    ? form('start-payout-split','<p>Disable automatic naira withdrawals in Bachs first. The split starts when the shared naira balance and pending withdrawals have cleared.</p>','Turn on payout split')
+    : split.mode==='active' ? form('pause-payout-split','','Pause payout split') : '';
+  const labels = {'ma-luxury':'MA Luxury','make-it-sell':'Make It Sell'};
+  return `<section class="panel" id="bachs-payout-split">${panelHead('Bachs payout split',`<span class="booking-status">${status}</span>`)}
+    <ul><li>MA Luxury → OPay ••••4092</li><li>Make It Sell → Moniepoint ••••6258</li></ul>
+    <p class="muted">${esc(split.lastResult ?? (split.enabled ? 'Ready for setup.' : 'Waiting for the end-to-end sandbox test.'))}</p>
+    ${split.latest?.length ? `<ul class="list">${split.latest.map(row=>`<li>${esc(labels[row.site])} · ${esc(naira(row.amount_kobo))} · ${esc(row.status)}</li>`).join('')}</ul>` : ''}
+    ${controls}</section>`;
+}
 async function finance(feedback='') {
   const query = new URLSearchParams();
   for (const field of ['customer','from','to']) if (params.has(field)) query.set(field,params.get(field));
-  const data = await api('finance?'+query);
+  const [data,split] = await Promise.all([api('finance?'+query),params.has('customer') ? null : api('owner/payout-split').catch(()=>null)]);
   const {customers,customer,rules,days,bookings:stays,transactions,start,end} = data;
   const total = customers.reduce((sum,row)=>sum+row.net_kobo,0);
   const periodNet = days.reduce((sum,row)=>sum+row.net_kobo,0);
@@ -2327,6 +2340,7 @@ async function finance(feedback='') {
   main.innerHTML = ownerShell(customer?esc(customer.email):'Finances',`
     ${customer ? `<a class="back" href="${esc(financeLink({from:start,to:end}))}">All customers</a>` : ''}
     ${financeMetrics(metrics)}
+    ${!customer ? payoutSplitPanel(split) : ''}
     ${customer ? `<div class="dashboard-grid finance-columns"><section class="panel">${panelHead('Stay history')}${stayHistory(stays)}</section>
       <section class="panel">${panelHead('Record a stay payment or refund')}<p class="muted">Enter transactions that have already taken place.</p>${transactionForm(stays)}</section></div>`
       : `${whatsappQueue(data.toWhatsapp)}<section class="panel">${panelHead('Customer spending')}<p class="muted">Ranked by recorded stay payments less refunds. Caution fees are tracked separately.</p>${customerDirectory(customers,start,end)}</section>`}
@@ -2338,6 +2352,8 @@ async function finance(feedback='') {
       : `<section class="panel">${panelHead('Loyalty rules')}${loyaltyForm(rules)}</section>${receiptPanel()}`}`,{detail:customer?'Customer finances':'Stay payments, refunds and loyalty tiers.'});
   wireLogout();
   toast(feedback);
+  wire('start-payout-split',async()=>{await api('owner/payout-split',{action:'start'}); await finance('Bachs payout split is on.');});
+  wire('pause-payout-split',async()=>{await api('owner/payout-split',{action:'pause'}); await finance('Bachs payout split is paused.');});
   wire('finance-period',async values=>{
     if (values.from>values.to || Date.parse(values.to)-Date.parse(values.from)>365*86400000) throw Error('Choose up to 366 days.');
     location.href=financeLink(customer ? {...values,customer:customer.id} : values);

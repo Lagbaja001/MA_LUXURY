@@ -1,9 +1,9 @@
-const destinations = [
+export const payoutDestinations = [
   {site:'ma-luxury', provider:'OPay', bank:/^(?:opay|paycom)\b/i, ending:'4092'},
   {site:'make-it-sell', provider:'Moniepoint', bank:/^moniepoint\b/i, ending:'6258'},
 ];
 
-const amountInKobo = amount => {
+export const amountInKobo = amount => {
   if (typeof amount !== 'string' || !/^\d{1,12}(?:\.\d{1,2})?$/.test(amount)) return null;
   const [naira, kobo=''] = amount.split('.');
   return Number(naira)*100 + Number(kobo.padEnd(2,'0'));
@@ -17,7 +17,7 @@ export async function payoutPreview(read, directCheckouts) {
   ]);
   const accounts = bankAccounts.items ?? bankAccounts.destinations ?? bankAccounts;
   if (!Array.isArray(accounts) || !Array.isArray(paymentPage.items)) throw new Error('Unexpected Bachs list response');
-  const routes = destinations.map(({site, provider, bank, ending})=>{
+  const routes = payoutDestinations.map(({site, provider, bank, ending})=>{
     const matching = accounts.filter(row=>row.type==='bank_account' && row.currency==='NGN' &&
       row.status==='approved' && row.is_usable===true && bank.test(row.bank_name ?? '') &&
       String(row.account_number ?? '').endsWith(ending));
