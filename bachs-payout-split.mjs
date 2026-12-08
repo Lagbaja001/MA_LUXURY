@@ -72,8 +72,11 @@ function approvedRoutes(result, sandbox) {
   for (const {site,provider,bank,ending} of payoutDestinations) {
     const matches = rows.filter(row=>row.type==='bank_account' && row.currency==='NGN' && row.status==='approved' &&
       row.is_usable===true && bank.test(row.bank_name ?? '') && String(row.account_number ?? '').endsWith(sandbox ? '6789' : ending));
-    requireMatch(matches.length===1 && /^pd_[\w-]+$/.test(matches[0].id),`Could not verify the ${provider} payout destination.`);
-    routes[site] = matches[0].id;
+    // Bachs returns the destination ID to send back verbatim. Older destinations use a different ID format.
+    const id = matches[0]?.id;
+    requireMatch(matches.length===1 && typeof id==='string' && /^[^\s\p{Cc}]{1,256}$/u.test(id),
+      `Could not verify the ${provider} payout destination.`);
+    routes[site] = id;
   }
   requireMatch(routes['ma-luxury']!==routes['make-it-sell'],'Bachs returned the same account for both payout destinations.');
   return routes;
@@ -141,7 +144,7 @@ export function payoutSplit(db, api, {sandbox=false, now=Date.now}={}) {
     return {routes:approvedRoutes(destinations,sandbox),balance:readNgnBalance(balance)};
   };
 
-  async function start() {
+  async function checkOpeningBalance() {
     requireMatch(!await settings(),'A payout split has already been configured.');
     // Start from a clean balance, so collections already swept by Bachs cannot be sent again.
     const started = Math.floor(now()/1000)*1000;
@@ -151,8 +154,17 @@ export function payoutSplit(db, api, {sandbox=false, now=Date.now}={}) {
       current.available===0 && current.pending===0 && current.reserve===0,'A clean opening naira balance is required.');
     requireMatch(!withdrawals.some(row=>ngnPayout(row) && (openHistory.includes(row.status) || timestamp(row.created_at)>=started)),
       'Wait for the current Bachs withdrawals to finish before starting the split.');
+    return {started,account:balance.account,routes};
+  }
+
+  async function check() {
+    await checkOpeningBalance();
+  }
+
+  async function start() {
+    const {started,account,routes} = await checkOpeningBalance();
     const insert = await stmt(`INSERT INTO bachs_split_settings (id,mode,activated_at,account_id,opay_id,moniepoint_id,last_result)
-      VALUES (1,'active',?,?,?,?,?) ON CONFLICT(id) DO NOTHING`,started,balance.account,routes['ma-luxury'],
+      VALUES (1,'active',?,?,?,?,?) ON CONFLICT(id) DO NOTHING`,started,account,routes['ma-luxury'],
       routes['make-it-sell'],'Waiting for the first scheduled check.').run();
     requireMatch(insert.meta.changes===1,'A payout split has already been configured.');
   }
@@ -246,5 +258,5 @@ export function payoutSplit(db, api, {sandbox=false, now=Date.now}={}) {
     }
   }
 
-  return {start,pause,status,run};
+  return {check,start,pause,status,run};
 }

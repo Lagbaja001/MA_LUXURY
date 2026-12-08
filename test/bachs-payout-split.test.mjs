@@ -10,6 +10,7 @@ const schema = await readFile(new URL('../drizzle/0022_bachs_payout_split.sql',i
 const account = (id,bank_name,account_number)=>({id,bank_name,account_number, type:'bank_account',
   status:'approved',is_usable:true,currency:'NGN'});
 const startingTime = Date.parse('2026-12-08T13:00:00.000Z');
+const legacyDestinationId = '48fde38d-9b12-4d76-9e60-e1375c3a5c44';
 
 function fixture(t) {
   const db = new DatabaseSync(':memory:');
@@ -20,7 +21,7 @@ function fixture(t) {
     run:()=>({meta:db.prepare(sql).run(...args)}),
   })})};
   const state = {clock:startingTime, money:0, interval:'manual', requests:[], sales:[], payouts:[],
-    destinations:[account('pd_opay','OPay','0000004092'), account('pd_moniepoint','Moniepoint','0000006258')]};
+    destinations:[account('pd_opay','OPay','0000004092'), account(legacyDestinationId,'Moniepoint','0000006258')]};
   const format = kobo=>(kobo/100).toFixed(2);
   const api = async (path,body,reference)=>{
     if (path==='/v1/balance_settings') return {schedule_by_currency:{NGN:{interval:state.interval}}};
@@ -60,6 +61,9 @@ function fixture(t) {
 test('routes settled site payments to separate banks, covers the fee and reconciles both payouts',async t=>{
   const {split,state,collect} = fixture(t);
   assert.deepEqual(await split.run(),{state:'idle'});
+  await split.check();
+  assert.deepEqual(await split.status(),{mode:'off'});
+  assert.equal(state.requests.length,0);
   await split.start();
   collect('ma-luxury',200000,3000,true);
   collect('make-it-sell',150000,2250);
@@ -72,7 +76,7 @@ test('routes settled site payments to separate banks, covers the fee and reconci
   assert.equal(state.requests.length,1);
   state.payouts[0].status='completed';
   assert.equal((await split.run()).state,'tracking');
-  assert.equal(state.requests[1].destination,'pd_moniepoint');
+  assert.equal(state.requests[1].destination,legacyDestinationId);
   assert.equal(state.requests[1].amount,'1427.50');
   state.payouts[1].status='completed';
   assert.equal((await split.run()).state,'balanced');
@@ -98,6 +102,16 @@ test('stops while Bachs automatic withdrawals are enabled and when balances do n
   collect(null,100000,1500);
   assert.match((await split.run()).message,/could not be matched/);
   assert.equal(state.requests.length,0);
+});
+
+test('still rejects ambiguous destination matches and malformed identifiers',async t=>{
+  const {split,state} = fixture(t);
+  state.destinations.push(account('pd_duplicate','Moniepoint','9999996258'));
+  await assert.rejects(split.check(),/Could not verify the Moniepoint payout destination/);
+  state.destinations.pop();
+  state.destinations[1].id='invalid destination';
+  await assert.rejects(split.start(),/Could not verify the Moniepoint payout destination/);
+  assert.deepEqual(await split.status(),{mode:'off'});
 });
 
 test('recovers accepted requests by reference without sending again after a connection loss',async t=>{

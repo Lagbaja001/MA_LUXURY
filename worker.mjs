@@ -968,17 +968,22 @@ async function api(request, env, url) {
   if (path==='/api/owner/payout-split') {
     if (user?.role!=='owner') fail('Owner access required.',403);
     const {split,PayoutReview,enabled,sandbox} = await bachsSplit(env);
-    if (!get) {
-      try {
+    try {
+      if (get && url.searchParams.get('check')==='1') {
+        if (!enabled) fail('Live activation is waiting for the Bachs sandbox test.',409);
+        await split.check();
+        return json({readyToStart:true});
+      }
+      if (!get) {
         if (data.action==='start') {
           if (!enabled) fail('Live activation is waiting for the Bachs sandbox test.',409);
           await split.start();
         } else if (data.action==='pause') await split.pause();
         else fail('Unknown payout action.');
-      } catch (error) {
-        if (error instanceof PayoutReview) fail(error.message,409);
-        throw error;
       }
+    } catch (error) {
+      if (error instanceof PayoutReview) fail(error.message,409);
+      throw error;
     }
     return json({...await split.status(),enabled,sandbox});
   }
