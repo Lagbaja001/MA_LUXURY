@@ -21,7 +21,7 @@ const studioFeatures = {
 function apartmentFeatures({seating='L-shaped sofa', extras=[], also=[]} = {}) {
   return {
     'Living room': ['65-inch smart TV','Home theatre',seating,'Marble stool',...extras],
-    Bedrooms: bedroom.map(item => item.replace('5×6 bed, mattress','5×6 beds, mattresses').replace('55-inch smart TV','55-inch smart TVs')),
+    Bedrooms: bedroom.map(item => item.replace('5×6 bed, mattress','5×6 beds, mattresses').replace('55-inch smart TV','55-inch smart TV in every bedroom')),
     Kitchen: [...kitchen.slice(0,2),'Kitchen hood',...kitchen.slice(2,4),'Electric blender',...kitchen.slice(4)],
     Also: ['Wi‑Fi router','Personal service intercom','Fire extinguisher',...also]
   };
