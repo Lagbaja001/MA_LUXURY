@@ -9,8 +9,7 @@
     "api/server.mjs": {"includeFiles": "drizzle/**", "maxDuration": 30}
   },
   "crons": [
-    {"path":"/api/booking-sheet-sync/cron","schedule":"0 0 * * *"},
-    {"path":"/api/owner/payout-split/cron","schedule":"*/15 * * * *"}
+    {"path":"/api/booking-sheet-sync/cron","schedule":"0 0 * * *"}
   ],
   "headers": [
     {"source": "/previews/(.*)", "has": [{"type": "query", "key": "v"}],
