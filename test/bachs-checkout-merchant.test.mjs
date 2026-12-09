@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createHmac} from 'node:crypto';
+import {createHash,createHmac} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {test} from 'node:test';
@@ -57,4 +57,74 @@ test('each merchant can confirm or expire only its own checkout', async t=>{
   assert.equal(checkout('new').status,'expired');
   assert.equal((await webhook('old','checkout.expired','invalid-test-secret')).status,401);
   assert.equal(checkout('old').status,'open');
+});
+
+test('a new booking charges and records its refundable caution deposit once', async t=>{
+  const db = new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  for (const [file, check] of migrations) {
+    if (!db.prepare(check).get()) db.exec(readFileSync(new URL('../drizzle/'+file,import.meta.url),'utf8'));
+  }
+  db.exec("INSERT INTO accounts (id,email,password,role) VALUES ('guest','guest@example.test','','guest')");
+  const token = 'ab'.repeat(32);
+  db.prepare("INSERT INTO sessions VALUES (?,'guest',?)").run(createHash('sha256').update(token).digest('hex'),Date.now()+3600_000);
+  const env = {
+    BACHS_SECRET_KEY:'sk_sandbox_test', BACHS_WEBHOOK_SECRET:'test-secret',
+    IDENTITY_KEY:'ab'.repeat(32), IDENTITY_BUCKET:{put() {}},
+    DB:{prepare:sql=>({bind:(...args)=>({
+      first:()=>db.prepare(sql).get(...args),
+      all:()=>({results:db.prepare(sql).all(...args)}),
+      run:()=>({meta:db.prepare(sql).run(...args)}),
+    })}),batch:statements=>statements.map(s=>s.run())},
+  };
+  const origin = 'https://example.test';
+  const post = (path, body) => worker.fetch(new Request(origin+path,{method:'POST',
+    headers:{Origin:origin,Cookie:'me_session='+token,...(body instanceof FormData ? {} : {'Content-Type':'application/json'})},
+    body:body instanceof FormData ? body : JSON.stringify(body)}),env);
+  const date = days => new Date(Date.now()+days*86400000).toISOString().slice(0,10);
+  const book = async room=>{
+    const form = new FormData();
+    for (const [key,value] of Object.entries({room,arrival:date(3),departure:date(5),
+      guestCount:'1',bookedFor:'self',guestName:'Test Guest',idType:'passport'})) form.set(key,value);
+    form.set('identityDocument',new Blob(['%PDF-'],{type:'application/pdf'}),'sample.pdf');
+    const response = await post('/api/bookings',form);
+    const booking = await response.json();
+    assert.equal(response.status,201,booking.error);
+    return booking;
+  };
+  const booking = await book('countryside-max');
+  const price = db.prepare('SELECT total_kobo,caution_kobo FROM booking_prices WHERE booking=?').get(booking.id);
+  assert.equal(price.caution_kobo,5_000_000);
+  assert.equal(booking.totalKobo,price.total_kobo+5_000_000);
+  assert.equal((await book('test-apartment')).totalKobo,100_000);
+  let checkoutTotal;
+  let paidAmount;
+  const fetchBachs = t.mock.method(globalThis,'fetch',async (url,options)=>{
+    if (options.method==='POST') {
+      checkoutTotal = JSON.parse(options.body).pricing.amount;
+      return Response.json({checkout_id:'chk_deposit',checkout_url:'https://sandbox-checkout.bachs.io/deposit'});
+    }
+    return Response.json({status:'completed',payment_status:'succeeded',currency:'NGN',amount:checkoutTotal,
+      charge:{payment_id:'pay_deposit',amount_paid:paidAmount}});
+  });
+  const checkout = await post('/api/pay',{booking:booking.id});
+  assert.equal(checkout.status,200);
+  assert.equal(Number(checkoutTotal)*100,booking.totalKobo);
+  assert.equal((await post('/api/pay',{booking:booking.id})).status,200);
+  assert.equal(fetchBachs.mock.callCount(),1);
+  paidAmount = price.total_kobo/100;
+  assert.equal((await post('/api/pay-check',{checkout:'chk_deposit'})).status,500);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM caution_fees').get().count,0);
+  assert.equal(db.prepare('SELECT status FROM bookings WHERE id=?').get(booking.id).status,'pending');
+  paidAmount = checkoutTotal;
+  for (let attempt=0; attempt<2; attempt++) {
+    const confirmation = await post('/api/pay-check',{checkout:'chk_deposit'});
+    assert.equal(confirmation.status,200);
+    assert.equal((await confirmation.json()).confirmed,true);
+  }
+  const [{id,amount_kobo}] = db.prepare('SELECT id,amount_kobo FROM stay_transactions WHERE booking=?').all(booking.id);
+  assert.equal(amount_kobo,price.total_kobo);
+  const deposit = db.prepare('SELECT amount_kobo,status,payment FROM caution_fees WHERE booking=?').get(booking.id);
+  assert.deepEqual({...deposit},{amount_kobo:5_000_000,status:'held',payment:id});
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stay_transactions').get().count,1);
 });

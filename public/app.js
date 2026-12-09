@@ -231,9 +231,12 @@ function rateCalendar(room) {
 function stayQuote(room,arrival,departure) {
   const quote = quoteStay(room,arrival,departure);
   if (!quote) return '<p class="muted">Request a quote for these dates.</p>';
+  const caution = room.cautionFeeKobo ?? 0;
   return `<div class="stay-quote">${quote.lines.map(line=>
     `<p><span>${esc(line.label)} · ${nightLabel(line.nights)}</span><span>${esc(naira(line.rateKobo))} / night</span></p>`).join('')}
-    <p class="stay-total"><strong>Stay total</strong><strong>${esc(naira(quote.totalKobo))}</strong></p></div>`;
+    ${caution ? `<p><span>Refundable caution deposit</span><span>${esc(naira(caution))}</span></p>` : ''}
+    <p class="stay-total"><strong>Total to pay</strong><strong>${esc(naira(quote.totalKobo+caution))}</strong></p>
+    ${caution ? '<p><small>Fully refundable after checkout if there’s no damage.</small></p>' : ''}</div>`;
 }
 function bookedQuote(booking) {
   if (!booking.quoted_kobo) return '';
@@ -1130,7 +1133,8 @@ function stayCard(b) {
   const money = [
     b.quoted_kobo && [b.priced_through===b.departure ? 'Stay total' : 'Priced so far', naira(b.quoted_kobo)],
     Number.isFinite(b.net_kobo) && b.net_kobo>0 && ['Paid', naira(b.net_kobo)],
-    b.feeStatus && ['Caution fee', naira(b.amount_kobo)+' · '+feeLabels[b.feeStatus]]
+    b.feeStatus ? ['Caution deposit', naira(b.amount_kobo)+' · '+feeLabels[b.feeStatus]]
+      : cautionDue(b) && ['Refundable caution deposit', naira(cautionDue(b))]
   ].filter(Boolean);
   return `<article class="stay-card">
     <a class="stay-photo" href="/apartment/${esc(b.room)}" tabindex="-1" aria-hidden="true">${photo(room,'loading="lazy"') || ''}</a>
@@ -1154,8 +1158,9 @@ function stayCard(b) {
 }
 // Amount still to pay on a held booking or an unpaid extension, in kobo (0 when nothing can be paid online).
 const extensionHeld = b => Boolean(b.extension_hold) && b.extension_hold > new Date().toISOString() && ['confirmed','checked_in'].includes(b.status);
+const cautionDue = b => b.status==='pending' && !b.feeStatus ? b.quoted_caution_kobo ?? 0 : 0;
 const amountDue = b => (b.status==='pending' || extensionHeld(b)) && b.quoted_kobo && b.departure>today
-  ? Math.max(0, b.quoted_kobo - (b.net_kobo ?? b.paid_kobo ?? 0)) : 0;
+  ? Math.max(0, b.quoted_kobo - (b.net_kobo ?? b.paid_kobo ?? 0)) + cautionDue(b) : 0;
 const extensionNote = b => extensionHeld(b) && amountDue(b)
   ? `<p class="stay-hold">Your new checkout, ${esc(shortDate.format(new Date(b.departure)))}, is held until <strong>${esc(holdLabel(b.extension_hold))}</strong>. Pay before then to keep it, or your checkout goes back to ${esc(shortDate.format(new Date(b.extension_from)))}.</p>` : '';
 const payButton = b => amountDue(b) >= 10000

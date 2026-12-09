@@ -26,4 +26,7 @@ export const migrations = [
   ['0022_bachs_payout_split.sql', "SELECT name FROM sqlite_master WHERE name='bachs_split_payouts'"],
   ['0023_marketplace_payout_releases.sql', "SELECT name FROM sqlite_master WHERE name='marketplace_payout_releases'"],
   ['0024_bachs_checkout_merchant.sql', "SELECT name FROM pragma_table_info('bachs_checkouts') WHERE name='merchant'"],
+  ['0025_booking_price_caution.sql', "SELECT name FROM pragma_table_info('booking_prices') WHERE name='caution_kobo'"],
+  ['0026_bachs_checkout_caution.sql', "SELECT name FROM pragma_table_info('bachs_checkouts') WHERE name='caution_kobo'"],
+  ['0027_caution_fee_payment.sql', "SELECT name FROM pragma_table_info('caution_fees') WHERE name='payment'"],
 ];

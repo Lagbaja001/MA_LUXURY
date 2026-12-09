@@ -493,13 +493,14 @@ async function submitBooking(request, env, stmt, user) {
   const id = crypto.randomUUID();
   const insert = bookingInsert(stmt,id,user.id,room,arrival,departure,'pending');
   const quote = quoteStay(room,arrival,departure);
+  const caution = room.cautionFeeKobo ?? 0;
   try {
     await storeIdentity(env,id,document,number);
     const [result] = await env.DB.batch([insert,stmt(
       'INSERT INTO booking_identity (booking,guest_name,booked_for,id_type,guest_count,whatsapp) SELECT id,?,?,?,?,? FROM bookings WHERE id=?',
       name,bookedFor,type,guestCount,whatsapp,id),
-      ...(quote ? [stmt('INSERT INTO booking_prices (booking,total_kobo,priced_through) SELECT id,?,? FROM bookings WHERE id=?',
-        quote.totalKobo,departure,id)] : [])]);
+      ...(quote ? [stmt('INSERT INTO booking_prices (booking,total_kobo,priced_through,caution_kobo) SELECT id,?,?,? FROM bookings WHERE id=?',
+        quote.totalKobo,departure,caution,id)] : [])]);
     if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
   } catch (error) {
     try {
@@ -507,7 +508,7 @@ async function submitBooking(request, env, stmt, user) {
     } catch { /* Keep the encrypted object if the booking state could not be verified. */ }
     throw error;
   }
-  return json({id,status:'pending',totalKobo:quote?.totalKobo ?? null,holdUntil:(await stmt('SELECT hold_until FROM bookings WHERE id=?',id).first())?.hold_until ?? null},201);
+  return json({id,status:'pending',totalKobo:quote ? quote.totalKobo+caution : null,holdUntil:(await stmt('SELECT hold_until FROM bookings WHERE id=?',id).first())?.hold_until ?? null},201);
 }
 
 function serveMedia(request, [type, encoded]) {
@@ -604,7 +605,7 @@ async function bachsSignatureValid(request, raw, secret) {
   return false;
 }
 async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
-  const row = await stmt(`SELECT c.booking, c.status, c.merchant, b.room, b.arrival, b.departure, b.status AS booking_status, b.expired_at
+  const row = await stmt(`SELECT c.booking, c.merchant, c.amount_kobo, c.caution_kobo, b.room, b.arrival, b.departure, b.status AS booking_status, b.expired_at
     FROM bachs_checkouts c JOIN bookings b ON b.id=c.booking WHERE c.checkout_id=?`, checkoutId).first();
   if (!row || (merchant && row.merchant!==merchant)) return {paid:false, known:false};
   const session = await bachs(bachsMerchants(env)[row.merchant].secretKey, 'GET', '/v1/checkout-sessions/'+encodeURIComponent(checkoutId));
@@ -618,6 +619,10 @@ async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
   const amount = koboFromString(charge?.amount_paid) ?? koboFromString(charge?.amount) ?? koboFromString(session.amount);
   if (String(session.currency ?? charge?.currency ?? '').toUpperCase()!=='NGN' || !amount) {
     console.error('Bachs checkout paid in an unexpected currency or amount', checkoutId, session.currency, session.amount);
+    fail('Payment needs a manual check.', 500);
+  }
+  if (row.caution_kobo && amount < row.amount_kobo) {
+    console.error('Bachs payment did not cover the checkout total including the caution deposit', checkoutId);
     fail('Payment needs a manual check.', 500);
   }
   // A bank transfer can land after the 2-hour hold ran out: take the dates back if nobody else has them.
@@ -634,10 +639,16 @@ async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
   }
   const paymentId = String(charge?.payment_id ?? charge?.id ?? checkoutId);
   const transaction = crypto.randomUUID();
+  const now = new Date().toISOString();
   const [recorded] = await env.DB.batch([
     stmt(`INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method)
-      SELECT ?,b.id,'payment',?,?,?,b.account,?,? FROM bookings b WHERE b.id=? ON CONFLICT(kind,reference) DO NOTHING`,
-      transaction, amount, today(), 'Bachs '+paymentId, new Date().toISOString(), bachsMethod(charge, session), row.booking),
+      SELECT ?,b.id,'payment',? - CASE WHEN f.booking IS NULL THEN ? ELSE 0 END,?,?,b.account,?,?
+      FROM bookings b LEFT JOIN caution_fees f ON f.booking=b.id WHERE b.id=? ON CONFLICT(kind,reference) DO NOTHING`,
+      transaction, amount, row.caution_kobo, today(), 'Bachs '+paymentId, now, bachsMethod(charge, session), row.booking),
+    ...(row.caution_kobo ? [stmt(`INSERT INTO caution_fees (booking,amount_kobo,status,collected_by,collected_at,payment)
+      SELECT b.id,?,'held',b.account,?,? FROM bookings b WHERE b.id=?
+        AND EXISTS (SELECT 1 FROM stay_transactions WHERE id=?) ON CONFLICT(booking) DO NOTHING`,
+      row.caution_kobo, now, transaction, row.booking, transaction)] : []),
     stmt(`UPDATE bookings SET status='confirmed' WHERE id=? AND status='pending'
       AND COALESCE((SELECT total_kobo FROM booking_prices WHERE booking=?),0)
         <= COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=?),0)`, row.booking, row.booking, row.booking),
@@ -666,9 +677,10 @@ const bachsMethod = (charge, session) => {
 async function receiptFor(stmt, transactionId) {
   const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,i.guest_name,i.whatsapp,p.total_kobo,p.priced_through,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,
-      (SELECT amount_kobo FROM caution_fees WHERE booking=b.id) AS caution_kobo
+      f.amount_kobo AS caution_kobo, f.payment AS caution_payment
     FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account
     LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices p ON p.booking=b.id
+    LEFT JOIN caution_fees f ON f.booking=b.id
     WHERE t.id=? AND t.kind='payment'`, transactionId).first();
   if (!t) return null;
   const room = await roomFor(stmt, t.room).catch(() => null);
@@ -681,7 +693,8 @@ async function receiptFor(stmt, transactionId) {
     : [{description:name, nights, rate:Math.round(subtotal/nights), total:subtotal}];
   const caution = t.caution_kobo ?? 0;
   return {number:receiptNumber(t.paid_on,t.id), paidOn:t.paid_on, method:paymentMethods[t.method] ?? 'Bank Transfer',
-    guestName:t.guest_name || t.email.split('@')[0], guestEmail:t.email, guestWhatsapp:t.whatsapp ?? null, amount:t.amount_kobo, room:name,
+    guestName:t.guest_name || t.email.split('@')[0], guestEmail:t.email, guestWhatsapp:t.whatsapp ?? null,
+    amount:t.amount_kobo+(t.caution_payment===t.id ? caution : 0), room:name,
     arrival:t.arrival, departure:t.departure, nights, lines,
     subtotal, discount:0, tax:0, caution, total:subtotal+caution, paid:t.paid_kobo+caution, balance:Math.max(0,subtotal-t.paid_kobo)};
 }
@@ -742,7 +755,7 @@ function receiptEmail(r, withHouseRules = false) {
     ${r.lines.map(line => `<tr>${td(e(line.description),'left')}${td(line.nights,'right')}${td(receiptMoney(line.rate),'right')}${td(receiptMoney(line.total),'right')}</tr>`).join('')}
   </table>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:26px">
-    ${total('Subtotal',receiptMoney(r.subtotal))}${total('Discount',receiptMoney(r.discount))}${total('Tax',receiptMoney(r.tax))}${total('Caution Fee',receiptMoney(r.caution))}
+    ${total('Subtotal',receiptMoney(r.subtotal))}${total('Discount',receiptMoney(r.discount))}${total('Tax',receiptMoney(r.tax))}${total('Refundable caution deposit',receiptMoney(r.caution))}
     ${rule(1,'#77756f')}${big('TOTAL',receiptMoney(r.total))}${rule(2,'#c7a230')}
     ${total('Deposit Paid',receiptMoney(r.paid))}
     ${rule(1,'#77756f')}${big('BALANCE DUE',receiptMoney(r.balance))}${rule(2,'#c7a230')}
@@ -764,7 +777,7 @@ ${withHouseRules ? '<tr><td align="center" style="padding:24px 28px 0;color:#555
     `Date paid: ${receiptDay(r.paidOn)}`, `Payment method: ${r.method}`, '', `Bill to: ${r.guestName} (${r.guestEmail})`,
     `Check-in: ${receiptDay(r.arrival)}  Check-out: ${receiptDay(r.departure)}  Duration: ${r.nights} ${r.nights===1?'night':'nights'}`, '',
     ...r.lines.map(line => `${line.description}: ${line.nights} × ${receiptMoney(line.rate)} = ${receiptMoney(line.total)}`), '',
-    `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount: ${receiptMoney(r.discount)}`, `Tax: ${receiptMoney(r.tax)}`, `Caution Fee: ${receiptMoney(r.caution)}`,
+    `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount: ${receiptMoney(r.discount)}`, `Tax: ${receiptMoney(r.tax)}`, `Refundable caution deposit: ${receiptMoney(r.caution)}`,
     `TOTAL: ${receiptMoney(r.total)}`, `Deposit Paid: ${receiptMoney(r.paid)}`, `BALANCE DUE: ${receiptMoney(r.balance)}`, '',
     `${BUSINESS.name} · ${BUSINESS.email} · ${BUSINESS.phone}`, BUSINESS.address, '', ...(withHouseRules ? ['Please read the attached guest house rules before your stay.', ''] : []), 'Thank you for choosing M.A Luxury Apartments.'].join('\n');
   return [`Your M.A Luxury receipt #${r.number}`, text, html];
@@ -804,7 +817,7 @@ function sampleReceipt() {
   const arrival = today(), departure = new Date(Date.parse(arrival)+3*86400000).toISOString().slice(0,10);
   const quote = quoteStay(room, arrival, departure);
   const lines = quote.lines.map(line => ({description:quote.lines.length>1 ? `${room.name} · ${line.label}` : room.name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}));
-  const caution = 5000000, subtotal = quote.totalKobo;
+  const caution = room.cautionFeeKobo, subtotal = quote.totalKobo;
   return {number:receiptNumber(arrival, crypto.randomUUID()), paidOn:arrival, method:'Bank Transfer', nights:3, arrival, departure, lines,
     subtotal, discount:0, tax:0, caution, total:subtotal+caution, paid:subtotal+caution, balance:0};
 }
@@ -1060,6 +1073,8 @@ async function api(request, env, url) {
     if (!merchant.secretKey) fail('Online payment isn’t switched on yet. Please contact MA Luxury to pay.',503);
     await expireHolds(stmt, env);
     const booking = typeof data.booking==='string' ? await stmt(`SELECT b.id,b.room,b.arrival,b.departure,b.status,q.total_kobo,
+        CASE WHEN b.status='pending' AND NOT EXISTS (SELECT 1 FROM caution_fees f WHERE f.booking=b.id)
+          THEN COALESCE(q.caution_kobo,0) ELSE 0 END AS caution_kobo,
         COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
       FROM bookings b LEFT JOIN booking_prices q ON q.booking=b.id
       WHERE b.id=? AND b.account=? AND b.departure>? AND (b.status='pending' OR (b.status IN ('confirmed','checked_in')
@@ -1067,11 +1082,12 @@ async function api(request, env, url) {
       data.booking, user.id, today(), new Date().toISOString()).first() : null;
     const extension = booking && booking.status!=='pending';
     if (!booking) fail('This booking can’t be paid online now. It may already be paid, or its 2-hour hold has ended.',409);
-    const due = (booking.total_kobo ?? 0) - booking.paid_kobo;
-    if (!booking.total_kobo || due < 10000) fail('Please contact MA Luxury to pay for this booking.',409);
+    const stayDue = (booking.total_kobo ?? 0) - booking.paid_kobo;
+    const due = stayDue + booking.caution_kobo;
+    if (stayDue <= 0 || due < 10000) fail('Please contact MA Luxury to pay for this booking.',409);
     // Send the guest back to a checkout that is still open instead of starting another one.
-    const open = await stmt("SELECT url FROM bachs_checkouts WHERE booking=? AND status='open' AND amount_kobo=? AND expires_at>? ORDER BY created DESC",
-      booking.id, due, new Date(Date.now()+10*60000).toISOString()).first();
+    const open = await stmt("SELECT url FROM bachs_checkouts WHERE booking=? AND status='open' AND amount_kobo=? AND caution_kobo=? AND expires_at>? ORDER BY created DESC",
+      booking.id, due, booking.caution_kobo, new Date(Date.now()+10*60000).toISOString()).first();
     if (open) return json({url:open.url});
     const room = await roomFor(stmt, booking.room).catch(() => null);
     const reference = `MA-${booking.id.replaceAll('-','').slice(0,12).toUpperCase()}-${token().slice(0,6).toUpperCase()}`;
@@ -1088,8 +1104,8 @@ async function api(request, env, url) {
       fail('We couldn’t start the payment. Please try again in a moment.',502);
     }
     const expires = session.expires_at ?? new Date(Date.now()+60*60000).toISOString();
-    await stmt('INSERT INTO bachs_checkouts (checkout_id,booking,reference,amount_kobo,url,status,expires_at,created,merchant) VALUES (?,?,?,?,?,?,?,?,?)',
-      session.checkout_id, booking.id, reference, due, session.checkout_url, 'open', expires, new Date().toISOString(), merchant.name).run();
+    await stmt('INSERT INTO bachs_checkouts (checkout_id,booking,reference,amount_kobo,caution_kobo,url,status,expires_at,created,merchant) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      session.checkout_id, booking.id, reference, due, booking.caution_kobo, session.checkout_url, 'open', expires, new Date().toISOString(), merchant.name).run();
     // Keep the dates while the guest pays: a bank transfer can take a while to arrive.
     const holdTo = new Date(Math.max(Date.now()+90*60000, Date.parse(expires)+30*60000 || 0)).toISOString();
     await stmt("UPDATE bookings SET hold_until=? WHERE id=? AND status='pending' AND hold_until<?", holdTo, booking.id, holdTo).run();
@@ -1411,8 +1427,8 @@ async function api(request, env, url) {
         stmt(`DELETE FROM booking_prices WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM bachs_checkouts WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM stay_extensions WHERE booking ${where}`, ...ids),
-        stmt(`DELETE FROM stay_transactions WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM caution_fees WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM stay_transactions WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM bookings WHERE id ${where}`, ...ids)
       ]);
     }
@@ -1572,7 +1588,8 @@ async function api(request, env, url) {
     });
     return json({
       bookings:await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,b.hold_until,b.expired_at,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,i.guest_name,i.booked_for,i.guest_count,q.total_kobo AS quoted_kobo,q.priced_through,
-        e.hold_until AS extension_hold,e.previous_departure AS extension_from,COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
+        q.caution_kobo AS quoted_caution_kobo,e.hold_until AS extension_hold,e.previous_departure AS extension_from,
+        COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
         FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id
         LEFT JOIN stay_extensions e ON e.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC`,user.id),
       reports:await all('SELECT r.id,r.room,r.category,r.details,r.status,r.created,p.name AS roomName FROM reports r LEFT JOIN partner_listings p ON p.id=r.room WHERE r.account=? ORDER BY r.created DESC',user.id),

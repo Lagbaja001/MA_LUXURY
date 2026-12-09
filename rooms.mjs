@@ -64,6 +64,7 @@ const decemberRates = {
 
 // Included in every MA Luxury apartment (studios have standard YouTube, apartments YouTube Premium).
 export const amenities = ['wifi','tv','netflix','youtube','ac','power'];
+const cautionFeeKobo = 5_000_000;
 
 export const rooms = [
   {id:'countryside-max', name:'Countryside Max', type:'three-bedroom', resources:['countryside'],
@@ -82,7 +83,7 @@ export const rooms = [
 ].map(room => {
   const rates = {standard:standardRates.map(({from,rates})=>({from,rate:rates[room.id]})), december:decemberRates[room.id]};
   const own = room.type==='studio' ? amenities : amenities.map(key => key==='youtube' ? 'youtube-premium' : key);
-  return {...layouts[room.type],...room,rates,amenities:own};
+  return {...layouts[room.type],...room,rates,amenities:own,cautionFeeKobo:room.unlisted ? 0 : cautionFeeKobo};
 });
 
 // Keep historic preview reservations and printed QR links readable.
