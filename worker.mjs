@@ -552,19 +552,25 @@ async function sendEmail(env, to, subject, text, html, replyTo, bcc, attachments
   }
 }
 /* ── Online payment with Bachs (docs.bachs.io) ──
-   BACHS_SECRET_KEY (sk_live_… or sk_sandbox_…) and BACHS_WEBHOOK_SECRET are set in Vercel.
+   The dedicated merchant takes new checkouts once both MA Luxury credentials are present.
+   The shared merchant continues to confirm checkouts created before the cutover.
    A guest pays on Bachs' hosted checkout; the booking is confirmed only after the server asks Bachs
    for the checkout (from the webhook, or when the guest returns), never on the browser's word. */
-const bachsBase = env => env.BACHS_SECRET_KEY?.startsWith('sk_sandbox_') ? 'https://sandbox-api.bachs.io' : 'https://api.bachs.io';
+const bachsBase = secretKey => secretKey?.startsWith('sk_sandbox_') ? 'https://sandbox-api.bachs.io' : 'https://api.bachs.io';
+const bachsMerchants = env => ({
+  shared: {name:'shared',secretKey:env.BACHS_SECRET_KEY,webhookSecret:env.BACHS_WEBHOOK_SECRET},
+  'ma-luxury': {name:'ma-luxury',secretKey:env.BACHS_MA_SECRET_KEY,webhookSecret:env.BACHS_MA_WEBHOOK_SECRET},
+});
 async function bachsSplit(env) {
   const {bachsSplitClient,payoutSplit,PayoutReview} = await import('./bachs-payout-split.mjs');
   const sandbox = env.BACHS_SECRET_KEY?.startsWith('sk_sandbox_')===true;
   return {split:payoutSplit(env.DB,bachsSplitClient(env.BACHS_SECRET_KEY),{sandbox}),PayoutReview,
     enabled:sandbox || env.BACHS_SPLIT_LIVE_READY==='yes',sandbox};
 }
-async function bachs(env, method, path, body, idempotencyKey) {
-  const response = await fetch(bachsBase(env)+path, {method, body:body ? JSON.stringify(body) : undefined, headers:{
-    Authorization:`Bearer ${env.BACHS_SECRET_KEY}`, ...(body ? {'Content-Type':'application/json'} : {}),
+async function bachs(secretKey, method, path, body, idempotencyKey) {
+  if (!secretKey) fail('Online payment isn’t switched on yet. Please contact MA Luxury to pay.',503);
+  const response = await fetch(bachsBase(secretKey)+path, {method, body:body ? JSON.stringify(body) : undefined, headers:{
+    Authorization:`Bearer ${secretKey}`, ...(body ? {'Content-Type':'application/json'} : {}),
     ...(idempotencyKey ? {'Idempotency-Key':idempotencyKey} : {})}});
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -597,11 +603,11 @@ async function bachsSignatureValid(request, raw, secret) {
   for (const signature of signatures) if (await matches(signature.trim().toLowerCase(), expected)) return true;
   return false;
 }
-async function settleBachsCheckout(env, stmt, checkoutId) {
-  const row = await stmt(`SELECT c.booking, c.status, b.room, b.arrival, b.departure, b.status AS booking_status, b.expired_at
+async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
+  const row = await stmt(`SELECT c.booking, c.status, c.merchant, b.room, b.arrival, b.departure, b.status AS booking_status, b.expired_at
     FROM bachs_checkouts c JOIN bookings b ON b.id=c.booking WHERE c.checkout_id=?`, checkoutId).first();
-  if (!row) return {paid:false, known:false};
-  const session = await bachs(env, 'GET', '/v1/checkout-sessions/'+encodeURIComponent(checkoutId));
+  if (!row || (merchant && row.merchant!==merchant)) return {paid:false, known:false};
+  const session = await bachs(bachsMerchants(env)[row.merchant].secretKey, 'GET', '/v1/checkout-sessions/'+encodeURIComponent(checkoutId));
   const charge = session.charge ?? null;
   const paid = session.status==='completed' && (['succeeded','paid'].includes(session.payment_status)
     || ['succeeded','accepted','overpaid'].includes(String(charge?.status ?? '').toLowerCase()));
@@ -885,15 +891,23 @@ async function api(request, env, url) {
   }
   if (path==='/api/bachs/webhook') {
     if (request.method!=='POST') fail('Method not allowed.',405);
-    if (!env.BACHS_SECRET_KEY || !env.BACHS_WEBHOOK_SECRET) fail('Payments are not configured.',503);
+    const merchants = Object.values(bachsMerchants(env)).filter(merchant=>merchant.secretKey && merchant.webhookSecret);
+    if (!merchants.length) fail('Payments are not configured.',503);
     const raw = await request.text();
     if (raw.length > 262144) fail('Request too large.',413);
-    if (!await bachsSignatureValid(request, raw, env.BACHS_WEBHOOK_SECRET)) fail('Invalid signature.',401);
+    let verifiedMerchant;
+    for (const merchant of merchants) {
+      if (await bachsSignatureValid(request,raw,merchant.webhookSecret)) {
+        verifiedMerchant = merchant.name;
+        break;
+      }
+    }
+    if (!verifiedMerchant) fail('Invalid signature.',401);
     let event; try { event = JSON.parse(raw); } catch { fail('Invalid request format.'); }
     const checkoutId = event?.data?.checkout_id;
-    if (typeof checkoutId==='string' && ['checkout.completed','collection.succeeded'].includes(event.type)) await settleBachsCheckout(env, stmt, checkoutId);
+    if (typeof checkoutId==='string' && ['checkout.completed','collection.succeeded'].includes(event.type)) await settleBachsCheckout(env,stmt,checkoutId,verifiedMerchant);
     else if (typeof checkoutId==='string' && event.type==='checkout.expired') {
-      await stmt("UPDATE bachs_checkouts SET status='expired' WHERE checkout_id=? AND status='open'", checkoutId).run();
+      await stmt("UPDATE bachs_checkouts SET status='expired' WHERE checkout_id=? AND merchant=? AND status='open'",checkoutId,verifiedMerchant).run();
     }
     return json({received:true});
   }
@@ -947,7 +961,7 @@ async function api(request, env, url) {
     if (!env.BACHS_SECRET_KEY) fail('Payments are not configured.',503);
     const {payoutPreview} = await import('./bachs-payout-preview.mjs');
     const preview = await payoutPreview(async path=>{
-      const response = await fetch(bachsBase(env)+path, {headers:{Authorization:`Bearer ${env.BACHS_SECRET_KEY}`},
+      const response = await fetch(bachsBase(env.BACHS_SECRET_KEY)+path, {headers:{Authorization:`Bearer ${env.BACHS_SECRET_KEY}`},
         redirect:'error', signal:AbortSignal.timeout(10000)});
       if (!response.ok) fail('Bachs payout information could not be read.',502);
       return response.json();
@@ -1040,7 +1054,10 @@ async function api(request, env, url) {
   if (!get && path==='/api/pay') {
     if (!user) fail('Sign in to pay for your booking.',401);
     if (user.role!=='guest') fail('Guest account required.',403);
-    if (!env.BACHS_SECRET_KEY) fail('Online payment isn’t switched on yet. Please contact MA Luxury to pay.',503);
+    const merchants = bachsMerchants(env);
+    const dedicated = merchants['ma-luxury'];
+    const merchant = dedicated.secretKey && dedicated.webhookSecret ? dedicated : merchants.shared;
+    if (!merchant.secretKey) fail('Online payment isn’t switched on yet. Please contact MA Luxury to pay.',503);
     await expireHolds(stmt, env);
     const booking = typeof data.booking==='string' ? await stmt(`SELECT b.id,b.room,b.arrival,b.departure,b.status,q.total_kobo,
         COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
@@ -1058,7 +1075,7 @@ async function api(request, env, url) {
     if (open) return json({url:open.url});
     const room = await roomFor(stmt, booking.room).catch(() => null);
     const reference = `MA-${booking.id.replaceAll('-','').slice(0,12).toUpperCase()}-${token().slice(0,6).toUpperCase()}`;
-    const session = await bachs(env, 'POST', '/v1/checkout-sessions', {
+    const session = await bachs(merchant.secretKey, 'POST', '/v1/checkout-sessions', {
       pricing:{currency:'NGN', amount:nairaString(due), price_type:'fixed'},
       customer:{email:user.email},
       // An extension is paid from room services (the QR code), so the guest goes back there.
@@ -1071,8 +1088,8 @@ async function api(request, env, url) {
       fail('We couldn’t start the payment. Please try again in a moment.',502);
     }
     const expires = session.expires_at ?? new Date(Date.now()+60*60000).toISOString();
-    await stmt('INSERT INTO bachs_checkouts (checkout_id,booking,reference,amount_kobo,url,status,expires_at,created) VALUES (?,?,?,?,?,?,?,?)',
-      session.checkout_id, booking.id, reference, due, session.checkout_url, 'open', expires, new Date().toISOString()).run();
+    await stmt('INSERT INTO bachs_checkouts (checkout_id,booking,reference,amount_kobo,url,status,expires_at,created,merchant) VALUES (?,?,?,?,?,?,?,?,?)',
+      session.checkout_id, booking.id, reference, due, session.checkout_url, 'open', expires, new Date().toISOString(), merchant.name).run();
     // Keep the dates while the guest pays: a bank transfer can take a while to arrive.
     const holdTo = new Date(Math.max(Date.now()+90*60000, Date.parse(expires)+30*60000 || 0)).toISOString();
     await stmt("UPDATE bookings SET hold_until=? WHERE id=? AND status='pending' AND hold_until<?", holdTo, booking.id, holdTo).run();
@@ -1081,7 +1098,6 @@ async function api(request, env, url) {
   }
   if (!get && path==='/api/pay-check') {
     if (!user) fail('Sign in to see your payment.',401);
-    if (!env.BACHS_SECRET_KEY) fail('Online payment isn’t switched on yet.',503);
     const mine = typeof data.checkout==='string' && await stmt(
       'SELECT c.checkout_id FROM bachs_checkouts c JOIN bookings b ON b.id=c.booking WHERE c.checkout_id=? AND b.account=?', data.checkout, user.id).first();
     if (!mine) fail('Payment not found.',404);

@@ -25,4 +25,5 @@ export const migrations = [
   ['0021_booking_sheet_sync.sql', "SELECT name FROM sqlite_master WHERE name='booking_sheet_sync'"],
   ['0022_bachs_payout_split.sql', "SELECT name FROM sqlite_master WHERE name='bachs_split_payouts'"],
   ['0023_marketplace_payout_releases.sql', "SELECT name FROM sqlite_master WHERE name='marketplace_payout_releases'"],
+  ['0024_bachs_checkout_merchant.sql', "SELECT name FROM pragma_table_info('bachs_checkouts') WHERE name='merchant'"],
 ];
