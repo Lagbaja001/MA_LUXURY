@@ -2,8 +2,10 @@ import {copyFile, mkdir, readdir, readFile, rename, writeFile} from 'node:fs/pro
 import {createHash} from 'node:crypto';
 
 const out = new URL('./dist/server/',import.meta.url);
-const assetFiles = {'index.html':'text/html; charset=utf-8','styles.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8','pricing.js':'text/javascript; charset=utf-8','sw.js':'text/javascript; charset=utf-8','manifest.webmanifest':'application/manifest+json; charset=utf-8'};
+const assetFiles = {'index.html':'text/html; charset=utf-8','styles.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8','pricing.js':'text/javascript; charset=utf-8','booking-phone.js':'text/javascript; charset=utf-8','sw.js':'text/javascript; charset=utf-8','manifest.webmanifest':'application/manifest+json; charset=utf-8'};
 const assets = Object.fromEntries(await Promise.all(Object.entries(assetFiles).map(async ([file,type])=>['/'+file,[type,await readFile(new URL('./public/'+file,import.meta.url),'utf8')]])));
+assets['/phone-parser.js'] = ['text/javascript; charset=utf-8',
+  await readFile(new URL('./node_modules/libphonenumber-js/bundle/libphonenumber-min.js',import.meta.url),'utf8')];
 const previews = new URL('./public/previews/',import.meta.url);
 const mediaTypes = {mp4:'video/mp4',jpg:'image/jpeg',webp:'image/webp',png:'image/png'};
 const mediaFiles = [];
@@ -66,6 +68,7 @@ await copyFile(new URL('./worker.mjs',import.meta.url),new URL('index.js',out));
 await copyFile(new URL('./rooms.mjs',import.meta.url),new URL('rooms.mjs',out));
 await copyFile(new URL('./whatsapp.mjs',import.meta.url),new URL('whatsapp.mjs',out));
 await copyFile(new URL('./public/pricing.js',import.meta.url),new URL('pricing.js',out));
+await copyFile(new URL('./public/booking-phone.js',import.meta.url),new URL('booking-phone.js',out));
 await copyFile(new URL('./booking-workbook.mjs',import.meta.url),new URL('booking-workbook.mjs',out));
 await copyFile(new URL('./google-booking-sheet.mjs',import.meta.url),new URL('google-booking-sheet.mjs',out));
 await copyFile(new URL('./bachs-payout-preview.mjs',import.meta.url),new URL('bachs-payout-preview.mjs',out));

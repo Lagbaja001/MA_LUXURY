@@ -82,19 +82,22 @@ test('a new booking charges and records its refundable caution deposit once', as
     headers:{Origin:origin,Cookie:'me_session='+token,...(body instanceof FormData ? {} : {'Content-Type':'application/json'})},
     body:body instanceof FormData ? body : JSON.stringify(body)}),env);
   const date = days => new Date(Date.now()+days*86400000).toISOString().slice(0,10);
-  const book = async room=>{
+  const book = async (room,whatsappFields={},nights=2)=>{
     const form = new FormData();
-    for (const [key,value] of Object.entries({room,arrival:date(3),departure:date(5),
-      guestCount:'1',bookedFor:'self',guestName:'Test Guest',idType:'passport'})) form.set(key,value);
+    for (const [key,value] of Object.entries({room,arrival:date(3),departure:date(3+nights),
+      guestCount:'1',bookedFor:'self',guestName:'Test Guest',idType:'passport',...whatsappFields})) form.set(key,value);
     form.set('identityDocument',new Blob(['%PDF-'],{type:'application/pdf'}),'sample.pdf');
     const response = await post('/api/bookings',form);
     const booking = await response.json();
     assert.equal(response.status,201,booking.error);
     return booking;
   };
-  const booking = await book('countryside-max');
-  const price = db.prepare('SELECT total_kobo,caution_kobo FROM booking_prices WHERE booking=?').get(booking.id);
+  const booking = await book('countryside-max',{whatsappCountryCode:'+44',whatsapp:'07700 900123'},7);
+  assert.equal(db.prepare('SELECT whatsapp FROM booking_identity WHERE booking=?').get(booking.id).whatsapp,'447700900123');
+  const price = db.prepare('SELECT total_kobo,caution_kobo,discount_kobo FROM booking_prices WHERE booking=?').get(booking.id);
   assert.equal(price.caution_kobo,5_000_000);
+  assert.ok(price.discount_kobo>0);
+  assert.equal(price.discount_kobo,Math.round((price.total_kobo+price.discount_kobo)*.05));
   assert.equal(booking.totalKobo,price.total_kobo+5_000_000);
   assert.equal((await book('test-apartment')).totalKobo,100_000);
   let checkoutTotal;

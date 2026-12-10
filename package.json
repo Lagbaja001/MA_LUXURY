@@ -1,1 +1,1 @@
-{"name":"me-luxury","private":true,"type":"module","scripts":{"build":"node build.mjs","start":"node local.mjs"},"dependencies":{"@libsql/client":"^0.15.15","exceljs":"^4.4.0","yauzl":"^3.4.0"}}
+{"name":"me-luxury","private":true,"type":"module","scripts":{"build":"node build.mjs","start":"node local.mjs"},"dependencies":{"@libsql/client":"^0.15.15","exceljs":"^4.4.0","libphonenumber-js":"^1.13.18","yauzl":"^3.4.0"}}

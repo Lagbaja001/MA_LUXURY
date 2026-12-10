@@ -5,7 +5,7 @@ const SHELL = 'ma-shell-v1';
 const PHOTOS = 'ma-photos-v1';
 const FONTS = 'ma-fonts-v1';
 const KEEP = [SHELL, PHOTOS, FONTS];
-const PRECACHE = ['/', '/styles.css', '/app.js', '/pricing.js', '/media.json', '/icons/icon-192.png'];
+const PRECACHE = ['/', '/styles.css', '/app.js', '/pricing.js', '/booking-phone.js', '/media.json', '/icons/icon-192.png'];
 const MAX_PHOTOS = 150;
 
 self.addEventListener('install', event => {
@@ -67,7 +67,7 @@ self.addEventListener('fetch', event => {
     event.respondWith(url.searchParams.has('v') ? cacheFirst(PHOTOS, request, MAX_PHOTOS) : networkFirst(request));
     return;
   }
-  if (/^\/(styles\.css|app\.js|pricing\.js|media\.json|manifest\.webmanifest|icons\/)/.test(url.pathname)) {
+  if (/^\/(styles\.css|app\.js|pricing\.js|booking-phone\.js|media\.json|manifest\.webmanifest|icons\/)/.test(url.pathname)) {
     event.respondWith(networkFirst(request));
   }
 });

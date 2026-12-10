@@ -1,4 +1,5 @@
-import {decemberOffer, nightlyRate, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
+import {decemberOffer, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
+import {bookingWhatsappNumber} from '/booking-phone.js';
 
 const main = document.querySelector('main');
 const emailHtml = value => esc(value).replace('@','<wbr>@');   // long addresses wrap at the @, not mid-word
@@ -229,11 +230,12 @@ function rateCalendar(room) {
     <p class="rate-foot">Prices are per night. A stay across dates is priced night by night.</p></section>`;
 }
 function stayQuote(room,arrival,departure) {
-  const quote = quoteStay(room,arrival,departure);
+  const quote = quoteBooking(room,arrival,departure);
   if (!quote) return '<p class="muted">Request a quote for these dates.</p>';
   const caution = room.cautionFeeKobo ?? 0;
   return `<div class="stay-quote">${quote.lines.map(line=>
     `<p><span>${esc(line.label)} · ${nightLabel(line.nights)}</span><span>${esc(naira(line.rateKobo))} / night</span></p>`).join('')}
+    ${quote.discountKobo ? `<p class="stay-discount"><span>Long-stay discount (${quote.discountPercent}%)</span><strong>−${esc(naira(quote.discountKobo))}</strong></p>` : ''}
     ${caution ? `<p><span>Refundable caution deposit</span><span>${esc(naira(caution))}</span></p>` : ''}
     <p class="stay-total"><strong>Total to pay</strong><strong>${esc(naira(quote.totalKobo+caution))}</strong></p>
     ${caution ? '<p><small>Fully refundable after checkout if there’s no damage.</small></p>' : ''}</div>`;
@@ -606,10 +608,19 @@ const shiftMonth = (month, offset) => {
   return copy;
 };
 
+function dateControls(showTimes = false) {
+  return `<div class="reservation-dates" role="group" aria-label="Stay dates">
+    ${[['arrival','Check-in','From 11 a.m.'],['departure','Checkout','By 11 a.m.']].map(([part,label,time])=>
+      `<button type="button" data-date-part="${part}" aria-controls="calendar-months" aria-pressed="${part==='arrival'}" disabled>
+        <span class="date-name">${label}</span><strong>Select a date</strong>${showTimes ? `<small>${time}</small>` : ''}
+      </button>`).join('')}
+  </div>`;
+}
 function availabilitySection() {
   return `<section class="availability" id="dates" aria-labelledby="availability-heading">
     <h2 id="availability-heading">Availability</h2>
     <p id="date-instructions" aria-live="polite">Loading available dates…</p>
+    <div class="calendar-date-controls" hidden>${dateControls()}</div>
     <div id="calendar-body" hidden>
       <div class="calendar-nav"><button type="button" class="icon-button" id="previous-month" aria-label="Previous month">${chevron('left')}</button><button type="button" class="icon-button" id="next-month" aria-label="Next month">${chevron('right')}</button></div>
       <div id="calendar-months" class="calendar-months"></div>
@@ -671,10 +682,9 @@ function reservationSection(room) {
   return `<form id="book" class="form reservation-form">
     <ol class="booking-steps" aria-label="Booking steps"><li aria-current="step">Dates</li><li>Guest and ID</li><li>Review</li></ol>
     <div id="booking-dates" class="booking-step">
-      <dl class="reservation-dates"><div><dt>Check-in</dt><dd id="summary-arrival">Select a date</dd><small>From 11 a.m.</small></div>
-        <div><dt>Checkout</dt><dd id="summary-departure">Select a date</dd><small>By 11 a.m.</small></div></dl>
-      <a class="date-link" id="dates-link" href="#dates">Choose dates</a>
+      ${dateControls(true)}
       <p class="muted" id="stay-length" aria-live="polite"></p>
+      ${!room.partner && !room.unlisted && room.rates ? '<p class="long-stay-rates"><strong>Long-stay discounts</strong><br>7–13 nights 5% off · 14–30 nights 10% off · 31+ nights 15% off</p>' : ''}
       <label>Guests<select name="guestCount">${Array.from({length:room.capacity ?? maximumGuests},(_,index)=>`<option value="${index+1}">${guestLabel(index+1)}</option>`).join('')}</select></label>
       <div id="date-quote" aria-live="polite"></div>
     </div>
@@ -686,8 +696,11 @@ function reservationSection(room) {
       <label><span id="booking-upload-label">Upload your ID</span><input name="identityDocument" type="file" accept="image/jpeg,image/png,application/pdf" required aria-describedby="booking-id-help"></label>
       <p class="muted" id="booking-id-help">One ID per booking. Use JPG, PNG or PDF, up to 4 MB.</p>
       <div class="nin-check" aria-live="polite" hidden></div>
-      <label>Your WhatsApp number<input name="whatsapp" type="tel" required maxlength="20" autocomplete="tel" inputmode="tel" placeholder="0803 123 4567" aria-describedby="booking-whatsapp-help"></label>
-      <p class="muted" id="booking-whatsapp-help">The number you use on WhatsApp. Your payment receipt is sent to this chat.</p>
+      <div class="booking-whatsapp-fields">
+        <label>Country code<input name="whatsappCountryCode" type="tel" required maxlength="4" autocomplete="tel-country-code" placeholder="+234" aria-describedby="booking-whatsapp-help"></label>
+        <label>WhatsApp number<input name="whatsapp" type="tel" required maxlength="28" autocomplete="tel-national" placeholder="803 123 4567" aria-describedby="booking-whatsapp-help"></label>
+      </div>
+      <p class="muted" id="booking-whatsapp-help">Use your country calling code, such as +234 for Nigeria or +44 for the UK. We’ll send your receipt to this number.</p>
     </fieldset>
     <div id="booking-review" class="booking-step" hidden>
       <dl class="review-details"><div><dt>Check-in</dt><dd id="review-arrival"></dd></div><div><dt>Checkout</dt><dd id="review-departure"></dd></div>
@@ -708,6 +721,9 @@ async function wireAvailability(room) {
   const clear = document.getElementById('clear-dates');
   const retry = document.getElementById('retry-availability');
   const body = document.getElementById('calendar-body');
+  const calendar = document.getElementById('dates');
+  const calendarControls = calendar.querySelector('.calendar-date-controls');
+  const dateButtons = [...main.querySelectorAll('[data-date-part]')];
   const reservation = document.getElementById('book');
   const submit = reservation.querySelector('button[type=submit]');
   const message = reservation.querySelector('.notice');
@@ -724,6 +740,7 @@ async function wireAvailability(room) {
   let month = monthStart(today);
   let arrival = params.get('arrival') ?? '';
   let departure = params.get('departure') ?? '';
+  let activeDate = 'arrival';
   const initialGuests = Number(params.get('guests'));
   if (Number.isInteger(initialGuests) && initialGuests>=1 && initialGuests<=(room.capacity ?? maximumGuests)) fields.guestCount.value=String(initialGuests);
   let ready = false;
@@ -804,8 +821,7 @@ async function wireAvailability(room) {
     const days = Array.from({length:count},(_,index)=>{
       const date = new Date(value.getTime()+index*dayMs);
       const iso = date.toISOString().slice(0,10);
-      const selectingEnd = arrival && !departure && iso>arrival;
-      const available = selectingEnd ? freeDeparture(iso) : freeArrival(iso);
+      const available = activeDate==='departure' ? freeDeparture(iso) : freeArrival(iso);
       const isBooked = iso>=start && booked(iso);
       const boundary = iso===arrival || iso===departure;
       const inRange = departure && iso>arrival && iso<departure;
@@ -819,24 +835,33 @@ async function wireAvailability(room) {
     </section>`;
   }
   function render(focusDate) {
-    instructions.textContent = departure ? 'Dates selected. Review your stay before reserving.'
-      : arrival ? 'Select checkout. A stay can be up to 90 nights.' : 'Select check-in to start.';
+    instructions.textContent = activeDate==='arrival' ? 'Select your check-in date.'
+      : activeDate==='departure' ? 'Select your checkout date. A stay can be up to 90 nights.'
+      : 'Dates selected. Review your stay before reserving.';
     months.innerHTML = calendarMonth(month)+calendarMonth(shiftMonth(month,1));
-    if (focusDate) months.querySelector(`[data-date="${focusDate}"]`)?.focus();
+    if (focusDate) {
+      const selected = months.querySelector(`[data-date="${focusDate}"]:not(:disabled)`);
+      (selected ?? months.querySelector('.calendar-day:not(:disabled)'))?.focus({preventScroll:true});
+    }
     prev.disabled = month <= monthStart(start);
     clear.disabled = !arrival;
-    document.getElementById('summary-arrival').textContent = arrival ? dateLabel.format(new Date(arrival)) : 'Select a date';
-    document.getElementById('summary-departure').textContent = departure ? dateLabel.format(new Date(departure)) : 'Select a date';
-    const datesLink = document.getElementById('dates-link'); if (datesLink) datesLink.textContent = arrival ? 'Change dates' : 'Choose dates';
+    for (const button of dateButtons) {
+      const {datePart} = button.dataset;
+      const date = datePart==='arrival' ? arrival : departure;
+      button.setAttribute('aria-pressed',String(activeDate===datePart));
+      button.disabled = !ready || (datePart==='departure' && !arrival);
+      button.querySelector('strong').textContent = date ? dateLabel.format(new Date(date)) : 'Select a date';
+    }
     const length = nights(departure);
     document.getElementById('stay-length').textContent = departure ? nightLabel(length) : '';
     document.getElementById('date-quote').innerHTML = departure ? stayQuote(room,arrival,departure) : '';
-    submit.disabled = !departure;
+    submit.disabled = !ready || !departure;
   }
   async function refresh() {
     ready = false;
     submit.disabled = true;
     retry.hidden = true;
+    for (const button of dateButtons) button.disabled = true;
     instructions.textContent = 'Loading available dates…';
     try {
       const availability = await api('availability?room='+encodeURIComponent(room.id));
@@ -844,26 +869,52 @@ async function wireAvailability(room) {
       blocked = availability.blocked;
       if (!freeArrival(arrival)) arrival = '';
       if (!arrival || !freeDeparture(departure)) departure = '';
+      activeDate = departure ? null : arrival ? 'departure' : 'arrival';
       month = arrival ? monthStart(arrival) : monthStart(start);
       ready = true;
-      body.hidden = false;
+      calendarControls.hidden = body.hidden = false;
       render();
     } catch {
       instructions.textContent = 'Available dates could not be loaded.';
-      body.hidden = true;
+      calendarControls.hidden = body.hidden = true;
       retry.hidden = false;
     }
   }
   prev.onclick = ()=>{ month = shiftMonth(month,-1); render(); };
   next.onclick = ()=>{ month = shiftMonth(month,1); render(); };
-  clear.onclick = ()=>{ arrival = ''; departure = ''; showStage(1); render(); };
+  clear.onclick = ()=>{
+    arrival = ''; departure = ''; activeDate = 'arrival';
+    showStage(1);
+    render();
+    calendarControls.querySelector('[data-date-part="arrival"]').focus({preventScroll:true});
+  };
+  for (const button of dateButtons) button.onclick = ()=>{
+    if (!ready) return;
+    activeDate = button.dataset.datePart;
+    const date = (activeDate==='arrival' ? arrival : departure) || arrival;
+    if (date) month = monthStart(date);
+    if (stage!==1) showStage(1);
+    render();
+    if (!calendar.contains(button)) {
+      calendar.scrollIntoView({block:'start'});
+      calendarControls.querySelector(`[data-date-part="${activeDate}"]`).focus({preventScroll:true});
+    }
+  };
   retry.onclick = refresh;
   months.addEventListener('click',event=>{
     const button = event.target.closest('[data-date]');
     if (!ready || !button || button.disabled) return;
     const {date} = button.dataset;
-    if (arrival && !departure && date>arrival && freeDeparture(date)) departure = date;
-    else if (freeArrival(date)) { arrival = date; departure = ''; }
+    if (activeDate==='departure') {
+      if (!freeDeparture(date)) return;
+      departure = date;
+      activeDate = null;
+    } else {
+      if (!freeArrival(date)) return;
+      arrival = date;
+      if (!activeDate || !freeDeparture(departure)) departure = '';
+      activeDate = departure ? null : 'departure';
+    }
     message.textContent = '';
     if (stage!==1) showStage(1);
     render(date);
@@ -910,16 +961,30 @@ async function wireAvailability(room) {
           return;
         }
       }
-      if (fields.whatsapp.value.replace(/\D/g,'').length<10) {
+      submit.disabled = true;
+      let whatsapp;
+      try {
+        if (!window.libphonenumber) await loadScript('/phone-parser.js');
+        whatsapp = bookingWhatsappNumber(fields.whatsappCountryCode.value,fields.whatsapp.value,window.libphonenumber.parsePhoneNumberFromString);
+      } catch {
         message.setAttribute('data-error','');
-        message.textContent = 'Enter your WhatsApp number so we can send your receipt, like 0803 123 4567.';
+        message.textContent = 'We couldn’t check your WhatsApp number. Please try again.';
+        return;
+      } finally {
+        submit.disabled = !ready || !departure;
+      }
+      if (stage!==2) return;
+      if (!whatsapp) {
+        message.setAttribute('data-error','');
+        message.textContent = 'Check your WhatsApp number and country code.';
+        fields.whatsapp.focus();
         return;
       }
       document.getElementById('review-arrival').textContent = dateLabel.format(new Date(arrival))+' from 11 a.m.';
       document.getElementById('review-departure').textContent = dateLabel.format(new Date(departure))+' by 11 a.m.';
       document.getElementById('review-stay').textContent = nightLabel(nights(departure))+' · '+guestLabel(Number(fields.guestCount.value));
       document.getElementById('review-guest').textContent = fields.guestName.value.trim()+' · '+documentLabels[fields.idType.value];
-      document.getElementById('review-whatsapp').textContent = fields.whatsapp.value.trim();
+      document.getElementById('review-whatsapp').textContent = '+'+whatsapp;
       document.getElementById('review-quote').innerHTML = stayQuote(room,arrival,departure);
       return showStage(3);
     }
@@ -930,7 +995,8 @@ async function wireAvailability(room) {
       const payload = new FormData();
       for (const [key,value] of Object.entries({room:room.id,arrival,departure,
         bookedFor:fields.bookedFor.value,guestCount:fields.guestCount.value,
-        guestName:fields.guestName.value,idType:fields.idType.value,idNumber:fields.idNumber.value,whatsapp:fields.whatsapp.value,identityDocument})) payload.set(key,value);
+        guestName:fields.guestName.value,idType:fields.idType.value,idNumber:fields.idNumber.value,
+        whatsappCountryCode:fields.whatsappCountryCode.value,whatsapp:fields.whatsapp.value,identityDocument})) payload.set(key,value);
       const response = await fetch('/api/bookings',{method:'POST',body:payload});
       const result = await response.json();
       if (!response.ok) {
@@ -2271,7 +2337,7 @@ function whatsappRow(item) {
 }
 const loadScript = src => new Promise((resolve,reject)=>{
   if (document.querySelector(`script[src="${src}"]`)) return resolve();
-  const script = Object.assign(document.createElement('script'),{src,onload:resolve,onerror:()=>reject(Error('The PDF maker didn’t load. Check your connection and try again.'))});
+  const script = Object.assign(document.createElement('script'),{src,onload:resolve,onerror:()=>{ script.remove(); reject(Error('The PDF maker didn’t load. Check your connection and try again.')); }});
   document.head.appendChild(script);
 });
 // The emailed receipt, drawn exactly as guests see it, as a one-page PDF.
@@ -2319,23 +2385,10 @@ function whatsappQueue(items) {
       ${whatsappRow(item)}</li>`).join('')}</ul></section>`;
 }
 
-function payoutSplitPanel(split) {
-  if (!split) return '';
-  const status = {off:'Off',active:'On',paused:'Paused'}[split.mode];
-  const controls = split.mode==='off' && split.enabled
-    ? form('start-payout-split','<p>Disable automatic naira withdrawals in Bachs first. The split starts when the shared naira balance and pending withdrawals have cleared.</p>','Turn on payout split')
-    : split.mode==='active' ? form('pause-payout-split','','Pause payout split') : '';
-  const labels = {'ma-luxury':'MA Luxury','make-it-sell':'Make It Sell'};
-  return `<section class="panel" id="bachs-payout-split">${panelHead('Bachs payout split',`<span class="booking-status">${status}</span>`)}
-    <ul><li>MA Luxury’s room rate → OPay ••••4092</li><li>Make It Sell’s share → Moniepoint ••••6258</li></ul>
-    <p class="muted">${esc(split.lastResult ?? (split.enabled ? 'Ready for setup.' : 'Waiting for the end-to-end sandbox test.'))}</p>
-    ${split.latest?.length ? `<ul class="list">${split.latest.map(row=>`<li>${esc(labels[row.site])} · ${esc(naira(row.amount_kobo))} · ${esc(row.status)}</li>`).join('')}</ul>` : ''}
-    ${controls}</section>`;
-}
 async function finance(feedback='') {
   const query = new URLSearchParams();
   for (const field of ['customer','from','to']) if (params.has(field)) query.set(field,params.get(field));
-  const [data,split] = await Promise.all([api('finance?'+query),params.has('customer') ? null : api('owner/payout-split').catch(()=>null)]);
+  const data = await api('finance?'+query);
   const {customers,customer,rules,days,bookings:stays,transactions,start,end} = data;
   const total = customers.reduce((sum,row)=>sum+row.net_kobo,0);
   const periodNet = days.reduce((sum,row)=>sum+row.net_kobo,0);
@@ -2345,7 +2398,6 @@ async function finance(feedback='') {
   main.innerHTML = ownerShell(customer?esc(customer.email):'Finances',`
     ${customer ? `<a class="back" href="${esc(financeLink({from:start,to:end}))}">All customers</a>` : ''}
     ${financeMetrics(metrics)}
-    ${!customer ? payoutSplitPanel(split) : ''}
     ${customer ? `<div class="dashboard-grid finance-columns"><section class="panel">${panelHead('Stay history')}${stayHistory(stays)}</section>
       <section class="panel">${panelHead('Record a stay payment or refund')}<p class="muted">Enter transactions that have already taken place.</p>${transactionForm(stays)}</section></div>`
       : `${whatsappQueue(data.toWhatsapp)}<section class="panel">${panelHead('Customer spending')}<p class="muted">Ranked by recorded stay payments less refunds. Caution fees are tracked separately.</p>${customerDirectory(customers,start,end)}</section>`}
@@ -2357,8 +2409,6 @@ async function finance(feedback='') {
       : `<section class="panel">${panelHead('Loyalty rules')}${loyaltyForm(rules)}</section>${receiptPanel()}`}`,{detail:customer?'Customer finances':'Stay payments, refunds and loyalty tiers.'});
   wireLogout();
   toast(feedback);
-  wire('start-payout-split',async()=>{await api('owner/payout-split',{action:'start'}); await finance('Bachs payout split is on.');});
-  wire('pause-payout-split',async()=>{await api('owner/payout-split',{action:'pause'}); await finance('Bachs payout split is paused.');});
   wire('finance-period',async values=>{
     if (values.from>values.to || Date.parse(values.to)-Date.parse(values.from)>365*86400000) throw Error('Choose up to 366 days.');
     location.href=financeLink(customer ? {...values,customer:customer.id} : values);

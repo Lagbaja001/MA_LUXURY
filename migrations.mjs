@@ -29,4 +29,5 @@ export const migrations = [
   ['0025_booking_price_caution.sql', "SELECT name FROM pragma_table_info('booking_prices') WHERE name='caution_kobo'"],
   ['0026_bachs_checkout_caution.sql', "SELECT name FROM pragma_table_info('bachs_checkouts') WHERE name='caution_kobo'"],
   ['0027_caution_fee_payment.sql', "SELECT name FROM pragma_table_info('caution_fees') WHERE name='payment'"],
+  ['0028_booking_discount.sql', "SELECT name FROM pragma_table_info('booking_prices') WHERE name='discount_kobo'"],
 ];

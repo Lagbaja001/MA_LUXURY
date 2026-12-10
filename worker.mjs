@@ -1,7 +1,9 @@
-import {quoteStay, shiftDate} from './pricing.js';
+import {quoteBooking, quoteStay, shiftDate} from './pricing.js';
 import { apartmentTypes, legacyRooms, roomPhotography, rooms } from './rooms.mjs';
 import { assets, houseRules, media, qrMatrix } from './assets.mjs';
 import { receiptFromLink, whatsappNumber, whatsappReceipt } from './whatsapp.mjs';
+import { bookingWhatsappNumber } from './booking-phone.js';
+import parsePhoneNumber from 'libphonenumber-js/min';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), {status}); };
@@ -470,10 +472,11 @@ async function submitBooking(request, env, stmt, user) {
   const bookedFor = form.get('bookedFor');
   if (!Number.isInteger(guestCount) || guestCount<1 || guestCount>maxGuests) fail('Choose between 1 and 12 staying guests.');
   if (!['self','someone_else'].includes(bookedFor)) fail('Choose who will stay at the apartment.');
-  // Where the payment receipt goes on WhatsApp (whatsapp.mjs). Optional here so an older open page can still book.
   const whatsappInput = String(form.get('whatsapp') ?? '').trim();
-  const whatsapp = whatsappInput ? whatsappNumber(whatsappInput) : null;
-  if (whatsappInput && !whatsapp) fail('Enter a WhatsApp number we can send your receipt to, like 0803 123 4567.');
+  const callingCode = form.get('whatsappCountryCode');
+  // Keep accepting the original field format from booking pages opened before this release.
+  const whatsapp = callingCode===null ? whatsappNumber(whatsappInput) : bookingWhatsappNumber(callingCode,whatsappInput,parsePhoneNumber);
+  if ((callingCode!==null || whatsappInput) && !whatsapp) fail('Enter a valid WhatsApp number and its country code, such as +234 or +44.');
   if (['guestName','idType','identityDocument'].some(field=>form.getAll(field).length!==1)) {
     fail('Add the lead staying guest’s name and one ID document.');
   }
@@ -492,15 +495,15 @@ async function submitBooking(request, env, stmt, user) {
   const departure = form.get('departure');
   const id = crypto.randomUUID();
   const insert = bookingInsert(stmt,id,user.id,room,arrival,departure,'pending');
-  const quote = quoteStay(room,arrival,departure);
+  const quote = quoteBooking(room,arrival,departure);
   const caution = room.cautionFeeKobo ?? 0;
   try {
     await storeIdentity(env,id,document,number);
     const [result] = await env.DB.batch([insert,stmt(
       'INSERT INTO booking_identity (booking,guest_name,booked_for,id_type,guest_count,whatsapp) SELECT id,?,?,?,?,? FROM bookings WHERE id=?',
       name,bookedFor,type,guestCount,whatsapp,id),
-      ...(quote ? [stmt('INSERT INTO booking_prices (booking,total_kobo,priced_through,caution_kobo) SELECT id,?,?,? FROM bookings WHERE id=?',
-        quote.totalKobo,departure,caution,id)] : [])]);
+      ...(quote ? [stmt('INSERT INTO booking_prices (booking,total_kobo,priced_through,caution_kobo,discount_kobo) SELECT id,?,?,?,? FROM bookings WHERE id=?',
+        quote.totalKobo,departure,caution,quote.discountKobo,id)] : [])]);
     if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
   } catch (error) {
     try {
@@ -675,7 +678,7 @@ const bachsMethod = (charge, session) => {
   return /transfer|bank/i.test(value) ? 'bank_transfer' : /card/i.test(value) ? 'card' : 'online';
 };
 async function receiptFor(stmt, transactionId) {
-  const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,i.guest_name,i.whatsapp,p.total_kobo,p.priced_through,
+  const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,i.guest_name,i.whatsapp,p.total_kobo,p.priced_through,p.discount_kobo,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,
       f.amount_kobo AS caution_kobo, f.payment AS caution_payment
     FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account
@@ -686,7 +689,9 @@ async function receiptFor(stmt, transactionId) {
   const room = await roomFor(stmt, t.room).catch(() => null);
   const name = room?.name ?? t.room;
   const nights = Math.round((Date.parse(t.departure)-Date.parse(t.arrival))/86400000);
-  const subtotal = t.total_kobo ?? t.paid_kobo;
+  const stayTotal = t.total_kobo ?? t.paid_kobo;
+  const discount = t.discount_kobo ?? 0;
+  const subtotal = stayTotal+discount;
   const quote = room && t.priced_through ? quoteStay(room, t.arrival, t.priced_through) : null;
   const lines = quote && quote.totalKobo===subtotal
     ? quote.lines.map(line => ({description:quote.lines.length>1 ? `${name} · ${line.label}` : name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}))
@@ -696,7 +701,7 @@ async function receiptFor(stmt, transactionId) {
     guestName:t.guest_name || t.email.split('@')[0], guestEmail:t.email, guestWhatsapp:t.whatsapp ?? null,
     amount:t.amount_kobo+(t.caution_payment===t.id ? caution : 0), room:name,
     arrival:t.arrival, departure:t.departure, nights, lines,
-    subtotal, discount:0, tax:0, caution, total:subtotal+caution, paid:t.paid_kobo+caution, balance:Math.max(0,subtotal-t.paid_kobo)};
+    subtotal, discount, tax:0, caution, total:stayTotal+caution, paid:t.paid_kobo+caution, balance:Math.max(0,stayTotal-t.paid_kobo)};
 }
 function receiptEmail(r, withHouseRules = false) {
   const sans = "Roboto,'Helvetica Neue',Helvetica,Arial,sans-serif", serif = "'Noto Serif','Droid Serif',Georgia,'Times New Roman',serif";
