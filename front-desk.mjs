@@ -3,6 +3,7 @@
 // and checkout cleaning treat it like any other stay. Only the guest's details live in walk_in_bookings.
 import {quoteBooking, shiftDate} from './pricing.js';
 import {workTimes} from './operations.mjs';
+import {bookingNumber, numberInsert, withNumbers} from './membership.mjs';
 
 // Bookings belong to a guest account with an email address. A walk-in who gives none gets an account at an
 // address that can't exist (.invalid is reserved), which is never shown or written to.
@@ -64,12 +65,12 @@ export async function frontDesk(ctx) {
         WHERE r.${occupying} AND r.departure>=? ORDER BY r.arrival`,earliest);
       const apartments = [...rooms,...await operationalRooms()].filter(room=>!room.retired);
       const recent = await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,w.guest_name,w.phone,w.guest_count,w.note,w.created,
-          a.email,s.email AS recorded_by,q.total_kobo AS quoted_kobo,q.priced_through,
+          a.email,s.email AS recorded_by,n.number,q.total_kobo AS quoted_kobo,q.priced_through,
           COALESCE((SELECT SUM(CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
         FROM walk_in_bookings w JOIN bookings b ON b.id=w.booking JOIN accounts a ON a.id=b.account JOIN accounts s ON s.id=w.recorded_by
-        LEFT JOIN booking_prices q ON q.booking=b.id
+        LEFT JOIN booking_prices q ON q.booking=b.id LEFT JOIN booking_numbers n ON n.booking=b.id
         WHERE b.status IN ('confirmed','checked_in') OR b.departure>=? ORDER BY w.created DESC LIMIT 60`,shiftDate(day,-7));
-      return json({today:day, earliest, recent:recent.map(shownEmail), holds:apartments.flatMap(room=>{
+      return json({today:day, earliest, recent:(await withNumbers(stmt,recent)).map(shownEmail), holds:apartments.flatMap(room=>{
         const ids = conflictingRooms(room);
         return holds.filter(hold=>ids.includes(hold.room)).map(hold=>({
           room:room.id, arrival:hold.arrival,
@@ -104,7 +105,7 @@ export async function frontDesk(ctx) {
     const email = String(data.email ?? '').trim() ? emailAddress(data.email) : null;
     let account = email ? await stmt('SELECT id,role FROM accounts WHERE email=?',email).first()
       : phone ? await stmt(`SELECT a.id,a.role FROM walk_in_bookings w JOIN bookings b ON b.id=w.booking JOIN accounts a ON a.id=b.account
-          WHERE w.phone=? AND a.role='guest' AND a.email LIKE ? ORDER BY w.created DESC LIMIT 1`,phone,'%'+noEmailDomain).first() : null;
+          WHERE w.phone=? AND a.role='guest' ORDER BY w.created DESC LIMIT 1`,phone).first() : null;   // including a guest who has become a member since
     if (account && account.role!=='guest') fail('That email belongs to a staff account. Use the guest’s own email or leave it blank.',409);
     const blocked = await findBlocked(stmt,{name,phone,email});
     if (blocked && data.allowBlocked!=='yes') return json({blocked:true,error:`${blocked.sure ? `${blocked.name} is on your blocked list` : `A guest named ${blocked.name} is on your blocked list`}: ${blocked.reason}`},409);
@@ -119,7 +120,8 @@ export async function frontDesk(ctx) {
     const statements = [...setup,
       bookingInsert(stmt,id,account.id,room,data.arrival,data.departure,here?'checked_in':'confirmed','',earliest),
       stmt(`INSERT INTO walk_in_bookings (booking,guest_name,phone,guest_count,note,recorded_by,created) SELECT id,?,?,?,?,?,? ${saved}`,
-        name,phone,guests,note,user.id,created,id)];
+        name,phone,guests,note,user.id,created,id),
+      numberInsert(stmt,id)];
     if (total) statements.push(stmt(`INSERT INTO booking_prices (booking,total_kobo,priced_through,discount_kobo) SELECT id,?,?,? ${saved}`,
       total,data.departure,total===quote?.totalKobo ? quote.discountKobo : 0,id));
     if (paid) statements.push(stmt(`INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method)
@@ -142,7 +144,8 @@ export async function frontDesk(ctx) {
     if (caution) await recordBooking(stmt,user,`Caution deposit of ${naira(caution)} collected`,id);
     const receipts = paid ? await sendReceipts(transaction) : {receipt:null,whatsapp:null};
     if (!here && email) await bookingMail(id,'confirmed');
-    return json({id, status:here?'checked_in':'confirmed', total, paid, caution, account:account.id, ...receipts},201);
+    const member = await stmt('SELECT password FROM accounts WHERE id=?',account.id).first();
+    return json({id, number:await bookingNumber(stmt,id), member:Boolean(member?.password), status:here?'checked_in':'confirmed', total, paid, caution, account:account.id, ...receipts},201);
   }
 
   // Moves a booking to other dates or another apartment, or changes its price. Managers change walk-ins; the owner changes any booking.

@@ -1127,9 +1127,9 @@ function wireBookBar() {
     if (target) observer.observe(target);
   }
 }
-function auth(signup=false, title='Your guest account') {
+function auth(title='') {
   const portal = path === '/owner' || path.startsWith('/owner/') || path.startsWith('/staff');
-  const heading = portal ? title : signup ? 'Create an account' : 'Sign in';
+  const heading = portal ? title : 'Sign in';
   const featured = !portal ? roomFor('countryside-max') : null;
   if (portal) document.body.classList.add('in-app');
   main.innerHTML = `<section class="frame auth-layout${portal?' portal-auth':''}">
@@ -1138,22 +1138,21 @@ function auth(signup=false, title='Your guest account') {
       <h1>${heading}</h1>${portal ? '<p class="portal-sub">Sign in to continue.</p>' : ''}
       <div class="panel auth-panel">
         ${path==='/staff' && params.has('activated') ? '<p class="notice" role="status">Account activated. Sign in with your new password.</p>' : ''}
-        ${form('auth',input('Email address','email','email','autocomplete="email"')+input('Password','password','password',`minlength="12" maxlength="128" autocomplete="${signup?'new-password':'current-password'}"`),signup?'Create account':'Sign in')}
-        ${!signup && path!=='/owner' && !path.startsWith('/owner/') ? `<a class="forgot-link" href="/forgot${path.startsWith('/staff')?'?from=staff':''}">Forgot password?</a>` : ''}
-        ${portal?'':`<div class="auth-alternate"><span>${signup?'Already have an account?':'New to MA Luxury?'}</span><button type="button" id="switch-auth" class="text-button">${signup?'Sign in':'Create an account'}</button></div>`}
+        ${form('auth',input('Email address','email','email','autocomplete="email"')+input('Password','password','password',`minlength="12" maxlength="128" autocomplete="current-password"`),'Sign in')}
+        ${path!=='/owner' && !path.startsWith('/owner/') ? `<a class="forgot-link" href="/forgot${path.startsWith('/staff')?'?from=staff':''}">Forgot password?</a>` : ''}
+        ${portal?'':`<div class="auth-alternate"><span>New to MA Luxury?</span><a href="/join${params.get('next') ? '?next='+encodeURIComponent(params.get('next')) : ''}">Become a member</a></div>`}
       </div>
     </div>
     ${portal ? '<a class="portal-back" href="/">Back to website</a>' : ''}
     ${featured?.photo ? `<figure class="auth-photo">${photo(featured,'fetchpriority="high"','(max-width: 900px) 100vw, 560px')}<figcaption>Countryside Max</figcaption></figure>` : ''}
   </section>`;
-  document.getElementById('switch-auth')?.addEventListener('click',()=>auth(!signup,title));
   wire('auth', async data => {
-    const result = await api(signup?'signup':'login',data);
+    const result = await api('login',data);
     const next = params.get('next');
     const destination = next?.startsWith('/') ? new URL(next,location.origin) : null;
     if (destination?.origin === location.origin && /^\/((room|apartment)\/[a-z0-9-]+|services)$/.test(destination.pathname)) location.href=destination.href;
     else if (portal) location.reload();
-    else location.href=result.user.role==='guest'?'/stays':'/'+result.user.role;
+    else location.href=result.user.role==='guest'?'/account':'/'+result.user.role;
   });
 }
 const logout = form('logout','','Sign out');
@@ -1173,7 +1172,8 @@ const holdLabel = value => {
 const statusLabel = b => b.no_show_at ? 'No-show' : b.expired_at ? 'Expired · unpaid' : bookingLabels[b.status];
 const feeLabels = {held:'Held',refund_due:'Refund approved',withheld:'Withheld',refunded:'Refunded'};
 const naira = amount => new Intl.NumberFormat('en-NG',{style:'currency',currency:'NGN',minimumFractionDigits:amount%100?2:0,maximumFractionDigits:2}).format(amount/100);
-const bookingReference = id => 'MA-'+id.replaceAll('-','').slice(0,12).toUpperCase();
+const bookingReference = b => b.number ?? '';
+const oldReference = id => 'MA-'+id.replaceAll('-','').slice(0,12).toUpperCase();   // on receipts sent before booking numbers
 const isConfirmedStay = booking => ['confirmed','checked_in'].includes(booking.status);
 const ownerButtons = booking => {
   const actions = [];
@@ -1218,7 +1218,7 @@ function stayCard(b) {
   return `<article class="stay-card">
     <a class="stay-photo" href="/apartment/${esc(b.room)}" tabindex="-1" aria-hidden="true">${photo(room,'loading="lazy"') || ''}</a>
     <div class="stay-body">
-      <div class="stay-top"><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span><small>${esc(bookingReference(b.id))}</small></div>
+      <div class="stay-top"><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span><small>Booking <b class="booking-number">${esc(bookingReference(b))}</b></small></div>
       <h3><a href="/apartment/${esc(b.room)}">${esc(name)}</a></h3>
       <dl class="stay-dates">
         <div><dt>Check-in</dt><dd>${shortDate.format(new Date(b.arrival))}</dd><small>From 11 a.m.</small></div>
@@ -1260,13 +1260,40 @@ function wirePayButtons() {
 function pastStays(list) {
   return `<ul class="list past-list">${list.map(b=>`<li><a href="/apartment/${esc(b.room)}"><strong>${esc(b.roomName ?? roomName(b.room))}</strong></a>
     <span>${stayRange(b)}</span><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span>
+    <small>Booking <b class="booking-number">${esc(bookingReference(b))}</b></small>
     ${b.feeStatus ? `<small>Caution fee ${esc(naira(b.amount_kobo))} · ${esc(feeLabels[b.feeStatus])}${b.feeReason?' · '+esc(b.feeReason):''}</small>` : ''}</li>`).join('')}</ul>`;
 }
 let paymentConfirmed = false;
-async function account() {
+/* ── Members: the customer's account ── */
+const pointsText = value => Math.abs(value).toLocaleString('en-US');
+const memberViews = [['','Home',svg('<path d="M4 11l8-7 8 7v8.5a1 1 0 01-1 1h-4.5V15h-5v5.5H5a1 1 0 01-1-1z"/>')],['stays','My stays',icon.calendar],['membership','Membership',svg('<path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8-5.3-2.7-5.3 2.7 1-5.8L3.5 9.7l5.9-.9z"/>')],['profile','Profile',svg('<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.8-4 3.7-6 7.5-6s6.7 2 7.5 6"/>')]];
+const memberPath = view => '/account'+(view ? '/'+view : '');
+function memberCard(member) {
+  const {next} = member;
+  return `<section class="member-card" data-tier="${esc(member.tier)}" aria-label="Your membership">
+    <div class="member-card-top"><span class="member-mark" aria-hidden="true"></span><span class="member-tier">${esc(member.tier)}</span></div>
+    <p class="member-points"><strong>${pointsText(member.points)}</strong><span>points</span></p>
+    <div class="member-next">
+      <div class="member-bar" role="img" aria-label="${next ? `${Math.floor(member.progress*100)}% of the way from ${esc(member.tier)} to ${esc(next.tier)}` : 'Top level reached'}"><span style="--v:${Math.max(member.progress>0?1.5:0,member.progress*100)}%"></span></div>
+      <p>${next ? `Spend <strong>${esc(naira(next.left_kobo))}</strong> more to reach ${esc(next.tier)}` : 'You’re at the top level'}</p>
+      <p class="member-spent">Spent so far <strong>${esc(naira(member.spent_kobo))}</strong></p>
+    </div></section>`;
+}
+function memberLevelList(member) {
+  return `<ol class="level-list">${member.levels.map(level=>{
+    const here = level.tier===member.tier, reached = member.spent_kobo>=level.from_kobo;
+    return `<li data-tier="${esc(level.tier)}" ${here?'aria-current="true"':''}><span class="level-dot" aria-hidden="true">${reached ? icon.check : ''}</span>
+      <div><strong>${esc(level.tier)}</strong><span>${level.from_kobo ? `From ${esc(naira(level.from_kobo))} spent` : 'Where every member starts'}</span></div>
+      <small>${here ? 'You’re here' : reached ? 'Reached' : `${esc(naira(level.from_kobo-member.spent_kobo))} to go`}</small></li>`;
+  }).join('')}</ol>`;
+}
+const numberFields = `<label>Booking number<input name="number" required maxlength="10" placeholder="AB123456" autocapitalize="characters" autocomplete="off" spellcheck="false" class="booking-number-field"></label>`;
+
+const viewFromPath = () => location.pathname.replace(/\/$/,'').split('/')[2] ?? '';
+async function account(view=viewFromPath(), feedback='') {
   if (!user) return auth();
   if (user.role !== 'guest') {location.replace('/'+user.role);return;}
-  const [data,spend] = await Promise.all([api('dashboard'),api('my-spend')]);
+  const [data,spend,member] = await Promise.all([api('dashboard'),api('my-spend'),api('membership')]);
   const paidByBooking = new Map(spend.byBooking.map(row=>[row.booking,row.net_kobo]));
   const stays = data.bookings.map(booking=>({...booking,net_kobo:paidByBooking.get(booking.id)}));
   const current = stays.filter(b=>['pending','confirmed','checked_in'].includes(b.status) && b.departure>=today).reverse();
@@ -1288,23 +1315,96 @@ async function account() {
       paymentBanner = `<div class="banner" role="status"><div><strong>We couldn’t check your payment yet</strong><p>${esc(error.message)} If you paid, your booking will confirm automatically.</p></div></div>`;
     }
   }
-  main.innerHTML = `<section class="frame guest-page">
-    <div class="guest-head"><div><h1>My stays</h1><p class="guest-email">${emailHtml(user.email)}</p></div>${form('logout','','Sign out')}</div>
-    ${data.confirmEmail ? confirmBanner() : ''}
-    ${paymentConfirmed ? '<div class="banner" role="status">'+icon.check+'<div><strong>Payment received. Your booking is confirmed.</strong><p>Thank you. You’ll find the details below.</p></div></div>' : paymentBanner}
-    ${request ? `<div class="banner" role="status">${icon.check}<div><strong>Booking request received</strong><p>Reference ${esc(bookingReference(request.id))}. ${request.status==='pending' && request.hold_until ? `Your dates are held until ${esc(holdLabel(request.hold_until))}. Pay below before then to confirm.` : 'Full payment confirms your booking.'}</p></div></div>` : ''}
-    ${statStrip([['Total spent',naira(spend.summary.net_kobo)],['Completed stays',spend.summary.completed],['Loyalty tier',spend.summary.tier]])}
-    <section class="guest-section" aria-labelledby="current-heading"><h2 id="current-heading">Upcoming</h2>
-      ${current.length ? `<div class="stay-cards">${current.map(stayCard).join('')}</div>`
-        : `<div class="guest-empty"><p>No upcoming stays.</p><a class="button" href="/stays">Browse apartments</a></div>`}</section>
-    ${past.length ? `<section class="guest-section" aria-labelledby="past-heading"><h2 id="past-heading">Past and cancelled</h2>${pastStays(past)}</section>` : ''}
-    <section class="guest-section" aria-labelledby="reports-heading"><h2 id="reports-heading">My reports</h2>
-      ${data.reports.length ? reports(data.reports) : '<p class="muted">Scan the QR code in your apartment to report an issue during your stay.</p>'}</section>
-  </section>`;
-  wireLogout();
-  wirePayButtons();
-  wireConfirmBanner();
+  const joined = params.has('joined');
+  if (joined) { params.delete('joined'); history.replaceState(null,'',location.pathname); }
+  const first = member.profile.name.split(/\s+/)[0];
+  // The stay to show first: the one just booked, one waiting for payment, then the nearest.
+  const next = current.find(b=>b.id===request?.id) ?? current.find(b=>amountDue(b)) ?? current[0];
+  const noStay = `<div class="guest-empty"><p>No upcoming stays.</p><a class="button" href="/stays">Browse apartments</a></div>`;
+  const addStay = `<details class="panel add-stay"><summary>Add a stay you booked at the front desk</summary><p class="muted">Type the booking number on your receipt. The stay and its points move into your account.</p>${form('add-stay',numberFields,'Add stay')}</details>`;
+  const pages = {
+    '':()=>`<div class="member-head"><h1>${first ? `Hi, ${esc(first)}` : 'Welcome'}</h1></div>
+      ${joined ? `<div class="banner" role="status">${icon.check}<div><strong>You’re a member</strong><p>${member.points ? `Your stay is in your account, with ${pointsText(member.points)} points.` : `You start at ${esc(member.tier)}. Points are added each time you pay for a stay.`}</p></div></div>` : ''}
+      ${data.confirmEmail ? confirmBanner() : ''}
+      ${paymentConfirmed ? '<div class="banner" role="status">'+icon.check+'<div><strong>Payment received. Your booking is confirmed.</strong><p>Thank you. You’ll find the details below.</p></div></div>' : paymentBanner}
+      ${request ? `<div class="banner" role="status">${icon.check}<div><strong>Booking request received</strong><p>Your booking number is <strong class="booking-number">${esc(bookingReference(request))}</strong>. ${request.status==='pending' && request.hold_until ? `Your dates are held until ${esc(holdLabel(request.hold_until))}. Pay below before then to confirm.` : 'Full payment confirms your booking.'}</p></div></div>` : ''}
+      <div class="member-home">${memberCard(member)}
+        <section aria-labelledby="next-heading"><div class="member-section-head"><h2 id="next-heading">${next && next.arrival<=today && isConfirmedStay(next) ? 'Your stay' : 'Next stay'}</h2>${current.length>1 ? `<a href="/account/stays" data-view="stays">See all stays</a>` : ''}</div>
+          ${next ? `<div class="stay-cards">${stayCard(next)}</div>` : noStay}</section></div>`,
+    stays:()=>`<div class="member-head"><h1>My stays</h1></div>
+      <section class="guest-section" aria-labelledby="current-heading"><h2 id="current-heading">Upcoming</h2>${current.length ? `<div class="stay-cards">${current.map(stayCard).join('')}</div>` : noStay}</section>
+      ${past.length ? `<section class="guest-section" aria-labelledby="past-heading"><h2 id="past-heading">Past and cancelled</h2><div class="panel">${pastStays(past)}</div></section>` : ''}
+      <section class="guest-section">${addStay}</section>`,
+    membership:()=>`<div class="member-head"><h1>Membership</h1></div>
+      <div class="member-columns"><div>${memberCard(member)}
+          <section class="panel">${panelHead('How points work')}<p class="member-note">You get <strong>${pointsText(member.points_per_1000)} points for every ₦1,000</strong> you pay for a stay. The refundable caution deposit doesn’t count. Points come off if a stay is refunded.</p><p class="member-note">You can’t use points yet. We’ll tell you here when you can.</p></section></div>
+        <div><section class="panel">${panelHead('Levels')}${memberLevelList(member)}</section>
+          <section class="panel">${panelHead('Points history')}${member.history.length ? `<ul class="list points-list">${member.history.map(row=>`<li><div><strong>${esc(row.roomName ?? roomName(row.room))}</strong><small>${dateLabel.format(new Date(row.paid_on))} · ${esc(naira(row.amount_kobo))} ${row.kind==='refund'?'refunded':'paid'}</small></div><span data-kind="${row.kind}">${row.points<0?'−':'+'}${pointsText(row.points)}</span></li>`).join('')}</ul>` : emptyState('Your first points appear here after you pay for a stay.')}</section></div></div>`,
+    profile:()=>`<div class="member-head"><h1>Profile</h1></div>
+      <div class="member-columns"><section class="panel">${panelHead('Your details')}${form('profile',`
+          <label>Full name<input name="name" required maxlength="120" autocomplete="name" value="${esc(member.profile.name)}"></label>
+          <label><span>Phone <span class="muted">(optional)</span></span><input name="phone" type="tel" maxlength="28" autocomplete="tel" placeholder="0803 123 4567" value="${member.profile.phone ? '+'+esc(member.profile.phone) : ''}"></label>
+          <label>Email<input type="email" value="${esc(user.email)}" readonly class="readonly-field"></label>`,'Save')}</section>
+        <div><section class="panel">${panelHead('Password')}<p class="member-note">We’ll email you a link to choose a new one.</p><button type="button" class="outline" id="change-password">Email me a link</button></section>
+          <section class="panel">${panelHead('My reports')}${data.reports.length ? reports(data.reports) : '<p class="member-note">During a stay, you can report a problem from Room services.</p>'}</section>
+          <div class="member-signout">${form('logout','','Sign out')}</div></div></div>`
+  };
+  function show(target, push=false) {
+    view = Object.hasOwn(pages,target) ? target : '';
+    if (push) history.pushState(null,'',memberPath(view));
+    document.title = `${memberViews.find(([key])=>key===view)[1]} | MA Luxury`;
+    main.innerHTML = `<section class="frame member-page"><nav class="member-nav" aria-label="Your account">${memberViews.map(([key,label,glyph])=>
+      `<a href="${memberPath(key)}" data-view="${key}" ${key===view?'aria-current="page"':''}>${glyph}<span>${label}</span></a>`).join('')}</nav><div class="member-view">${pages[view]()}</div></section>`;
+    if (push) scrollTo({top:0});
+    wireLogout();
+    wirePayButtons();
+    wireConfirmBanner();
+    wire('add-stay',async values=>{ const {number} = await api('add-stay',values); await account('stays',`Booking ${number} is in your account.`); });
+    wire('profile',async values=>{ await api('profile',values); await account('profile','Details saved.'); });
+    document.getElementById('change-password')?.addEventListener('click',async event=>{
+      const button = event.currentTarget;
+      button.disabled = true;
+      try { await api('password-forgot',{email:user.email}); button.textContent = 'Link sent'; toast(`Check ${user.email} for the link.`); }
+      catch (error) { button.disabled = false; toast(error.message,true); }
+    });
+  }
+  document.body.classList.add('member-area');
+  main.onclick = event=>{
+    const link = event.target.closest('a[data-view]');
+    if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    show(link.dataset.view,true);
+  };
+  window.onpopstate = ()=>{ if (/^\/account(\/|$)/.test(location.pathname)) show(viewFromPath()); else location.reload(); };
+  show(view);
+  toast(feedback);
 }
+
+/* ── Become a member: from the room QR code, the sign-in page or a receipt ── */
+async function joinPage() {
+  if (user) return location.replace(user.role==='guest' ? '/account' : '/'+user.role);
+  const next = params.get('next'), number = (params.get('booking') ?? '').toUpperCase().slice(0,10);
+  const perk = (glyph,title,text) => `<li>${glyph}<div><strong>${title}</strong><span>${text}</span></div></li>`;
+  main.innerHTML = `<section class="frame join-page"><div class="join-form">
+      <h1>Become a member</h1><p class="join-sub">It’s free. You start at Bronze and collect points every time you stay.</p>
+      <div class="panel auth-panel">${form('join',`
+        ${input('Full name','name','text','maxlength="120" autocomplete="name"')}
+        ${input('Email address','email','email','autocomplete="email" inputmode="email" autocapitalize="off"')}
+        ${input('Password','password','password','minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="password-help"')}
+        <p class="muted join-help" id="password-help">At least 12 characters. A short sentence is easy to remember.</p>
+        <label><span>Booking number <span class="muted">(optional)</span></span><input name="bookingNumber" maxlength="10" placeholder="AB123456" autocapitalize="characters" autocomplete="off" spellcheck="false" class="booking-number-field" value="${esc(number)}" aria-describedby="number-help"></label>
+        <p class="muted join-help" id="number-help">Booked at the front desk? It’s on your receipt. We’ll add that stay and its points to your account.</p>`,'Become a member')}
+        <div class="auth-alternate"><span>Already a member?</span><a href="/account${next ? '?next='+encodeURIComponent(next) : ''}">Sign in</a></div></div></div>
+    <aside class="join-side"><div class="member-card" data-tier="Bronze" aria-hidden="true"><div class="member-card-top"><span class="member-mark"></span><span class="member-tier">Bronze</span></div>
+        <p class="member-points"><strong>0</strong><span>points</span></p><div class="member-next"><div class="member-bar"><span style="--v:0%"></span></div><p>Bronze, Silver, Gold, Platinum</p></div></div>
+      <ul class="svc-roles">${perk(icon.tag,'Points on every stay','Added to your account when you pay.')}${perk(memberViews[2][2],'Four levels','The more you stay, the higher you go.')}${perk(icon.calendar,'Your stays in one place','Bookings, payments and receipts.')}</ul></aside></section>`;
+  wire('join',async values=>{
+    await api('signup',values);
+    const target = next?.startsWith('/') ? new URL(next,location.origin) : null;
+    location.href = target?.origin===location.origin && /^\/((room|apartment)\/[a-z0-9-]+|services)$/.test(target.pathname) ? target.href : '/account?joined=1';
+  });
+}
+
 /* ── Room services: one central QR code in every apartment ── */
 let servicesStay = '';
 const serviceHero = (room, eyebrow, title, subtitle='') => `<div class="room-hero${room?.photo?'':' no-photo'}">${photo(room,'fetchpriority="high"','(max-width: 1100px) 100vw, 1260px')}<div class="room-hero-copy"><p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div></div>`;
@@ -1329,6 +1429,7 @@ async function services(preferRoom='', feedback='') {
           <li>${icon.clean}<div><strong>Staff</strong><span>Cleaning schedule, clock in and out, and damage reports.</span></div></li>
         </ul>
       </section>
+      <a class="join-strip" href="/join"><span class="member-mark" aria-hidden="true"></span><span><strong>Become a member</strong><small>Collect points every time you stay. Have your booking number ready.</small></span>${icon.arrow}</a>
       <p class="svc-foot">No booking yet? <a href="/stays">Browse apartments</a></p></section>`;
     wire('svc-auth', async values => { await api('login',values); location.reload(); });
     return;
@@ -1361,7 +1462,7 @@ async function services(preferRoom='', feedback='') {
   const room = roomFor(stay.room);
   const name = stay.roomName ?? roomName(stay.room);
   const mine = data.reports.filter(r=>r.room===stay.room);
-  const [extension,asked] = await Promise.all([api('extend?id='+encodeURIComponent(stay.id)).catch(()=>null),api('guest-requests')]);
+  const [extension,asked,member] = await Promise.all([api('extend?id='+encodeURIComponent(stay.id)).catch(()=>null),api('guest-requests'),api('membership')]);
   const requests = asked.requests.filter(item=>item.booking===stay.id);
   const firstCheckout = addDays(stay.departure,1);
   const extendFields = extension?.maxDeparture
@@ -1373,6 +1474,7 @@ async function services(preferRoom='', feedback='') {
     ${active.length>1 ? `<div class="segmented room-switch" role="group" aria-label="Your apartments">${active.map(b=>`<button type="button" data-stay="${esc(b.id)}" aria-pressed="${b.id===stay.id}">${esc(b.roomName ?? roomName(b.room))}</button>`).join('')}</div>` : ''}
     <div class="room-stay"><div><span>Your stay</span><strong>${esc(dayMonth.format(new Date(stay.arrival)))} – ${esc(dayMonth.format(new Date(stay.departure)))}</strong><small>${plural(nightsBetween(stay.arrival,stay.departure),'night')}</small></div><div><span>Checkout</span><strong>${esc(shortDate.format(new Date(stay.departure)))}</strong><small>By 11 a.m.</small></div></div>
     ${amountDue(stay) ? `<section class="panel extension-due">${panelHead('Pay for your extra nights')}${extensionNote(stay)}${payButton(stay)}</section>` : ''}
+    <a class="join-strip" href="/account/membership"><span class="member-mark" aria-hidden="true"></span><span><strong>${esc(member.tier)} member</strong><small>${pointsText(member.points)} points</small></span>${icon.arrow}</a>
     <section class="panel">${panelHead('Ask for something')}${form('guest-request',requestFields(asked.kinds),'Send request')}
       ${requests.length ? `<h3 class="sub-head">Your requests</h3><ul class="list room-reports" id="guest-requests">${requests.map(item=>`<li><div class="reservation-row"><strong>${esc(item.kind)}</strong><span class="report-status" data-status="${item.status==='done'?'Resolved':'Open'}">${item.status==='done' ? 'Done' : item.status==='cancelled' ? 'Cancelled' : item.given ? 'Someone is on it' : 'Sent'}</span></div>
         <p>${esc([item.details,neededLabel(item.needed_at)].filter(Boolean).join(' · '))}</p>${item.status==='open' ? `<button type="button" class="text-button" data-request="${esc(item.id)}" data-action="cancel">Cancel request</button>` : ''}</li>`).join('')}</ul>` : ''}</section>
@@ -1503,7 +1605,7 @@ async function housekeeping(feedback='') {
   const selected = schedule.turnovers.find(task=>task.booking===params.get('turnover') && !task.assignment);
   const queue = schedule.turnovers.length ? `<ul class="list turnover-list">${schedule.turnovers.map(task=>`<li>
     <div class="reservation-row"><strong>${esc(task.roomName ?? roomName(task.room))}</strong><span class="booking-status" data-status="pending">${turnoverStatus(task)}</span></div>
-    <p>Checkout ${dateLabel.format(new Date(task.departure))} · ${esc(bookingReference(task.booking))}</p>
+    <p>Checkout ${dateLabel.format(new Date(task.departure))} · ${esc(bookingReference(task))}</p>
     ${!task.assignment ? `<a class="button outline" href="/owner/housekeeping?turnover=${encodeURIComponent(task.booking)}#assign-cleaning">Assign cleaning</a>` : ''}
     ${task.outcome==='damage' ? (task.report_status==='Resolved'
       ? form('turnover-ready-'+task.assignment,'','Mark room ready')
@@ -1568,7 +1670,7 @@ const balanceDue = b => (b.walk_in ? b.status!=='cancelled' : ['confirmed','chec
 function ownerMore(b) {
   if (b.status==='blocked') return '';
   const facts = [
-    ['Reference', bookingReference(b.id)],
+    ['Booking number', bookingReference(b)],
     b.walk_in ? ['Added by', b.recorded_by] : ['Booked by', b.email],
     (b.phone ?? b.whatsapp) && ['Phone', '+'+(b.phone ?? b.whatsapp)],
     b.walk_in && b.email && ['Email', b.email],
@@ -1591,7 +1693,7 @@ function bookingRow(b, groups='') {
   const name = b.roomName ?? roomName(b.room);
   const block = b.status==='blocked';
   const more = ownerMore(b);
-  const search = [name,b.email,b.guest_name,bookingReference(b.id),b.reason,b.phone,b.walk_in && 'walk-in'].filter(Boolean).join(' ').toLowerCase();
+  const search = [name,b.email,b.guest_name,bookingReference(b),oldReference(b.id),b.reason,b.phone,b.walk_in && 'walk-in'].filter(Boolean).join(' ').toLowerCase();
   return `<li class="row" data-groups="${groups}" data-search="${esc(search)}">
     <div class="row-main"><strong>${esc(name)}${b.walk_in ? ' <span class="tag">Walk-in</span>' : ''}${b.blocked ? ` <span class="tag tag-warn">${b.blocked.sure ? 'Blocked guest' : 'Check name'}</span>` : ''}</strong><span class="row-sub">${block ? esc(b.reason) : esc(b.guest_name ?? b.email)}</span></div>
     <div class="row-dates"><span>${stayRange(b)}</span><small>${nightLabel(nightsBetween(b.arrival,b.departure))}${b.guest_count?' · '+guestLabel(b.guest_count):''}</small></div>
@@ -1702,7 +1804,7 @@ function occupancyChart(all, roomList, days=14) {
       const from = a<0 ? 2 : 3+2*a, to = d>=days ? 2+2*days : 3+2*d;
       const label = b.status==='blocked' ? 'Repair' : (b.guest_name ?? b.email ?? '').split(/[\s@]/)[0];
       const title = `${b.status==='blocked' ? 'Repair block' : (b.guest_name ?? b.email)} · ${stayRange(b)} · ${bookingLabels[b.status]}`;
-      const href = b.status==='blocked' ? '/owner/rooms' : '/owner/bookings?view=all&q='+encodeURIComponent(bookingReference(b.id).toLowerCase());
+      const href = b.status==='blocked' ? '/owner/rooms' : '/owner/bookings?view=all&q='+encodeURIComponent(bookingReference(b).toLowerCase());
       return `<a class="tape-bar${a<0?' cut':''}" data-status="${esc(b.status)}" style="grid-column:${from}/${to}" href="${href}" title="${esc(title)}"><span>${esc(label)}</span></a>`;
     }).join('');
     return `<div class="tape-row"><span class="tape-room" title="${esc(room.name)}"><span>${esc(room.name)}</span></span>${dayCells}${bars}</div>`;
@@ -1735,7 +1837,7 @@ async function owner(feedback='') {
     [feeDecisions.length, plural(feeDecisions.length,'caution fee')+' to settle', '/owner/caution-fees'],
     [openReports.length, plural(openReports.length,'open report'), '/owner/reports'],
     [data.requests, plural(data.requests,'guest request')+' to give out', '/owner/requests'],
-    [blocked.length, plural(blocked.length,'booking')+' from a blocked guest or name', `/owner/bookings?view=all&q=${encodeURIComponent(bookingReference(blocked[0]?.id ?? '').toLowerCase())}`],
+    [blocked.length, plural(blocked.length,'booking')+' from a blocked guest or name', `/owner/bookings?view=all&q=${encodeURIComponent(bookingReference(blocked[0] ?? {}).toLowerCase())}`],
     [data.incidents, plural(data.incidents,'incident')+' logged since yesterday', '/owner/log?view=incidents']
   ].filter(([count])=>count>0);
   main.innerHTML = ownerShell('Today',`
@@ -2035,7 +2137,8 @@ const guestOptions = (limit,picked) => Array.from({length:limit},(_,i)=>`<option
 function savedBooking(b) {
   const due = b.total ? b.total-b.paid : 0;
   return `<section class="banner desk-saved" role="status">${icon.check}<div><strong>${esc(b.name)} is booked into ${esc(b.room)}.</strong>
-    <p>${stayRange(b)}, ${nightLabel(nightsBetween(b.arrival,b.departure))}${b.status==='checked_in' ? '. Checked in' : ''}${due>0 ? `. ${esc(naira(due))} left to pay` : b.paid ? '. Paid in full' : ''}. These dates now show as booked on the website.${b.receipt ? ` Receipt emailed to ${esc(b.receipt)}.` : ''}${b.whatsapp ? ` Receipt sent on WhatsApp to +${esc(b.whatsapp)}.` : ''}</p>
+    <p>${stayRange(b)}, ${nightLabel(nightsBetween(b.arrival,b.departure))}${b.status==='checked_in' ? '. Checked in' : ''}${due>0 ? `. ${esc(naira(due))} left to pay` : b.paid ? '. Paid in full' : ''}. These dates now show as booked on the website.</p>
+    <p class="desk-number"><span>Booking number</span><strong class="booking-number">${esc(b.number)}</strong>${b.member ? '' : '<small>Give it to the guest. They can use it to become a member and get their points.</small>'}</p><p>${b.receipt ? ` Receipt emailed to ${esc(b.receipt)}.` : ''}${b.whatsapp ? ` Receipt sent on WhatsApp to +${esc(b.whatsapp)}.` : ''}</p>
     <p class="banner-links"><a href="/apartment/${esc(b.roomId)}" target="_blank" rel="noopener">See the customer calendar</a>${user.role==='owner' ? ` <a href="${esc(financeLink({customer:b.account,booking:b.id}))}">Payments and receipts</a>` : ''}</p></div></section>`;
 }
 // In the details of a booking: other dates, another apartment or another price. Managers see it on walk-ins only.
@@ -2661,7 +2764,7 @@ async function ownerBookings(feedback='') {
     ${tests.length ? `<section class="panel test-records"><p><strong>Test apartment</strong> ${plural(tests.length,'test booking')} with their payments and receipts.</p>
       <button type="button" class="outline small" id="clear-tests">Clear test records</button></section>` : ''}
     <section class="panel filtered-panel">
-      <div class="toolbar">${filterTabs(tabs,counts)}${searchBox('Guest, email or reference',params.get('q') ?? '')}</div>
+      <div class="toolbar">${filterTabs(tabs,counts)}${searchBox('Guest, email or booking number',params.get('q') ?? '')}</div>
       ${bookingRows(data.stays,'No reservations yet. New bookings appear here.',b=>'all '+groupOf(b)+(b.walk_in ? ' walk-in' : ''))}
       <p class="filter-empty" id="bookings-empty" hidden>No reservations match.</p>
     </section>`,{detail:plural(data.stays.length,'reservation'),actions:newBookingButton()});
@@ -2962,20 +3065,20 @@ async function cautionFees(feedback='') {
   const initial = params.get('view') ?? (counts.settle ? 'settle' : 'collect');
   main.innerHTML = ownerShell('Caution fees',`
     <section class="panel filtered-panel">
-      <div class="toolbar">${filterTabs([['settle','To settle'],['collect','To collect'],['held','Held'],['closed','Closed']],counts)}${searchBox('Apartment, email or reference')}</div>
+      <div class="toolbar">${filterTabs([['settle','To settle'],['collect','To collect'],['held','Held'],['closed','Closed']],counts)}${searchBox('Apartment, guest or booking number')}</div>
       ${fees.length ? `<div class="rows-wrap">${rowsHead(['Apartment and guest','Stay','Deposit','Status',''])}<ul class="rows">${fees.map(f=>{
         const [group,label,status,actionLabel] = stage(f);
         const name = f.roomName ?? roomName(f.room);
         const form = feeActions(f);
         const button = form ? `<button type="button" class="${actionLabel?'':'outline '}small row-toggle" aria-expanded="false">${actionLabel || 'Record deposit'}</button>` : '';
-        return `<li class="row" data-groups="${group}" data-search="${esc([name,f.email,f.guest_name,bookingReference(f.id)].join(' ').toLowerCase())}">
+        return `<li class="row" data-groups="${group}" data-search="${esc([name,f.email,f.guest_name,bookingReference(f),oldReference(f.id)].join(' ').toLowerCase())}">
           <div class="row-main"><strong>${esc(name)}</strong><span class="row-sub">${esc(f.guest_name ?? f.email)}</span></div>
           <div class="row-dates"><span>${stayRange(f)}</span><small>${esc(bookingLabels[f.status])}</small></div>
           <div class="row-amount">${f.amount_kobo ? `<span>${esc(naira(f.amount_kobo))}</span>` : '<small>—</small>'}</div>
           <div class="row-status"><span class="booking-status" data-status="${status}">${esc(label)}</span></div>
           <div class="row-actions">${button}</div>
           ${form || f.feeReason || f.refund_reference || f.turnover ? `<div class="row-more" ${form?'hidden':''}>
-            <dl class="row-facts"><div><dt>Reference</dt><dd>${esc(bookingReference(f.id))}</dd></div>
+            <dl class="row-facts"><div><dt>Booking number</dt><dd>${esc(bookingReference(f))}</dd></div>
               ${f.turnover ? `<div><dt>Checkout cleaning</dt><dd>${esc(turnoverStatus(f))}</dd></div>` : ''}
               ${f.damageDetails ? `<div><dt>Damage</dt><dd>${esc(f.damageDetails)} · ${esc(f.damageStatus)}</dd></div>` : ''}
               ${f.feeReason ? `<div><dt>Reason withheld</dt><dd>${esc(f.feeReason)}</dd></div>` : ''}
@@ -3013,23 +3116,20 @@ function dayTable(rows) {
   </table></div>`;
 }
 function loyaltyForm(rules) {
-  return form('loyalty-rules',`<p class="muted">Bronze is the starting tier. Silver and Gold each require both completed stays and the minimum net stay spend.</p>
-    <fieldset><legend>Silver</legend><div class="fields">
-      ${input('Completed stays','silverStays','number',`min="1" max="99999" value="${rules.silver_stays}"`)}
-      ${input('Minimum spend (₦)','silverSpend','text',`inputmode="decimal" value="${rules.silver_kobo/100}"`)}
-    </div></fieldset><fieldset><legend>Gold</legend><div class="fields">
-      ${input('Completed stays','goldStays','number',`min="1" max="99999" value="${rules.gold_stays}"`)}
-      ${input('Minimum spend (₦)','goldSpend','text',`inputmode="decimal" value="${rules.gold_kobo/100}"`)}
-    </div></fieldset>`,'Save tier rules');
+  const field = (label,name,value) => `<label>${label}<span class="naira-field"><span aria-hidden="true">₦</span><input name="${name}" data-amount inputmode="numeric" required value="${amountText(value)}"></span></label>`;
+  return form('membership-rules',`<p class="muted">Everyone starts at Bronze. A level is reached when a guest’s stay payments, less refunds, add up to the amount. Caution deposits don’t count.</p>
+    <div class="level-fields">${field('Silver from','silver',rules.silver_kobo)}${field('Gold from','gold',rules.gold_kobo)}${field('Platinum from','platinum',rules.platinum_kobo)}</div>
+    <label>Points for every ₦1,000 spent<input name="points" data-amount inputmode="numeric" required value="${rules.points_per_1000.toLocaleString('en-US')}"></label>
+    <p class="muted points-example" aria-live="polite"></p>`,'Save membership rules');
 }
-const customerName = customer => customer.email || `${customer.walk_in_name} (walk-in)`;   // walk-ins may give no email
+const customerName = customer => customer.name || customer.email || `${customer.walk_in_name} (walk-in)`;   // walk-ins may give no email
 function customerDirectory(customers,start,end) {
   if (!customers.length) return '<p class="muted">Customer accounts will appear here.</p>';
   return `<label class="search finance-search">${icon.search}<span class="visually-hidden">Find a customer</span><input type="search" id="customer-search" placeholder="Search by name or email"></label>
     <div class="table-scroll" tabindex="0" role="region" aria-label="Customer spending"><table class="finance-table">
-      <thead><tr><th scope="col">Customer</th><th scope="col">Net spend</th><th scope="col">Completed stays</th><th scope="col">Nights stayed</th><th scope="col">Tier</th></tr></thead>
-      <tbody>${customers.map(customer=>`<tr data-customer-email="${esc([customer.email,customer.walk_in_name].filter(Boolean).join(' '))}"><th scope="row"><a href="${esc(financeLink({customer:customer.id,from:start,to:end}))}">${esc(customerName(customer))}</a></th>
-        <td data-label="Net spend">${esc(naira(customer.net_kobo))}</td><td data-label="Stays">${customer.completed}</td><td data-label="Nights">${customer.nights}</td><td data-label="Tier">${tierBadge(customer.tier)}</td></tr>`).join('')}</tbody>
+      <thead><tr><th scope="col">Customer</th><th scope="col">Spent</th><th scope="col">Points</th><th scope="col">Stays</th><th scope="col">Nights</th><th scope="col">Level</th></tr></thead>
+      <tbody>${customers.map(customer=>`<tr data-customer-email="${esc([customer.name,customer.email,customer.walk_in_name].filter(Boolean).join(' '))}"><th scope="row"><a href="${esc(financeLink({customer:customer.id,from:start,to:end}))}">${esc(customerName(customer))}</a>${customer.name && customer.email ? `<small class="customer-email">${emailHtml(customer.email)}</small>` : ''}</th>
+        <td data-label="Spent">${esc(naira(customer.net_kobo))}</td><td data-label="Points">${pointsText(customer.points)}</td><td data-label="Stays">${customer.completed}</td><td data-label="Nights">${customer.nights}</td><td data-label="Level">${tierBadge(customer.tier)}</td></tr>`).join('')}</tbody>
     </table></div><p id="finance-search-empty" class="muted" hidden>No customers match.</p>`;
 }
 function stayHistory(bookings) {
@@ -3040,7 +3140,7 @@ function stayHistory(bookings) {
     return `<li><div class="reservation-row"><strong>${esc(booking.roomName ?? roomName(booking.room))}</strong><span class="booking-status">${esc(bookingLabels[booking.status])}</span></div>
       <p>${dateLabel.format(new Date(booking.arrival))} to ${dateLabel.format(new Date(booking.departure))} · ${nights} ${nights===1?'night':'nights'}</p>
       ${bookedQuote(booking)}
-      <p>${esc(naira(booking.net_kobo))} net spend · ${esc(bookingReference(booking.id))}</p>
+      <p>${esc(naira(booking.net_kobo))} net spend · Booking ${esc(bookingReference(booking))}</p>
       ${complete ? `<details class="stay-nights"><summary>View nights stayed</summary><ul>${Array.from({length:nights},(_,i)=>
         `<li>${fullDateLabel.format(new Date(Date.parse(booking.arrival)+i*86400000))}</li>`).join('')}</ul></details>` : ''}
     </li>`;
@@ -3048,7 +3148,7 @@ function stayHistory(bookings) {
 }
 function transactionForm(bookings,hasEmail=true) {
   if (!bookings.length) return '<p class="muted">A booking is required to record a payment or refund.</p>';
-  return form('stay-transaction',`<label>Booking<select name="booking" required>${bookings.map(booking=>`<option value="${esc(booking.id)}" data-status="${esc(booking.status)}" data-balance="${booking.priced_through===booking.departure ? Math.max(0,booking.quoted_kobo-booking.net_kobo) : ''}" ${params.get('booking')===booking.id?'selected':''}>${esc(booking.roomName ?? roomName(booking.room))} · ${esc(bookingReference(booking.id))}</option>`).join('')}</select></label>
+  return form('stay-transaction',`<label>Booking<select name="booking" required>${bookings.map(booking=>`<option value="${esc(booking.id)}" data-status="${esc(booking.status)}" data-balance="${booking.priced_through===booking.departure ? Math.max(0,booking.quoted_kobo-booking.net_kobo) : ''}" ${params.get('booking')===booking.id?'selected':''}>${esc(booking.roomName ?? roomName(booking.room))} · ${esc(bookingReference(booking))}</option>`).join('')}</select></label>
     <div class="fields"><label>Transaction type<select name="kind"><option value="payment">Payment received</option><option value="refund">Refund sent</option></select></label>
     ${input('Amount (₦)','amount','text','inputmode="decimal" placeholder="50000.00"')}</div>
     <label id="payment-method-field">Paid by<select name="method" required><option value="bank_transfer">Bank transfer</option><option value="pos">POS</option><option value="card">Card</option><option value="cash">Cash</option></select></label>
@@ -3096,7 +3196,7 @@ const loadScript = src => new Promise((resolve,reject)=>{
 async function receiptPdf(transaction) {
   await Promise.all([loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'),
     loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')]);
-  const {html, number, whatsapp, guestName, room, arrival, departure} = await api('receipt-document?transaction='+encodeURIComponent(transaction));
+  const {html, number, whatsapp, guestName, room, arrival, departure, booking, member} = await api('receipt-document?transaction='+encodeURIComponent(transaction));
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden','true');
   frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:600px;height:1400px;border:0';
@@ -3114,14 +3214,14 @@ async function receiptPdf(transaction) {
     const pdf = new window.jspdf.jsPDF({unit:'px',format:[600,height],orientation:'portrait',hotfixes:['px_scaling']});
     pdf.addImage(canvas.toDataURL('image/jpeg',0.92),'JPEG',0,0,600,height);
     return {file:new File([pdf.output('blob')],`MA Luxury receipt ${number}.pdf`,{type:'application/pdf'}),whatsapp,
-      guestName, text:receiptMessage(guestName, room, arrival, departure)};
+      guestName, text:receiptMessage(guestName, room, arrival, departure, booking, member)};
   } finally { frame.remove(); }
 }
 // The message that goes with the PDF in the guest's chat.
-function receiptMessage(guestName, room, arrival, departure) {
+function receiptMessage(guestName, room, arrival, departure, booking, member) {
   const first = String(guestName ?? '').trim().split(/\s+/)[0];
   const day = iso => shortDate.format(new Date(iso));
-  return `Hi${first ? ' '+first : ''}, here’s your receipt for your stay at ${room} (${day(arrival)} – ${day(departure)}). Thank you for booking with M.A Luxury Apartments.`;
+  return `Hi${first ? ' '+first : ''}, here’s your receipt for your stay at ${room} (${day(arrival)} – ${day(departure)}). ${booking ? `Your booking number is ${booking}. ` : ''}Thank you for booking with M.A Luxury Apartments.${booking && !member ? `\n\nBecome a member and collect points: https://www.maluxuryapartments.com/join?booking=${booking}` : ''}`;
 }
 function downloadFile(file) {
   const link = Object.assign(document.createElement('a'),{href:URL.createObjectURL(file),download:file.name});
@@ -3145,7 +3245,7 @@ async function finance(feedback='') {
   const total = customers.reduce((sum,row)=>sum+row.net_kobo,0);
   const periodNet = days.reduce((sum,row)=>sum+row.net_kobo,0);
   const metrics = customer
-    ? [['All-time net spend',naira(customer.net_kobo)],['Completed stays',customer.completed],['Nights stayed',customer.nights],['Loyalty tier',customer.tier]]
+    ? [['All-time net spend',naira(customer.net_kobo)],['Completed stays',customer.completed],['Nights stayed',customer.nights],['Points',pointsText(customer.points)],['Level',customer.tier]]
     : [['All-time net stay spend',naira(total)],['Net spend in period',naira(periodNet)],['Guest accounts',customers.length]];
   main.innerHTML = ownerShell(customer?esc(customerName(customer)):'Finances',`
     ${customer ? `<a class="back" href="${esc(financeLink({from:start,to:end}))}">All customers</a>` : ''}
@@ -3158,7 +3258,7 @@ async function finance(feedback='') {
         ${input('To','to','date',`max="${today}" value="${end}"`)}</div>`,'Apply dates')}
       ${dayTable(days)}</section>
     ${customer ? `<section class="panel">${panelHead('Transactions in this period')}${customerLedger(transactions,stays,Boolean(customer.email))}</section>`
-      : `<section class="panel">${panelHead('Loyalty rules')}${loyaltyForm(rules)}</section>${receiptPanel()}`}`,{detail:customer?'Customer finances':'Stay payments, refunds and loyalty tiers.'});
+      : `<section class="panel">${panelHead('Membership levels and points')}${loyaltyForm(rules)}</section>${receiptPanel()}`}`,{detail:customer?'Customer finances':'Stay payments, refunds and member levels.'});
   wireLogout();
   toast(feedback);
   wire('finance-period',async values=>{
@@ -3269,10 +3369,14 @@ async function finance(feedback='') {
     await markSent(button,note);
   });
   if (onPhone) (async()=>{ for (const button of pdfButtons.slice(0,10)) await makePdf(button.dataset.whatsappPdf).catch(()=>{}); })();
-  wire('loyalty-rules',async values=>{
-    await api('loyalty-rules',values);
-    await finance('Loyalty rules updated.');
-  });
+  const rulesForm = document.getElementById('membership-rules');
+  if (rulesForm) {
+    wireAmounts(rulesForm);
+    const example = () => { const points = Number(plainAmount(rulesForm.elements.points.value)); rulesForm.querySelector('.points-example').textContent = points ? `A ₦50,000 stay earns ${(points*50).toLocaleString('en-US')} points. A new rate also recounts points guests already have.` : ''; };
+    rulesForm.addEventListener('input',example);
+    example();
+  }
+  wire('membership-rules',async values=>{ await api('membership-rules',values); await finance('Membership rules saved.'); });
   document.getElementById('customer-search')?.addEventListener('input',event=>{
     const term = event.target.value.trim().toLowerCase();
     let matches = 0;
@@ -3294,11 +3398,12 @@ async function init() {
   if (path==='/stays' || path.startsWith('/apartment/')) document.getElementById('apartments-link')?.setAttribute('aria-current','page');
   const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/new-booking':'New booking','/staff/new-booking':'New booking','/owner/log':'Log book','/staff/log':'Log book','/owner/prices':'Prices','/owner/occupancy':'Occupancy','/owner/requests':'Requests','/staff/requests':'Requests','/staff/rooms':'Rooms','/owner/blocked':'Blocked guests','/confirm':'Confirm your email','/owner/finance':'Finances',
     '/owner/caution-fees':'Caution fees','/owner/rooms':'Rooms','/owner/partners':'Partners','/owner/staff':'Staff','/staff':'Staff portal'};
-  const pageTitle = path==='/stays' ? 'Apartments' : consoleTitles[path] ?? (path==='/account' ? 'My stays' : roomFor(path.split('/')[2])?.name);
+  const pageTitle = path==='/stays' ? 'Apartments' : consoleTitles[path] ?? (path==='/join' ? 'Become a member' : path.startsWith('/account') ? 'My account' : roomFor(path.split('/')[2])?.name);
   if (pageTitle) document.title = pageTitle+' | MA Luxury';
-  if(user){accountLink.textContent=user.role==='guest'?'My stays':'Dashboard';accountLink.href=user.role==='guest'?'/account':'/'+user.role;}
+  if(user){document.getElementById('join-link')?.remove();accountLink.textContent=user.role==='guest'?'Account':'Dashboard';accountLink.href=user.role==='guest'?'/account':'/'+user.role;}
   if (path==='/' || path==='/stays') return catalog();
-  if (path==='/account') return account();
+  if (path==='/account' || path.startsWith('/account/')) return account();
+  if (path==='/join') return joinPage();
   if (path==='/services') return services();
   if (path==='/staff/activate') return activateStaff();
   if (path==='/forgot') return forgotPassword();
@@ -3306,7 +3411,7 @@ async function init() {
   if (path==='/confirm') return confirmEmailPage();
   if (path==='/owner' || path.startsWith('/owner/') || path==='/staff' || path.startsWith('/staff/')) {
     const role=path.startsWith('/staff') ? 'staff' : 'owner';
-    if(!user) return auth(false,role==='owner'?'Owner dashboard':'Staff portal');
+    if(!user) return auth(role==='owner'?'Owner dashboard':'Staff portal');
     if (user.role===role) {
       if (path==='/owner/new-booking' || (path==='/staff/new-booking' && isManager())) return newBooking();
       if (path==='/owner/log' || path==='/staff/log') return logBook();

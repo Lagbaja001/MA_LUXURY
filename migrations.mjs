@@ -35,4 +35,5 @@ export const migrations = [
   ['0031_operations.sql', "SELECT name FROM sqlite_master WHERE name='sign_in_failure_source'"],
   ['0032_no_show.sql', "SELECT name FROM pragma_table_info('bookings') WHERE name='no_show_at'"],
   ['0033_room_ready.sql', "SELECT name FROM pragma_table_info('checkout_cleaning') WHERE name='ready_at'"],
+  ['0034_membership.sql', "SELECT name FROM sqlite_master WHERE name='membership_rules'"],
 ];

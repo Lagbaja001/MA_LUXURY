@@ -6,6 +6,7 @@ import { bookingWhatsappNumber } from './booking-phone.js';
 import parsePhoneNumber from 'libphonenumber-js/min';
 import { canRunDesk, frontDesk, hasEmail, record, recordBooking, shownEmail } from './front-desk.mjs';
 import { findBlocked, flagBlocked, operations, withPrices } from './operations.mjs';
+import { bookingNumber, memberRoutes, membership, membershipRules, numberInsert, pointsFor, saveProfile, stayByNumber, withNumbers } from './membership.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), {status}); };
@@ -81,11 +82,9 @@ function amountInKobo(value) {
   if (amount <= 0) fail('Enter an amount greater than zero.');
   return amount;
 }
-const defaultLoyalty = {silver_stays:3,silver_kobo:25000000,gold_stays:8,gold_kobo:75000000};
 const transactionNet = "CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END";
-const loyaltyTier = (totals,rules) => totals.completed>=rules.gold_stays && totals.net_kobo>=rules.gold_kobo ? 'Gold'
-  : totals.completed>=rules.silver_stays && totals.net_kobo>=rules.silver_kobo ? 'Silver' : 'Bronze';
 const guestSummary = (scoped=false) => `SELECT a.id,a.email,(SELECT w.guest_name FROM walk_in_bookings w JOIN bookings b ON b.id=w.booking WHERE b.account=a.id ORDER BY w.created DESC LIMIT 1) AS walk_in_name,
+  (SELECT name FROM guest_profiles WHERE account=a.id) AS name,a.password<>'' AS member,
   COALESCE(m.paid_kobo,0) AS paid_kobo,
   COALESCE(m.refunded_kobo,0) AS refunded_kobo,COALESCE(m.net_kobo,0) AS net_kobo,
   COALESCE(s.completed,0) AS completed,COALESCE(s.nights,0) AS nights
@@ -98,9 +97,6 @@ const guestSummary = (scoped=false) => `SELECT a.id,a.email,(SELECT w.guest_name
   LEFT JOIN (SELECT account, COUNT(*) AS completed, CAST(SUM(julianday(departure)-julianday(arrival)) AS INTEGER) AS nights
     FROM bookings WHERE status='checked_out' ${scoped?'AND account=?':''} GROUP BY account) s ON s.account=a.id
   WHERE a.role='guest' ${scoped?'AND a.id=?':''}`;
-async function getRules(stmt) {
-  return await stmt('SELECT silver_stays,silver_kobo,gold_stays,gold_kobo FROM loyalty_rules WHERE id=1').first() ?? defaultLoyalty;
-}
 const dateShift = (value,days) => new Date(Date.parse(value)+days*86400000).toISOString().slice(0,10);
 function dayRange(url) {
   const end = url.searchParams.get('to') ?? today();
@@ -109,10 +105,6 @@ function dayRange(url) {
   const startTime = date(start);
   if (end>today() || startTime>endTime || endTime-startTime>365*86400000) fail('Choose up to 366 days ending today or earlier.');
   return {start,end};
-}
-function stayThreshold(value) {
-  if (typeof value !== 'string' || !/^\d{1,5}$/.test(value) || Number(value)<1) fail('Enter a completed-stay threshold greater than zero.');
-  return Number(value);
 }
 
 function coverLink(value) {
@@ -511,7 +503,7 @@ async function submitBooking(request, env, stmt, user) {
     await storeIdentity(env,id,document,number);
     const [result] = await env.DB.batch([insert,stmt(
       'INSERT INTO booking_identity (booking,guest_name,booked_for,id_type,guest_count,whatsapp) SELECT id,?,?,?,?,? FROM bookings WHERE id=?',
-      name,bookedFor,type,guestCount,whatsapp,id),
+      name,bookedFor,type,guestCount,whatsapp,id),numberInsert(stmt,id),
       ...(quote ? [stmt('INSERT INTO booking_prices (booking,total_kobo,priced_through,caution_kobo,discount_kobo) SELECT id,?,?,?,? FROM bookings WHERE id=?',
         quote.totalKobo,departure,caution,quote.discountKobo,id)] : [])]);
     if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
@@ -522,7 +514,7 @@ async function submitBooking(request, env, stmt, user) {
     throw error;
   }
   await recordBooking(stmt,user,'Online booking requested',id);
-  return json({id,status:'pending',totalKobo:quote ? quote.totalKobo+caution : null,holdUntil:(await stmt('SELECT hold_until FROM bookings WHERE id=?',id).first())?.hold_until ?? null},201);
+  return json({id,number:await bookingNumber(stmt,id),status:'pending',totalKobo:quote ? quote.totalKobo+caution : null,holdUntil:(await stmt('SELECT hold_until FROM bookings WHERE id=?',id).first())?.hold_until ?? null},201);
 }
 
 function serveMedia(request, [type, encoded]) {
@@ -693,7 +685,7 @@ const bachsMethod = (charge, session) => {
   return /transfer|bank/i.test(value) ? 'bank_transfer' : /card/i.test(value) ? 'card' : 'online';
 };
 async function receiptFor(stmt, transactionId) {
-  const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp,p.total_kobo,p.priced_through,p.discount_kobo,
+  const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,a.password<>'' AS member,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp,p.total_kobo,p.priced_through,p.discount_kobo,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,
       f.amount_kobo AS caution_kobo, f.payment AS caution_payment
     FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account
@@ -713,7 +705,7 @@ async function receiptFor(stmt, transactionId) {
     : [{description:name, nights, rate:Math.round(subtotal/nights), total:subtotal}];
   const caution = t.caution_kobo ?? 0;
   return {number:receiptNumber(t.paid_on,t.id), paidOn:t.paid_on, method:paymentMethods[t.method] ?? 'Bank Transfer',
-    guestName:t.guest_name || t.email.split('@')[0], guestEmail:hasEmail(t.email) ? t.email : '', guestWhatsapp:t.whatsapp ?? null,
+    guestName:t.guest_name || t.email.split('@')[0], booking:await bookingNumber(stmt,t.booking), member:Boolean(t.member), guestEmail:hasEmail(t.email) ? t.email : '', guestWhatsapp:t.whatsapp ?? null,
     amount:t.amount_kobo+(t.caution_payment===t.id ? caution : 0), room:name,
     arrival:t.arrival, departure:t.departure, nights, lines,
     subtotal, discount, tax:0, caution, total:stayTotal+caution, paid:t.paid_kobo+caution, balance:Math.max(0,stayTotal-t.paid_kobo)};
@@ -766,7 +758,7 @@ function receiptEmail(r, withHouseRules = false) {
   </tr></table>
   <div style="height:1px;background:#e2e0da;margin:38px 0 30px;font-size:0;line-height:0">&nbsp;</div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="stay"><tr>
-    <td valign="top">${label('Stay duration')}</td>
+    <td valign="top">${label('Stay duration')}${r.booking ? `<div style="font:400 12px/1.5 ${sans};color:#77756f;padding-top:10px">Booking number<br><b style="font-size:15px;letter-spacing:1px;color:#111">${e(r.booking)}</b></div>` : ''}</td>
     <td valign="top" align="right" class="dates" style="font:400 12px/1.75 ${sans};color:#77756f;white-space:nowrap">
       Check-in: <b style="color:#55534e">${e(receiptDay(r.arrival))}</b><br>Check-out: <b style="color:#55534e">${e(receiptDay(r.departure))}</b><br>Duration: <b style="color:#55534e">${r.nights} ${r.nights===1?'night':'nights'}</b></td>
   </tr></table>
@@ -795,7 +787,7 @@ ${withHouseRules ? '<tr><td align="center" style="padding:24px 28px 0;color:#555
 </table></td></tr></table></body></html>`;
   const text = [`M.A Luxury Apartments — Receipt #${r.number}`, paid ? 'PAID' : 'PART PAID', '',
     `Date paid: ${receiptDay(r.paidOn)}`, `Payment method: ${r.method}`, '', `Bill to: ${r.guestName}${r.guestEmail ? ` (${r.guestEmail})` : ''}`,
-    `Check-in: ${receiptDay(r.arrival)}  Check-out: ${receiptDay(r.departure)}  Duration: ${r.nights} ${r.nights===1?'night':'nights'}`, '',
+    `Check-in: ${receiptDay(r.arrival)}  Check-out: ${receiptDay(r.departure)}  Duration: ${r.nights} ${r.nights===1?'night':'nights'}`, ...(r.booking ? [`Booking number: ${r.booking}`] : []), '',
     ...r.lines.map(line => `${line.description}: ${line.nights} × ${receiptMoney(line.rate)} = ${receiptMoney(line.total)}`), '',
     `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount: ${receiptMoney(r.discount)}`, `Tax: ${receiptMoney(r.tax)}`, `Refundable caution deposit: ${receiptMoney(r.caution)}`,
     `TOTAL: ${receiptMoney(r.total)}`, `Deposit Paid: ${receiptMoney(r.paid)}`, `BALANCE DUE: ${receiptMoney(r.balance)}`, '',
@@ -843,7 +835,7 @@ function sampleReceipt() {
   const lines = quote.lines.map(line => ({description:quote.lines.length>1 ? `${room.name} · ${line.label}` : room.name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}));
   const caution = room.cautionFeeKobo, subtotal = quote.totalKobo;
   return {number:receiptNumber(arrival, crypto.randomUUID()), paidOn:arrival, method:'Bank Transfer', nights:3, arrival, departure, lines,
-    subtotal, discount:0, tax:0, caution, total:subtotal+caution, paid:subtotal+caution, balance:0};
+    subtotal, discount:0, tax:0, caution, total:subtotal+caution, paid:subtotal+caution, balance:0, booking:'AB123456'};
 }
 const emailPage = (heading, body, button, link, footer) => `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1c1a1b">
     <p style="margin:0 0 24px;font:italic 600 20px Georgia,serif;color:#721c3c">MA Luxury</p>
@@ -887,7 +879,7 @@ async function bookingMail(env, stmt, booking, kind) {
     const list = [['Guest',b.guest],['Apartment',room.name],['Check-in',longDay(b.arrival)+', from 11 a.m.'],['Checkout',longDay(b.departure)+', by 11 a.m.'],
       ['Stay',`${nights} ${nights===1?'night':'nights'}${b.guests ? `, ${b.guests} ${b.guests===1?'guest':'guests'}` : ''}`],
       ...(kind==='changed' && b.total_kobo ? [['Price',receiptMoney(b.total_kobo).replace('.00','')]] : []),
-      ['Address',room.partner ? room.location : BUSINESS.address],['Reference','MA-'+b.id.replaceAll('-','').slice(0,12).toUpperCase()]].filter(([,value])=>value);
+      ['Address',room.partner ? room.location : BUSINESS.address],['Booking number',await bookingNumber(stmt,b.id)]].filter(([,value])=>value);
     const footer = `Questions? Call or WhatsApp ${BUSINESS.phone}, or reply to this email.`;
     await sendEmail(env,b.email,kind==='reminder' ? `Your stay at ${room.name} starts tomorrow` : `${heading}: ${room.name}`,
       [heading,'',intro,'',...list.map(([label,value])=>`${label}: ${value}`),'',footer,'','MA Luxury'].join('\n'),
@@ -983,7 +975,7 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms|prices|occupancy|requests|blocked))?|staff(?:\/(?:activate|new-booking|log|requests|rooms))?|services|forgot|reset|confirm|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
+      if (request.method === 'GET' && /^\/$|^\/(stays|join|account(?:\/(?:stays|membership|profile))?|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms|prices|occupancy|requests|blocked))?|staff(?:\/(?:activate|new-booking|log|requests|rooms))?|services|forgot|reset|confirm|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
         return new Response(assets['/index.html'][1], {headers:{
           'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':/^\/(staff\/activate|reset|confirm)/.test(url.pathname) ? 'no-referrer' : 'same-origin',
           ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
@@ -1127,6 +1119,7 @@ async function api(request, env, url) {
     try { data = JSON.parse(raw); } catch { fail('Invalid request format.'); }
     if (!data || typeof data !== 'object' || Array.isArray(data)) fail('Invalid request format.');
   }
+  const address = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'local';
   if (path==='/api/booking-sheet-sync') return bookingSheet(request,env,stmt,all,user,data);
   if (path==='/api/owner/payout-split') {
     if (user?.role!=='owner') fail('Owner access required.',403);
@@ -1280,7 +1273,6 @@ async function api(request, env, url) {
     const password = passwordValue(data.password);
     // Wrong passwords are counted for this email from this connection, and for the connection as a whole,
     // so guessing stops but nobody can lock the owner out from somewhere else.
-    const address = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'local';
     const [source,pair] = await Promise.all([digest(path+'|'+address),digest(path+'|'+address+'|'+email)]);
     const since = Date.now()-(path==='/api/signup' ? 3600000 : 900000);
     const tries = async key => (await stmt('SELECT COUNT(*) AS n FROM sign_in_failures WHERE source=? AND at>?',key,since).first()).n;
@@ -1291,12 +1283,22 @@ async function api(request, env, url) {
     const wrong = async () => { await env.DB.batch([count(source),count(pair)]); fail('Email or password is incorrect.',401); };
     const existing = await stmt('SELECT * FROM accounts WHERE email=?',email).first();
     if (path === '/api/signup') {
-      if (existing?.role==='guest' && !existing.password) fail('You already have a booking with this email. Use “Forgot password?” to set your password.',409);
-      if (existing || [env.OWNER_EMAIL,env.STAFF_EMAIL].some(value => value?.toLowerCase() === email)) fail('This address is unavailable.',409);
-      user = {id:crypto.randomUUID(),email,role:'guest'};
-      const salt = token();
-      const result = await stmt('INSERT INTO accounts (id,email,password,role) VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING',user.id,email,`${salt}:${await hash(password,salt)}`,user.role).run();
+      const profile = data.name===undefined ? null : requiredText(data.name,'your name',120);
+      // A guest who booked at the front desk joins with their booking number, and that stay becomes theirs.
+      const stay = String(data.bookingNumber ?? '').trim() ? await stayByNumber({stmt,fail,digest,address},data.bookingNumber) : null;
+      if (stay && !stay.unclaimed) fail('This booking is already in an account. Sign in to see it.',409);
+      if (stay && !stay.atDesk && stay.email!==email) fail('This booking was made with a different email. Use the email you gave when you booked.',409);
+      if (stay?.atDesk && existing?.password) fail('You already have an account with this email. Sign in, then add your booking number under My stays.',409);
+      if (existing?.role==='guest' && !existing.password && existing.id!==stay?.account) fail('You already have a booking with this email. Use “Forgot password?” to set your password.',409);
+      if ((existing && existing.id!==stay?.account) || [env.OWNER_EMAIL,env.STAFF_EMAIL].some(value => value?.toLowerCase() === email)) fail('This address is unavailable.',409);
+      const salt = token(), secret = `${salt}:${await hash(password,salt)}`;
+      user = {id:stay?.account ?? crypto.randomUUID(),email,role:'guest'};
+      const result = stay
+        ? await stmt("UPDATE accounts SET email=?,password=? WHERE id=? AND password='' AND email=? AND role='guest'",email,secret,stay.account,stay.email).run()
+        : await stmt('INSERT INTO accounts (id,email,password,role) VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING',user.id,email,secret,user.role).run();
       if (!result.meta.changes) fail('This address is unavailable.',409);
+      if (profile) await saveProfile(stmt,user.id,profile,null).run();
+      await record(stmt,user,stay ? `Became a member with booking ${stay.number}` : 'Became a member',{booking:stay?.id ?? null});
       await count(source).run();
       await confirmationMail(env,stmt,user);
     } else {
@@ -1329,7 +1331,8 @@ async function api(request, env, url) {
       try { receipt = await emailReceipt(env,stmt,transaction); } catch (error) { console.error('Receipt email failed',error); }
       return {receipt, whatsapp:await whatsappReceiptFor(env,stmt,transaction)};
     }};
-  const handled = await frontDesk(context) ?? await operations(context);
+  const handled = await frontDesk(context) ?? await operations(context) ?? await memberRoutes({...context, digest, address,
+    guestTotals:id=>stmt(guestSummary(true),id,id,id).first()});
   if (handled) return handled;
   if (get && path==='/api/cleaning') {
     if (!['owner','staff'].includes(user.role)) fail('Housekeeping access required.',403);
@@ -1338,7 +1341,7 @@ async function api(request, env, url) {
       FROM cleaning_assignments c LEFT JOIN partner_listings p ON p.id=c.room
       ${isOwner?'JOIN accounts a ON a.id=c.staff':"WHERE c.staff=? AND c.status<>'cancelled'"}
       ORDER BY c.work_date,c.start_time,c.id`,...(isOwner?[]:[user.id]));
-    const turnovers = isOwner ? await all(`SELECT t.booking,t.queued_at,b.room,b.departure,
+    const turnovers = isOwner ? await all(`SELECT t.booking,t.queued_at,b.room,b.departure,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,
       p.name AS roomName,c.id AS assignment,c.status AS cleaning_status,c.outcome,r.status AS report_status
       FROM checkout_cleaning t JOIN bookings b ON b.id=t.booking LEFT JOIN partner_listings p ON p.id=b.room
       LEFT JOIN cleaning_assignments c ON c.turnover=t.booking AND c.status<>'cancelled'
@@ -1488,21 +1491,20 @@ async function api(request, env, url) {
   }
   if (get && path==='/api/my-spend') {
     if (user.role!=='guest') fail('Guest account required.',403);
-    const rules = await getRules(stmt);
-    const summary = await stmt(guestSummary(true),user.id,user.id,user.id).first();
+    const {password,member,...summary} = await stmt(guestSummary(true),user.id,user.id,user.id).first();
     const byBooking = await all(`SELECT t.booking,SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END) AS net_kobo
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE b.account=? GROUP BY t.booking`,user.id);
-    return json({summary:{...summary,tier:loyaltyTier(summary,rules)},byBooking});
+    return json({summary:{...summary,tier:membership(summary.net_kobo,await membershipRules(stmt)).tier},byBooking});
   }
   if (get && path==='/api/finance') {
     if (user.role!=='owner') fail('Owner access required.',403);
     const {start,end} = dayRange(url);
-    const rules = await getRules(stmt);
+    const rules = await membershipRules(stmt);
     const customerId = url.searchParams.get('customer');
     const customers = customerId
       ? await all(guestSummary(true),customerId,customerId,customerId)
       : await all(guestSummary()+' ORDER BY net_kobo DESC, completed DESC, a.email');
-    const summaries = customers.map(shownEmail).map(customer=>({...customer,tier:loyaltyTier(customer,rules)}));
+    const summaries = customers.map(shownEmail).map(customer=>({...customer,tier:membership(customer.net_kobo,rules).tier,points:pointsFor(Math.max(0,customer.net_kobo),rules)}));
     const customer = customerId ? summaries.find(entry=>entry.id===customerId) : null;
     if (customerId && !customer) fail('Customer not found.',404);
     const ledgerScope = customer ? ' AND b.account=?' : '';
@@ -1513,7 +1515,7 @@ async function api(request, env, url) {
       SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END) AS net_kobo
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE t.paid_on BETWEEN ? AND ?${ledgerScope}
       GROUP BY t.paid_on ORDER BY t.paid_on DESC`,start,end,...scopeArgs);
-    const bookings = customer ? await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,
+    const bookings = customer ? await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS net_kobo,
       q.total_kobo AS quoted_kobo,q.priced_through
       FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN booking_prices q ON q.booking=b.id
@@ -1578,7 +1580,7 @@ async function api(request, env, url) {
     const receipt = await receiptFor(stmt, String(url.searchParams.get('transaction') ?? ''));
     if (!receipt) fail('Receipts are made for payments only.',404);
     return json({html:receiptEmail(receipt)[2], number:receipt.number, guestName:receipt.guestName, whatsapp:receipt.guestWhatsapp,
-      room:receipt.room, arrival:receipt.arrival, departure:receipt.departure});
+      room:receipt.room, arrival:receipt.arrival, departure:receipt.departure, booking:receipt.booking, member:receipt.member});
   }
   // The owner sent the receipt PDF on WhatsApp: noted so the payment leaves the "to send" list.
   if (!get && path==='/api/receipt-whatsapp-sent') {
@@ -1639,23 +1641,9 @@ async function api(request, env, url) {
     catch (error) { console.error('Sample receipt email failed', error); fail('The email service refused this email: '+(error.reason ?? 'unknown reason'),502); }
     return json({email:to.join(', ')});
   }
-  if (!get && path==='/api/loyalty-rules') {
-    if (user.role!=='owner') fail('Owner access required.',403);
-    const silverStays = stayThreshold(data.silverStays);
-    const goldStays = stayThreshold(data.goldStays);
-    const silverSpend = amountInKobo(data.silverSpend);
-    const goldSpend = amountInKobo(data.goldSpend);
-    if (goldStays<=silverStays || goldSpend<=silverSpend) fail('Gold must require more completed stays and more spending than Silver.');
-    await stmt(`INSERT INTO loyalty_rules (id,silver_stays,silver_kobo,gold_stays,gold_kobo)
-      VALUES (1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
-      silver_stays=excluded.silver_stays,silver_kobo=excluded.silver_kobo,
-      gold_stays=excluded.gold_stays,gold_kobo=excluded.gold_kobo`,silverStays,silverSpend,goldStays,goldSpend).run();
-    await record(stmt,user,'Loyalty rules changed');
-    return json({});
-  }
   if (get && path==='/api/caution-fees') {
     if (user.role !== 'owner') fail('Owner access required.',403);
-    const fees = await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,a.email,p.name AS roomName,COALESCE(i.guest_name,w.guest_name) AS guest_name,
+    const fees = await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,a.email,p.name AS roomName,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,COALESCE(i.guest_name,w.guest_name) AS guest_name,
         f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,f.refund_reference,f.collected_at,f.decided_at,f.refunded_at,
         t.booking AS turnover, t.ready_at, c.status AS cleaning_status,c.outcome,r.details AS damageDetails,r.status AS damageStatus
       FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN partner_listings p ON p.id=b.room
@@ -1778,12 +1766,12 @@ async function api(request, env, url) {
   if (get && path === '/api/dashboard') {
     if (user.role!=='guest') await sendReminders(env,stmt,5);
     if (user.role === 'owner') return json({
-      bookings:(await flagBlocked(stmt,await all(`SELECT b.*,a.email,p.name AS roomName,i.whatsapp,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,i.id_type,COALESCE(i.guest_count,w.guest_count) AS guest_count,i.removed_at,
+      bookings:(await flagBlocked(stmt,await withNumbers(stmt,await all(`SELECT b.*,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,a.email,p.name AS roomName,i.whatsapp,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,i.id_type,COALESCE(i.guest_count,w.guest_count) AS guest_count,i.removed_at,
         w.booking IS NOT NULL AS walk_in,w.phone,w.note,s.email AS recorded_by,
         COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,q.total_kobo AS quoted_kobo,q.priced_through
         FROM bookings b JOIN accounts a ON b.account=a.id LEFT JOIN partner_listings p ON p.id=b.room
         LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id
-        LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN accounts s ON s.id=w.recorded_by ORDER BY b.arrival DESC`))).map(shownEmail),
+        LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN accounts s ON s.id=w.recorded_by ORDER BY b.arrival DESC`)))).map(shownEmail),
       notes:await all("SELECT booking,kind,details,created FROM log_book WHERE kind<>'activity' AND booking IS NOT NULL ORDER BY created DESC"),
       requests:(await stmt("SELECT COUNT(*) AS n FROM guest_requests WHERE status='open' AND staff IS NULL").first()).n,
       incidents:(await stmt("SELECT COUNT(*) AS n FROM log_book WHERE kind IN ('incident','emergency') AND created>?",new Date(Date.now()-86400000).toISOString()).first()).n,
@@ -1793,11 +1781,11 @@ async function api(request, env, url) {
       additionalGuests:await all('SELECT booking,person,guest_name,id_type FROM additional_booking_guests ORDER BY booking,person')
     });
     return json({
-      bookings:await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,b.hold_until,b.expired_at,b.no_show_at,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,COALESCE(i.guest_count,w.guest_count) AS guest_count,q.total_kobo AS quoted_kobo,q.priced_through,
+      bookings:await withNumbers(stmt,await all(`SELECT b.id,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,b.room,b.arrival,b.departure,b.status,b.hold_until,b.expired_at,b.no_show_at,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,COALESCE(i.guest_count,w.guest_count) AS guest_count,q.total_kobo AS quoted_kobo,q.priced_through,
         q.caution_kobo AS quoted_caution_kobo,e.hold_until AS extension_hold,e.previous_departure AS extension_from,
         COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
         FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id
-        LEFT JOIN stay_extensions e ON e.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC`,user.id),
+        LEFT JOIN stay_extensions e ON e.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC`,user.id)),
       reports:await all('SELECT r.id,r.room,r.category,r.details,r.status,r.created,p.name AS roomName FROM reports r LEFT JOIN partner_listings p ON p.id=r.room WHERE r.account=? ORDER BY r.created DESC',user.id),
       partnerRooms:user.role==='staff' ? await operationalRooms() : [],
       confirmEmail:user.role==='guest' && Boolean(await stmt('SELECT 1 AS ok FROM email_confirmations WHERE account=? AND confirmed_at IS NULL',user.id).first())

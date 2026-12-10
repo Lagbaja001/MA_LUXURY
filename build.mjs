@@ -75,3 +75,4 @@ await copyFile(new URL('./bachs-payout-preview.mjs',import.meta.url),new URL('ba
 await copyFile(new URL('./bachs-payout-split.mjs',import.meta.url),new URL('bachs-payout-split.mjs',out));
 await copyFile(new URL('./front-desk.mjs',import.meta.url),new URL('front-desk.mjs',out));
 await copyFile(new URL('./operations.mjs',import.meta.url),new URL('operations.mjs',out));
+await copyFile(new URL('./membership.mjs',import.meta.url),new URL('membership.mjs',out));
