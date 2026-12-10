@@ -130,7 +130,8 @@ export const roomPhotography = {
       picture('countryside-bedroom-three-full','Third bedroom'),
       picture('countryside-living-alt-full','Living room from the hallway'),
       picture('countryside-tv-full','Living room TV'),
-      picture('countryside-kitchen-alt-full','Kitchen from the far end')
+      picture('countryside-kitchen-alt-full','Kitchen from the far end'),
+      picture('countryside-lounge-alt-full','Another view of the lounge')
     ]
   },
   ...layoutsForPhotos('westmont',[
