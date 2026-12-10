@@ -1,0 +1,264 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {test} from 'node:test';
+import {quoteBooking, shiftDate} from '../public/pricing.js';
+import {occupancy} from '../dist/server/operations.mjs';
+
+const directory = await mkdtemp(join(tmpdir(),'luxury-operations-test-'));
+const password = 'isolated-fixture-password', dbPath = join(directory,'operations.sqlite');
+Object.assign(process.env,{ME_TEST:'1',ME_DATABASE:dbPath,OWNER_EMAIL:'owner@example.test',OWNER_PASSWORD:password,CRON_SECRET:'fixture-cron',
+  RESEND_API_KEY:'fixture',EMAIL_FROM:'Fixture <fixture@example.test>',IDENTITY_KEY:'a'.repeat(64)});
+const mail = [];
+let mailDown = false;
+globalThis.fetch = async (url,options)=>{
+  assert.equal(new URL(url).host,'api.resend.com');
+  if (mailDown) return new Response('{"message":"down"}',{status:500});
+  mail.push(JSON.parse(options.body));
+  return Response.json({id:'fixture'});
+};
+const {fetchLocal} = await import('../local.mjs');
+const db = new DatabaseSync(dbPath);
+const origin = 'http://localhost:4441';
+let address = 1;
+const client = () => {
+  let cookie = '';
+  const ip = '10.0.0.'+address++;
+  const send = async (path,data)=>{
+    const form = data instanceof FormData;
+    const response = await fetchLocal(new Request(origin+'/api/'+path,data===undefined ? {headers:{Cookie:cookie,'x-real-ip':ip}}
+      : {method:'POST',headers:{Origin:origin,Cookie:cookie,'x-real-ip':ip,...(form ? {} : {'Content-Type':'application/json'})},body:form ? data : JSON.stringify(data)}));
+    const set = response.headers.get('Set-Cookie');
+    if (set) cookie = set.split(';')[0];
+    return {...await response.json(),code:response.status};
+  };
+  return send;
+};
+const owner = client(), visitor = client();
+test.after(async()=>{ db.close(); await rm(directory,{force:true,recursive:true}); });
+assert.equal((await owner('login',{email:'owner@example.test',password})).code,200);
+const join_ = async (email,role)=>{
+  const invite = await owner('staff-invite',{email,role});
+  const staff = client();
+  await staff('staff-activate',{email,password,token:new URLSearchParams(new URL(invite.link).hash.slice(1)).get('token')});
+  return staff;
+};
+const manager = await join_('manager@example.test','manager'), cleaner = await join_('cleaner@example.test','housekeeping');
+const guest = client();
+assert.equal((await guest('signup',{email:'guest@example.test',password})).code,200);
+const {today} = await visitor('rooms');
+const day = count=>shiftDate(today,count);
+const apartment = async id=>(await visitor('rooms')).rooms.find(room=>room.id===id);
+const taken = async (room,date)=>(await visitor('availability?room='+room)).blocked.some(b=>b.arrival<=date && date<b.departure);
+const png = Uint8Array.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0]);
+const online = (room,arrival,departure,extra={})=>{
+  const form = new FormData();
+  for (const [key,value] of Object.entries({room,arrival,departure,bookedFor:'self',guestCount:'2',guestName:'Grace Guest',idType:'passport',idNumber:'',whatsappCountryCode:'+234',whatsapp:'8035550101',...extra})) form.set(key,value);
+  form.set('identityDocument',new Blob([png],{type:'image/png'}),'id.png');
+  return form;
+};
+const subjects = ()=>mail.map(m=>m.subject);
+
+test('prices and offers change new quotes only, and can be planned ahead or removed',async()=>{
+  const far = '2027-03-01';
+  const before = quoteBooking(await apartment('derry'),far,shiftDate(far,2)).totalKobo;
+  const booked = await owner('walk-in',{guestName:'Early Bird',room:'derry',arrival:far<day(80)?far:day(60),departure:shiftDate(far<day(80)?far:day(60),2)});
+  for (const person of [manager,guest,visitor]) assert.ok([401,403].includes((await person('prices',{from:today,changes:[{room:'derry',season:'standard',rate:1000}]})).code));
+  assert.equal((await owner('prices',{from:day(-1),changes:[{room:'derry',season:'standard',rate:1000}]})).code,400);
+  assert.equal((await owner('prices',{from:today,changes:[{room:'derry',season:'standard',rate:1.5}]})).code,400);
+  assert.equal((await owner('prices',{from:'2027-03-02',changes:[{room:'derry',season:'standard',rate:200000},{room:'derry',season:'december',rate:333000}]})).code,200);
+  const changed = await apartment('derry');
+  const night = value => quoteBooking(changed,value,shiftDate(value,1)).totalKobo;
+  assert.equal(night('2027-03-01')*2,before);
+  assert.equal(night('2027-03-02'),20000000);
+  assert.equal(night('2027-12-20'),33300000);
+  assert.equal((await owner('dashboard')).bookings.find(b=>b.id===booked.id).quoted_kobo,booked.total);
+  assert.equal((await owner('prices')).scheduled.length,1);
+  assert.equal((await owner('price-cancel',{room:'derry',from:'2027-03-02'})).code,200);
+  assert.equal(quoteBooking(await apartment('derry'),far,shiftDate(far,2)).totalKobo,before);
+
+  assert.equal((await owner('offers',{name:'March offer',percent:'20',room:'',from:'2027-03-05',to:'2027-03-06'})).code,201);
+  const offered = await apartment('westmont'), plain = quoteBooking(offered,'2027-03-04','2027-03-05').totalKobo;
+  const quote = quoteBooking(offered,'2027-03-04','2027-03-08');
+  assert.deepEqual(quote.lines.map(line=>[line.label,line.nights,line.rateKobo]),[['Standard rate',1,plain],['March offer',2,plain*.8],['Standard rate',1,plain]]);
+  assert.deepEqual((await apartment('test-apartment')).rates.offers,[]);
+  // The server charges the offer price, not only the page.
+  const walkIn = await owner('walk-in',{guestName:'Offer Guest',room:'westmont',arrival:'2027-03-05',departure:'2027-03-06'});
+  assert.equal(walkIn.total,plain*.8);
+  const [{id}] = (await owner('prices')).offers;
+  assert.equal((await owner('offer-end',{id})).code,200);
+  assert.equal(quoteBooking(await apartment('westmont'),'2027-03-05','2027-03-06').totalKobo,plain);
+  for (const id of [booked.id,walkIn.id]) await owner('booking-action',{id,action:'cancel'});
+});
+
+let stay;
+test('an online booking is confirmed by email once, can be moved, and the guest is told',async()=>{
+  mail.length = 0;
+  const request = await guest('bookings',online('westmont',day(3),day(5)));
+  assert.equal(request.code,201);
+  assert.equal((await owner('booking-change',{id:request.id,departure:day(6)})).code,404);   // not paid yet
+  const due = (await owner('dashboard')).bookings.find(b=>b.id===request.id).quoted_kobo;
+  assert.equal((await owner('stay-transaction',{booking:request.id,kind:'payment',amount:String(due/100),reference:'T-1',paidOn:today,method:'cash',completePayment:'yes'})).confirmed,true);
+  stay = request.id;
+  assert.equal(subjects().filter(s=>s==='Your booking is confirmed: Westmont').length,1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM booking_messages WHERE booking=? AND kind='confirmed'").get(stay).n,1);
+
+  assert.equal((await manager('booking-change',{id:stay,departure:day(6)})).code,403);
+  const other = await owner('walk-in',{guestName:'In The Way',room:'streamwood',arrival:day(4),departure:day(6)});
+  const clash = await owner('booking-change',{id:stay,room:'streamwood',arrival:day(3),departure:day(5),total:'1000'});
+  assert.equal(clash.code,409);
+  assert.match(clash.error,/taken by In The Way/);
+  const row = ()=>(await_(owner('dashboard'))).then(d=>d.bookings.find(b=>b.id===stay));
+  const await_ = value=>value;
+  assert.equal((await row()).quoted_kobo,due);   // a failed move changes nothing
+  assert.equal((await owner('booking-change',{id:stay,room:'westmont-studio',arrival:day(8),departure:day(10)})).code,200);
+  assert.equal((await owner('booking-change',{id:stay,room:'derry',arrival:day(1),departure:day(4),total:'500000',notify:'yes'})).emailed,'guest@example.test');
+  assert.deepEqual([(await row()).room,(await row()).arrival,(await row()).departure,(await row()).quoted_kobo],['derry',day(1),day(4),50000000]);
+  assert.equal(await taken('westmont-studio',day(9)),false);
+  assert.equal(await taken('derry',day(2)),true);
+  assert.equal(subjects().at(-1),'Your booking has changed: Darien');
+  assert.equal((await owner('booking-change',{id:stay,departure:day(4),total:'500000'})).code,400);
+  await owner('booking-action',{id:other.id,action:'cancel'});
+});
+
+test('guests arriving tomorrow get one reminder, and a failed one is tried again',async()=>{
+  const cron = secret=>fetchLocal(new Request(origin+'/api/reminders/cron',{headers:{Authorization:'Bearer '+secret}}));
+  assert.equal((await cron('wrong')).status,401);
+  const early = new Date().getUTCHours()<7;
+  mail.length = 0;
+  db.prepare("DELETE FROM booking_messages WHERE kind='reminder'").run();
+  mailDown = true;
+  assert.equal((await (await cron('fixture-cron')).json()).sent,0);
+  mailDown = false;
+  assert.equal((await (await cron('fixture-cron')).json()).sent,early ? 0 : 1);
+  assert.equal((await (await cron('fixture-cron')).json()).sent,0);
+  if (!early) assert.deepEqual(mail.map(m=>[m.to[0],m.subject]),[['guest@example.test','Your stay at Darien starts tomorrow']]);
+});
+
+test('a no-show frees the dates and can be undone while they are free',async()=>{
+  assert.equal((await owner('booking-action',{id:stay,action:'no-show'})).code,409);   // not before check-in day
+  db.prepare('UPDATE bookings SET arrival=? WHERE id=?').run(today,stay);
+  assert.equal((await owner('booking-action',{id:stay,action:'no-show'})).noShow,true);
+  assert.equal(await taken('derry',day(2)),false);
+  assert.ok((await guest('dashboard')).bookings.find(b=>b.id===stay).no_show_at);
+  const other = await owner('walk-in',{guestName:'Took It',room:'derry-max',arrival:day(1),departure:day(2)});
+  assert.equal((await owner('booking-action',{id:stay,action:'undo-no-show'})).code,409);
+  await owner('booking-action',{id:other.id,action:'cancel'});
+  assert.equal((await owner('booking-action',{id:stay,action:'undo-no-show'})).code,200);
+  assert.equal(await taken('derry',day(2)),true);
+  assert.equal((await owner('booking-action',{id:stay,action:'check-in'})).code,200);
+});
+
+test('guest requests go from the guest to a staff member and back',async()=>{
+  mail.length = 0;
+  const stranger = client();
+  await stranger('signup',{email:'stranger@example.test',password});
+  assert.equal((await stranger('guest-requests',{booking:stay,kind:'Taxi'})).code,403);
+  const asked = await guest('guest-requests',{booking:stay,kind:'Taxi',details:'To the airport <b>',neededAt:day(1)+'T09:30'});
+  assert.equal(asked.code,201);
+  assert.ok(mail.some(m=>m.to[0]==='maluxuryapartment@gmail.com' && m.subject==='Taxi: Darien' && m.html.includes('&lt;b&gt;')));
+  assert.equal((await owner('dashboard')).requests,1);
+  assert.deepEqual((await cleaner('guest-requests')).requests,[]);
+  assert.equal((await cleaner('guest-request-action',{id:asked.id,action:'done'})).code,404);
+  const {staff} = await manager('guest-requests');
+  const given = await manager('guest-request-action',{id:asked.id,action:'give',staff:staff.find(s=>s.email==='cleaner@example.test').id});
+  assert.equal(given.emailed,true);
+  assert.equal((await guest('guest-requests')).requests[0].given,true);
+  assert.ok(!JSON.stringify(await guest('guest-requests')).includes('cleaner@example.test'));
+  assert.equal((await cleaner('guest-request-action',{id:asked.id,action:'done'})).code,200);
+  assert.equal((await guest('guest-requests')).requests[0].status,'done');
+  assert.equal((await guest('guest-requests',{booking:stay,kind:'Something else'})).code,400);
+});
+
+test('incidents belong to the stay in that apartment, and the log covers sign-ins and online bookings',async()=>{
+  await cleaner('log-book',{kind:'incident',details:'Broken glass',room:'derry-max'});
+  await owner('log-book',{kind:'note',details:'Not about the guest',room:'derry',stay:'none'});
+  const board = await owner('dashboard');
+  assert.deepEqual(board.notes.map(note=>[note.booking,note.details]),[[stay,'Broken glass']]);
+  const said = (await manager('log-book')).entries.map(entry=>entry.details);
+  for (const text of ['Signed in','Online booking requested · Grace Guest','Marked as a no-show · Grace Guest','Request: Taxi · Grace Guest','Cleaning started']) {
+    if (text!=='Cleaning started') assert.ok(said.includes(text),text);
+  }
+});
+
+test('the room board follows the stay, the checkout and the clean',async()=>{
+  const state = async id=>(await manager('room-status')).rooms.find(room=>room.id===id);
+  assert.equal((await cleaner('room-status')).code,403);
+  assert.deepEqual([(await state('derry')).state,(await state('derry')).guest],['occupied','Grace Guest']);
+  assert.equal((await state('derry-max')).via,'Darien');
+  assert.equal((await state('derry-studio')).state,'free');
+  db.prepare('UPDATE bookings SET arrival=?,departure=? WHERE id=?').run(day(-1),today,stay);
+  assert.equal((await owner('booking-action',{id:stay,action:'check-out'})).code,200);
+  assert.deepEqual([(await state('derry')).state,(await state('derry')).cleaning],['dirty','waiting']);
+  assert.equal((await owner('cleaning')).turnovers.length,1);
+  assert.equal((await cleaner('room-ready',{booking:stay})).code,403);
+  assert.equal((await manager('room-ready',{booking:stay})).code,200);
+  assert.equal((await state('derry')).state,'free');
+  assert.equal((await owner('cleaning')).turnovers.length,0);
+  const repair = await owner('repair-blocks',{room:'streamwood',arrival:today,departure:day(2),reason:'New tap'});
+  assert.deepEqual([(await state('streamwood')).state,(await state('streamwood-max')).state,(await state('streamwood')).reason],['repair','repair','New tap']);
+  await owner('booking-action',{id:repair.id,action:'remove-block'});
+});
+
+test('a blocked phone or email stops online booking; a name alone only warns',async()=>{
+  assert.equal((await manager('blocked-guests')).code,403);
+  assert.equal((await owner('blocked-guests',{name:'Grace Guest',phone:'08035550101',reason:'Damage'})).code,201);
+  assert.equal((await owner('blocked-guests',{name:'Other Name',phone:'+234 803 555 0101',reason:'Again'})).code,409);
+  const stopped = await guest('bookings',online('westmont',day(20),day(21)));
+  assert.equal(stopped.code,403);
+  assert.ok(!/block/i.test(stopped.error));
+  assert.equal((await guest('bookings',online('westmont',day(20),day(21),{whatsapp:'8035550199'}))).code,201);
+  const flagged = (await owner('dashboard')).bookings.find(b=>b.arrival===day(20));
+  assert.deepEqual([flagged.blocked.sure,flagged.blocked.reason],[false,'Damage']);
+  const warned = await manager('walk-in',{guestName:'Anyone',phone:'0803 555 0101',room:'plydon-hills',arrival:today,departure:day(1)});
+  assert.deepEqual([warned.code,warned.blocked],[409,true]);
+  assert.equal((await manager('walk-in',{guestName:'Anyone',phone:'0803 555 0101',room:'plydon-hills',arrival:today,departure:day(1),allowBlocked:'yes'})).code,201);
+  const [{id}] = (await owner('blocked-guests')).guests;
+  assert.equal((await owner('blocked-guest-remove',{id})).code,200);
+});
+
+test('wrong passwords are limited for that connection only, and new guests confirm their email',async()=>{
+  const attacker = client();
+  for (let i=0;i<6;i++) assert.equal((await attacker('login',{email:'owner@example.test',password:'wrong-password-1'})).code,401);
+  assert.equal((await attacker('login',{email:'owner@example.test',password})).code,429);
+  assert.equal((await owner('login',{email:'owner@example.test',password})).code,200);   // the owner is not locked out
+
+  mail.length = 0;
+  const fresh = client();
+  await fresh('signup',{email:'fresh@example.test',password});
+  assert.equal((await fresh('dashboard')).confirmEmail,true);
+  const token = /confirm#token=([a-f0-9]{64})/.exec(JSON.stringify(mail))[1];
+  assert.equal((await visitor('email-confirm',{token:'0'.repeat(64)})).code,400);
+  assert.equal((await visitor('email-confirm',{token})).email,'fresh@example.test');
+  assert.equal((await fresh('dashboard')).confirmEmail,false);
+  assert.equal((await fresh('email-confirm',{})).code,429);
+  const eager = client();
+  await eager('signup',{email:'eager@example.test',password});
+  for (let i=0;i<3;i++) assert.equal((await eager('email-confirm',{})).code,200);
+  assert.equal((await eager('email-confirm',{})).code,429);
+});
+
+test('work times are the owner’s to set',async()=>{
+  assert.equal((await manager('work-times',{start:'08:00',end:'18:00'})).code,403);
+  assert.equal((await owner('work-times',{start:'18:00',end:'08:00'})).code,400);
+  assert.equal((await owner('work-times',{start:'08:00',end:'18:00'})).code,200);
+  assert.deepEqual((await cleaner('shifts')).times,{start:'08:00',end:'18:00'});
+  assert.deepEqual((await owner('shifts')).times,{start:'08:00',end:'18:00'});
+});
+
+test('occupancy counts units once, splits months and joins sheet nights into stays',async()=>{
+  const list = [{id:'max',resources:['a','b']},{id:'two',resources:['a']},{id:'studio',resources:['b']}];
+  const months = occupancy([
+    {room:'max',arrival:'2030-01-30',departure:'2030-02-02',source:'website'},
+    {room:'two',arrival:'2030-01-31',departure:'2030-02-01',source:'walk-in'},
+    {room:'studio',arrival:'2030-02-10',departure:'2030-02-11',source:'sheet',guest_name:'Ada'},
+    {room:'studio',arrival:'2030-02-11',departure:'2030-02-12',source:'sheet',guest_name:'ADA'},
+    {room:'gone',arrival:'2030-02-11',departure:'2030-02-12',source:'website'}],list,'2030-01-01','2030-03-01');
+  assert.deepEqual(months.map(m=>[m.month,m.used,m.capacity]),[['2030-01',4,62],['2030-02',4,56]]);
+  assert.deepEqual(months[0].sources,{website:{bookings:1,nights:2},'walk-in':{bookings:1,nights:0}});
+  assert.deepEqual(months[1].sources,{website:{bookings:0,nights:1},sheet:{bookings:1,nights:2}});
+  assert.equal((await manager('occupancy')).code,403);
+  assert.ok((await owner('occupancy')).months.some(m=>m.month===today.slice(0,7) && m.used>0));
+});

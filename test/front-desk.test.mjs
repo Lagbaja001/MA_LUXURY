@@ -107,10 +107,10 @@ test('walk-ins, the log book, working hours and paused staff', async t=>{
   assert.equal((await owner('walk-in',{guestName:'X',email:'cleaner@example.test',room:'plydon-hills',arrival:today,departure:day(1)})).status,409);
 
   // Staying longer moves the calendar; a clash does not.
-  assert.equal((await manager('walk-in-change',{id:ada.id,departure:day(6),total:'600000'})).status,200);
+  assert.equal((await manager('booking-change',{id:ada.id,departure:day(6),total:'600000'})).status,200);
   assert.equal(await taken('westmont',day(5)),true);
   assert.equal((await owner('walk-in',{guestName:'Eno',room:'westmont',arrival:day(9),departure:day(10)})).status,201);
-  assert.equal((await manager('walk-in-change',{id:ada.id,departure:day(9)})).status,409);
+  assert.equal((await manager('booking-change',{id:ada.id,departure:day(9)})).status,409);
 
   // Managers act on walk-ins only. One saved by mistake can be cancelled, which frees the dates.
   assert.equal((await manager('booking-action',{id:ada.id,action:'cancel'})).status,200);

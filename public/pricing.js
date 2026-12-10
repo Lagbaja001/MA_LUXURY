@@ -10,12 +10,29 @@ const inDecemberOffer = date => date >= promoStarts && date < promoEnds;
 
 export function decemberOffer(room, date) {
   if (!inDecemberOffer(date)) return null;
-  const current = nightlyRate(room,date);
-  const regular = nightlyRate(room,promoEnds);
+  const current = regularRate(room,date);
+  const regular = regularRate(room,promoEnds);
   return current && regular?.rateKobo > current.rateKobo ? {regular, ends:promoEnds, lastNight:shiftDate(promoEnds,-1)} : null;
 }
 
+// The offer on show for `date`: one the owner added in the admin, or the December offer.
+export function currentOffer(room, date) {
+  const rate = nightlyRate(room,date);
+  if (rate?.regularKobo) return {name:rate.label, regular:{rateKobo:rate.regularKobo}, lastNight:rate.offerEnds};
+  const december = decemberOffer(room,date);
+  return december ? {...december, name:'December offer', december:true} : null;
+}
+
+// The price of one night, after the best offer the owner has added for it.
 export function nightlyRate(room, date) {
+  const regular = regularRate(room,date);
+  const offer = regular && room.rates.offers?.filter(entry=>entry.from<=date && date<=entry.to)
+    .reduce((best,entry)=>entry.percent>(best?.percent ?? 0) ? entry : best,null);
+  return offer ? {label:offer.name, rateKobo:Math.round(regular.rateKobo*(100-offer.percent)/10000)*100,
+    regularKobo:regular.rateKobo, offerEnds:offer.to} : regular;
+}
+
+function regularRate(room, date) {
   const rates = room.rates;
   if (!rates) return null;
   if (isDecemberPeak(date) && rates.december) return {label:'December rate', rateKobo:rates.december*100};

@@ -1,4 +1,4 @@
-import {decemberOffer, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
+import {currentOffer, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
 import {bookingWhatsappNumber} from '/booking-phone.js';
 
 const main = document.querySelector('main');
@@ -13,7 +13,7 @@ const typeLabel = id => apartmentTypes.find(type => type.id === id)?.label ?? id
 async function api(path,data) {
   const result = await fetch('/api/'+path, data === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const body = await result.json();
-  if (!result.ok) throw new Error(body.error);
+  if (!result.ok) throw Object.assign(new Error(body.error),{blocked:body.blocked});
   return body;
 }
 function wire(id, handler) {
@@ -134,6 +134,10 @@ const icon = {
   down: svg('<path d="M6 9l6 6 6-6"/>'),
   in: svg('<path d="M10 4H5.5A1.5 1.5 0 004 5.5v13A1.5 1.5 0 005.5 20H10M14 8l4 4-4 4M18 12H8"/>'),
   book: svg('<path d="M5 4.5A1.5 1.5 0 016.5 3H19v15H6.5A1.5 1.5 0 005 19.5zM5 19.5A1.5 1.5 0 006.5 21H19v-3M9 7.5h6M9 11h4"/>'),
+  bell: svg('<path d="M6 16.5V11a6 6 0 1112 0v5.5l1.5 2h-15zM10 21h4"/>'),
+  tag: svg('<path d="M3.5 12.2V5A1.5 1.5 0 015 3.5h7.2l8.3 8.3a1.5 1.5 0 010 2.1l-6.6 6.6a1.5 1.5 0 01-2.1 0z"/><path d="M8 8v.01"/>'),
+  chart: svg('<path d="M4 20.5h16M6.5 17v-5M12 17V5M17.5 17V9"/>'),
+  ban: svg('<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>'),
   qr: svg('<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2"/>')
 };
 
@@ -157,12 +161,12 @@ function toast(message, error=false) {
   setTimeout(()=>{ item.dataset.leaving=''; setTimeout(()=>item.remove(),260); }, error ? 6000 : 3800);
 }
 const ownerNav = [
-  ['Operations',[['/owner','Today',icon.today],['/owner/bookings','Reservations',icon.calendar],['/owner/housekeeping','Cleaning',icon.clean],['/owner/reports','Reports',icon.report],['/owner/log','Log book',icon.book]]],
-  ['Money',[['/owner/finance','Finances',icon.money],['/owner/caution-fees','Caution fees',icon.shield]]],
-  ['Property',[['/owner/rooms','Rooms',icon.key],['/owner/partners','Partners',icon.building],['/owner/staff','Staff',icon.people]]]
+  ['Operations',[['/owner','Today',icon.today],['/owner/bookings','Reservations',icon.calendar],['/owner/rooms','Rooms',icon.key],['/owner/housekeeping','Cleaning',icon.clean],['/owner/requests','Requests',icon.bell],['/owner/reports','Reports',icon.report],['/owner/log','Log book',icon.book]]],
+  ['Money',[['/owner/finance','Finances',icon.money],['/owner/prices','Prices',icon.tag],['/owner/occupancy','Occupancy',icon.chart],['/owner/caution-fees','Caution fees',icon.shield]]],
+  ['People',[['/owner/staff','Staff',icon.people],['/owner/blocked','Blocked guests',icon.ban],['/owner/partners','Partners',icon.building]]]
 ];
 const staffNav = () => [
-  ...(isManager() ? [['Front desk',[['/staff/new-booking','New booking',icon.calendar]]]] : []),
+  ...(isManager() ? [['Front desk',[['/staff/new-booking','New booking',icon.calendar],['/staff/rooms','Rooms',icon.key],['/staff/requests','Requests',icon.bell]]]] : []),
   ['My work',[['/staff','Schedule',icon.clean],['/staff#file-report','Report an issue',icon.report],['/staff#staff-history','My reports',icon.check],['/staff/log','Log book',icon.book]]]
 ];
 const currentNav = href => href===path || (path==='/owner/new-booking' && href==='/owner/bookings');
@@ -197,10 +201,10 @@ const rateDay = iso => dayMonth.format(new Date(iso));
 const rateRange = (from,to) => from.slice(0,7)===to.slice(0,7)
   ? `${Number(from.slice(8))}–${rateDay(to)}` : `${rateDay(from)} – ${rateDay(to)}`;
 const priceNow = (current, comparison, label='Previous rate') => `${comparison ? `<s class="rate-was"><span class="visually-hidden">${esc(label)} </span>${esc(naira(comparison.rateKobo))}</s> ` : ''}<strong>${comparison ? '<span class="visually-hidden">Current rate </span>' : ''}${esc(naira(current.rateKobo))}</strong> <span>/ night</span>`;
-const promoNote = offer => `<small class="rate-note rate-offer">December offer through ${esc(rateDay(offer.lastNight))}</small>`;
+const promoNote = offer => `<small class="rate-note rate-offer">${esc(offer.name)} through ${esc(rateDay(offer.lastNight))}</small>`;
 function displayRate(room) {
   const {current, previous, next} = rateChanges(room,today);
-  const offer = decemberOffer(room,today);
+  const offer = currentOffer(room,today);
   const comparison = offer?.regular ?? (previous?.rateKobo > current?.rateKobo ? previous : null);
   return {current, comparison, previous, next, offer};
 }
@@ -209,7 +213,7 @@ function listingRate(room, showNext=true) {
   const {current, comparison, previous, next, offer} = displayRate(room);
   if (!current) return '<div class="listing-rate"><span>Rates on request</span></div>';
   return `<div class="listing-rate">
-    <p class="rate-now">${priceNow(current,comparison,offer ? 'Regular December rate from 16 December' : undefined)}</p>
+    <p class="rate-now">${priceNow(current,comparison,offer ? offer.december ? 'Regular December rate from 16 December' : 'Price without the offer' : undefined)}</p>
     ${offer ? promoNote(offer) : previous ? `<small class="rate-note">${esc(current.label)} since ${esc(rateDay(previous.since))}</small>` : ''}
     ${showNext && !offer ? upcomingChip(next) : ''}</div>`;
 }
@@ -229,7 +233,7 @@ function rateCalendar(room) {
     <ol>${periods.map((period,i)=>`<li${i===0?' data-now':''}>
       <span class="rate-when">${esc(when(period,i))}</span>
       <strong>${esc(naira(period.rateKobo))}</strong>
-      <span class="rate-kind">${period.label==='December offer' ? 'December offer' : period.label==='December rate' ? 'Regular December rate' : i===0 ? 'Today’s price' : 'per night'}</span></li>`).join('')}</ol>
+      <span class="rate-kind">${period.label==='December offer' || period.regularKobo ? esc(period.label) : period.label==='December rate' ? 'Regular December rate' : i===0 ? 'Today’s price' : 'per night'}</span></li>`).join('')}</ol>
     <p class="rate-foot">Prices are per night. A stay across dates is priced night by night.</p></section>`;
 }
 function stayQuote(room,arrival,departure) {
@@ -1108,7 +1112,7 @@ function panelRate(room, compact=false) {
   if (room.retired) return '';
   const {current, comparison, next, offer} = displayRate(room);
   if (!current) return '';
-  return `<div class="panel-rate"><p>${priceNow(current,comparison,offer ? 'Regular December rate from 16 December' : undefined)}</p>${compact ? '' : offer ? promoNote(offer) : upcomingChip(next)}</div>`;
+  return `<div class="panel-rate"><p>${priceNow(current,comparison,offer ? offer.december ? 'Regular December rate from 16 December' : 'Price without the offer' : undefined)}</p>${compact ? '' : offer ? promoNote(offer) : upcomingChip(next)}</div>`;
 }
 function wireBookBar() {
   const bar = document.getElementById('mobile-book-bar');
@@ -1166,7 +1170,7 @@ const holdLabel = value => {
   const sameDay = holdDay.format(date)===holdDay.format(new Date());
   return holdTime.format(date).replace(' am',' a.m.').replace(' pm',' p.m.')+(sameDay ? ' today' : ', '+holdDay.format(date));
 };
-const statusLabel = b => b.expired_at ? 'Expired · unpaid' : bookingLabels[b.status];
+const statusLabel = b => b.no_show_at ? 'No-show' : b.expired_at ? 'Expired · unpaid' : bookingLabels[b.status];
 const feeLabels = {held:'Held',refund_due:'Refund approved',withheld:'Withheld',refunded:'Refunded'};
 const naira = amount => new Intl.NumberFormat('en-NG',{style:'currency',currency:'NGN',minimumFractionDigits:amount%100?2:0,maximumFractionDigits:2}).format(amount/100);
 const bookingReference = id => 'MA-'+id.replaceAll('-','').slice(0,12).toUpperCase();
@@ -1286,6 +1290,7 @@ async function account() {
   }
   main.innerHTML = `<section class="frame guest-page">
     <div class="guest-head"><div><h1>My stays</h1><p class="guest-email">${emailHtml(user.email)}</p></div>${form('logout','','Sign out')}</div>
+    ${data.confirmEmail ? confirmBanner() : ''}
     ${paymentConfirmed ? '<div class="banner" role="status">'+icon.check+'<div><strong>Payment received. Your booking is confirmed.</strong><p>Thank you. You’ll find the details below.</p></div></div>' : paymentBanner}
     ${request ? `<div class="banner" role="status">${icon.check}<div><strong>Booking request received</strong><p>Reference ${esc(bookingReference(request.id))}. ${request.status==='pending' && request.hold_until ? `Your dates are held until ${esc(holdLabel(request.hold_until))}. Pay below before then to confirm.` : 'Full payment confirms your booking.'}</p></div></div>` : ''}
     ${statStrip([['Total spent',naira(spend.summary.net_kobo)],['Completed stays',spend.summary.completed],['Loyalty tier',spend.summary.tier]])}
@@ -1298,6 +1303,7 @@ async function account() {
   </section>`;
   wireLogout();
   wirePayButtons();
+  wireConfirmBanner();
 }
 /* ── Room services: one central QR code in every apartment ── */
 let servicesStay = '';
@@ -1319,7 +1325,7 @@ async function services(preferRoom='', feedback='') {
         ${form('svc-auth',input('Email address','email','email','autocomplete="email" inputmode="email" autocapitalize="off"')+input('Password','password','password','minlength="12" maxlength="128" autocomplete="current-password"'),'Sign in')}
         <a class="forgot-link" href="/forgot?from=services">Forgot password?</a>
         <ul class="svc-roles">
-          <li>${icon.key}<div><strong>Guests</strong><span>Extend your stay or report an issue in your apartment.</span></div></li>
+          <li>${icon.key}<div><strong>Guests</strong><span>Ask for towels or a taxi, extend your stay, or report an issue.</span></div></li>
           <li>${icon.clean}<div><strong>Staff</strong><span>Cleaning schedule, clock in and out, and damage reports.</span></div></li>
         </ul>
       </section>
@@ -1355,7 +1361,8 @@ async function services(preferRoom='', feedback='') {
   const room = roomFor(stay.room);
   const name = stay.roomName ?? roomName(stay.room);
   const mine = data.reports.filter(r=>r.room===stay.room);
-  const extension = await api('extend?id='+encodeURIComponent(stay.id)).catch(()=>null);
+  const [extension,asked] = await Promise.all([api('extend?id='+encodeURIComponent(stay.id)).catch(()=>null),api('guest-requests')]);
+  const requests = asked.requests.filter(item=>item.booking===stay.id);
   const firstCheckout = addDays(stay.departure,1);
   const extendFields = extension?.maxDeparture
     ? form('extend',input('New checkout','departure','date',`min="${esc(firstCheckout)}" max="${esc(extension.maxDeparture)}" value="${esc(firstCheckout)}"`)+
@@ -1366,6 +1373,9 @@ async function services(preferRoom='', feedback='') {
     ${active.length>1 ? `<div class="segmented room-switch" role="group" aria-label="Your apartments">${active.map(b=>`<button type="button" data-stay="${esc(b.id)}" aria-pressed="${b.id===stay.id}">${esc(b.roomName ?? roomName(b.room))}</button>`).join('')}</div>` : ''}
     <div class="room-stay"><div><span>Your stay</span><strong>${esc(dayMonth.format(new Date(stay.arrival)))} – ${esc(dayMonth.format(new Date(stay.departure)))}</strong><small>${plural(nightsBetween(stay.arrival,stay.departure),'night')}</small></div><div><span>Checkout</span><strong>${esc(shortDate.format(new Date(stay.departure)))}</strong><small>By 11 a.m.</small></div></div>
     ${amountDue(stay) ? `<section class="panel extension-due">${panelHead('Pay for your extra nights')}${extensionNote(stay)}${payButton(stay)}</section>` : ''}
+    <section class="panel">${panelHead('Ask for something')}${form('guest-request',requestFields(asked.kinds),'Send request')}
+      ${requests.length ? `<h3 class="sub-head">Your requests</h3><ul class="list room-reports" id="guest-requests">${requests.map(item=>`<li><div class="reservation-row"><strong>${esc(item.kind)}</strong><span class="report-status" data-status="${item.status==='done'?'Resolved':'Open'}">${item.status==='done' ? 'Done' : item.status==='cancelled' ? 'Cancelled' : item.given ? 'Someone is on it' : 'Sent'}</span></div>
+        <p>${esc([item.details,neededLabel(item.needed_at)].filter(Boolean).join(' · '))}</p>${item.status==='open' ? `<button type="button" class="text-button" data-request="${esc(item.id)}" data-action="cancel">Cancel request</button>` : ''}</li>`).join('')}</ul>` : ''}</section>
     <section class="panel">${panelHead('Extend your stay')}${extension?.maxDeparture ? '<p class="panel-note">Choose an available checkout date and pay online for the extra nights.</p>' : ''}${extendFields}</section>
     <section class="panel">${panelHead('Report an issue')}<p class="panel-note">Something not working in ${esc(name)}? It goes straight to management.</p>${form('report',reportFields('guest'),'Send report')}
       ${mine.length ? `<h3 class="sub-head">Your reports</h3><ul class="list room-reports">${mine.map(r=>`<li><div class="reservation-row"><strong>${esc(r.category)}</strong><span class="report-status" data-status="${esc(r.status)}">${esc(r.status)}</span></div><p>${esc(r.details)}</p></li>`).join('')}</ul>` : ''}</section>
@@ -1391,11 +1401,13 @@ async function services(preferRoom='', feedback='') {
     try { location.href = (await api('pay',{booking:stay.id})).url; }
     catch (error) { await services(preferRoom); toast(error.message, true); }
   });
+  wire('guest-request',async values=>{ await api('guest-requests',{...values,booking:stay.id}); await services(preferRoom,'Request sent.'); });
+  if (requests.length) wireRequests(document.getElementById('guest-requests'),text=>services(preferRoom,text));
   wire('report', async values => { await api('reports',{...values,room:stay.room}); await services(preferRoom,'Report sent to management.'); });
   toast(feedback);
 }
 function turnoverStatus(task) {
-  if (task.outcome==='ready') return 'Ready';
+  if (task.outcome==='ready' || task.ready_at) return 'Ready';
   if (task.outcome==='damage') return 'Damage found';
   if (task.cleaning_status==='in_progress') return 'Cleaning';
   if (task.cleaning_status==='scheduled') return 'Assigned';
@@ -1453,7 +1465,8 @@ function wireCleaningActions(assignments,owner,refresh) {
 }
 
 async function staff(feedback='') {
-  const [data,schedule,hours] = await Promise.all([api('dashboard'),api('cleaning'),api('shifts')]);
+  const [data,schedule,hours,asked] = await Promise.all([api('dashboard'),api('cleaning'),api('shifts'),api('guest-requests')]);
+  const mine = asked.requests.filter(item=>item.status==='open' && (!isManager() || item.staff===user.id));
   today = schedule.today;
   const upcoming = schedule.assignments.filter(shift=>shift.status==='in_progress' || (shift.status==='scheduled' && shift.work_date>=schedule.today));
   const history = schedule.assignments.filter(shift=>!upcoming.includes(shift)).reverse();
@@ -1461,6 +1474,7 @@ async function staff(feedback='') {
   const later = upcoming.filter(shift=>!now.includes(shift));
   main.innerHTML = appShell({nav:staffNav(), role:'Staff', title:'Cleaning schedule', actions:isManager() ? newBookingButton() : '', detail:esc(fullDateLabel.format(new Date(schedule.today)))+' · Lagos time', content:`
       ${dayPanel(hours)}
+      ${mine.length ? `<section class="panel" id="my-requests">${panelHead('Guest requests for you',`<span class="panel-count">${mine.length}</span>`)}<ul class="rows request-rows">${mine.map(item=>requestRow(item)).join('')}</ul></section>` : ''}
       <section id="staff-schedule" class="panel">${panelHead('Today',`<span class="panel-count">${now.length}</span>`)}
         ${cleaningList(now,false,'Nothing scheduled for today.')}
         ${later.length ? `<h3 class="sub-head">Coming up <span>${later.length}</span></h3>${cleaningList(later)}` : ''}
@@ -1476,6 +1490,7 @@ async function staff(feedback='') {
   report.elements.room.onchange = ()=>{
     if (report.elements.room.value==='property-surroundings') report.elements.category.value='Environment';
   };
+  if (mine.length) wireRequests(document.getElementById('my-requests'),staff);
   wire('shift-start',async()=>{ await api('shifts',{action:'start'}); await staff('You’re at work. Have a good day.'); });
   wire('shift-finish',async values=>{ await api('shifts',{...values,action:'finish'}); await staff('Work finished. Your hours are saved.'); });
   if (location.hash && !staff.scrolled) { staff.scrolled = true; main.querySelector(location.hash.replace(/[^#\w-]/g,''))?.scrollIntoView({block:'start'}); }
@@ -1538,7 +1553,7 @@ async function loadOwnerBookings() {
     if (!guests.has(guest.booking)) guests.set(guest.booking,[]);
     guests.get(guest.booking).push(guest);
   }
-  const all = data.bookings.map(booking=>({...booking,additionalGuests:guests.get(booking.id) ?? []}));
+  const all = data.bookings.map(booking=>({...booking,additionalGuests:guests.get(booking.id) ?? [],notes:data.notes.filter(entry=>entry.booking===booking.id)}));
   return {...data, all, stays:all.filter(b=>b.status!=='blocked'), blocks:all.filter(b=>b.status==='blocked')};
 }
 function ownerPrimary(b) {
@@ -1549,23 +1564,28 @@ function ownerPrimary(b) {
   if (b.status==='blocked') return `<button type="button" class="outline ${small}" data-booking-id="${esc(b.id)}" data-booking-action="remove-block">Remove block</button>`;
   return '';
 }
-const walkInDue = b => b.walk_in && b.status!=='cancelled' && b.quoted_kobo ? Math.max(0,b.quoted_kobo-(b.paid_kobo ?? 0)) : 0;
+const balanceDue = b => (b.walk_in ? b.status!=='cancelled' : ['confirmed','checked_in'].includes(b.status)) && b.quoted_kobo ? Math.max(0,b.quoted_kobo-(b.paid_kobo ?? 0)) : 0;
 function ownerMore(b) {
   if (b.status==='blocked') return '';
   const facts = [
     ['Reference', bookingReference(b.id)],
     b.walk_in ? ['Added by', b.recorded_by] : ['Booked by', b.email],
-    b.walk_in && b.phone && ['Phone', '+'+b.phone],
+    (b.phone ?? b.whatsapp) && ['Phone', '+'+(b.phone ?? b.whatsapp)],
     b.walk_in && b.email && ['Email', b.email],
-    b.walk_in && ['Paid', naira(b.paid_kobo ?? 0)],
+    ['Paid', naira(b.paid_kobo ?? 0)],
     b.walk_in && b.note && ['Note', b.note],
     b.guest_name && !b.walk_in && ['Staying guest', b.guest_name+(b.booked_for==='someone_else' ? ' (booked for them)' : '')],
     b.quoted_kobo && ['Priced', b.priced_through===b.departure ? naira(b.quoted_kobo)+' for the full stay' : naira(b.quoted_kobo)+' through '+dateLabel.format(new Date(b.priced_through))]
   ].filter(Boolean);
   const cancel = ['pending','confirmed'].includes(b.status) || (b.walk_in && b.status==='checked_in')
     ? `<button type="button" class="outline small danger" data-booking-id="${esc(b.id)}" data-booking-action="cancel">Cancel booking</button>` : '';
-  return `<dl class="row-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
-    ${identityControls(b)}${walkInChange(b)}${cancel || walkInDue(b) ? `<div class="row-danger">${walkInDue(b) && user.role==='owner' ? `<a class="button outline small" href="${esc(financeLink({customer:b.account,booking:b.id}))}">Record payment</a>` : ''}${cancel}</div>` : ''}`;
+  const noShow = b.status==='confirmed' && b.arrival<=today ? `<button type="button" class="outline small" data-booking-id="${esc(b.id)}" data-booking-action="no-show">Guest didn’t come</button>`
+    : b.no_show_at && b.departure>today ? `<button type="button" class="outline small" data-booking-id="${esc(b.id)}" data-booking-action="undo-no-show">Undo no-show</button>` : '';
+  const block = user.role==='owner' && b.guest_name && !b.blocked?.sure ? `<a class="button outline small" href="/owner/blocked?${esc(new URLSearchParams(Object.entries({name:b.guest_name,phone:b.phone ?? b.whatsapp,email:b.email}).filter(([,value])=>value)))}">Block guest</a>` : '';
+  const pay = balanceDue(b) && user.role==='owner' ? `<a class="button outline small" href="${esc(financeLink({customer:b.account,booking:b.id}))}">Record payment</a>` : '';
+  const notes = (b.notes ?? []).map(entry=>`<p class="stay-log"><span class="log-kind" data-kind="${entry.kind}">${logKinds[entry.kind]}</span>${esc(entry.details)} <small>${esc(clockLabel.format(new Date(entry.created)))}</small></p>`).join('');
+  return `${b.blocked ? `<p class="blocked-note">${icon.ban}<span><strong>${b.blocked.sure ? 'This guest is blocked' : 'A blocked guest has this name'}</strong> ${esc(b.blocked.reason)}</span></p>` : ''}<dl class="row-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+    ${notes}${identityControls(b)}${bookingChange(b)}${pay || noShow || block || cancel ? `<div class="row-danger">${pay}${noShow}${cancel}${block}</div>` : ''}`;
 }
 function bookingRow(b, groups='') {
   const name = b.roomName ?? roomName(b.room);
@@ -1573,9 +1593,9 @@ function bookingRow(b, groups='') {
   const more = ownerMore(b);
   const search = [name,b.email,b.guest_name,bookingReference(b.id),b.reason,b.phone,b.walk_in && 'walk-in'].filter(Boolean).join(' ').toLowerCase();
   return `<li class="row" data-groups="${groups}" data-search="${esc(search)}">
-    <div class="row-main"><strong>${esc(name)}${b.walk_in ? ' <span class="tag">Walk-in</span>' : ''}</strong><span class="row-sub">${block ? esc(b.reason) : esc(b.guest_name ?? b.email)}</span></div>
+    <div class="row-main"><strong>${esc(name)}${b.walk_in ? ' <span class="tag">Walk-in</span>' : ''}${b.blocked ? ` <span class="tag tag-warn">${b.blocked.sure ? 'Blocked guest' : 'Check name'}</span>` : ''}</strong><span class="row-sub">${block ? esc(b.reason) : esc(b.guest_name ?? b.email)}</span></div>
     <div class="row-dates"><span>${stayRange(b)}</span><small>${nightLabel(nightsBetween(b.arrival,b.departure))}${b.guest_count?' · '+guestLabel(b.guest_count):''}</small></div>
-    <div class="row-amount">${b.quoted_kobo ? `<span>${esc(naira(b.quoted_kobo))}</span><small>${walkInDue(b) ? esc(naira(walkInDue(b)))+' to pay' : b.priced_through===b.departure?'Stay total':'Partly priced'}</small>` : (block ? '' : '<small>No quote</small>')}</div>
+    <div class="row-amount">${b.quoted_kobo ? `<span>${esc(naira(b.quoted_kobo))}</span><small>${balanceDue(b) ? esc(naira(balanceDue(b)))+' to pay' : b.priced_through===b.departure?'Stay total':'Partly priced'}</small>` : (block ? '' : '<small>No quote</small>')}</div>
     <div class="row-status"><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span>${b.status==='pending' && b.hold_until ? `<small>Held until ${esc(holdLabel(b.hold_until))}</small>` : ''}</div>
     <div class="row-actions">${ownerPrimary(b)}${more ? `<button type="button" class="icon-button row-toggle" aria-expanded="false" aria-label="Details for ${esc(name)}, ${esc(stayRange(b))}">${icon.down}</button>` : ''}</div>
     ${more ? `<div class="row-more" hidden>${more}</div>` : ''}
@@ -1588,7 +1608,7 @@ function bookingRows(list, empty, groupsFor, head=['Apartment and guest','Dates'
     <ul class="rows">${list.map(b=>bookingRow(b,groupsFor?.(b) ?? '')).join('')}</ul></div>`;
 }
 function wireBookingActions(root, refresh) {
-  wireWalkInChanges(root,refresh);
+  wireBookingChanges(root,refresh);
   let busy = false;
   root.addEventListener('click',async event=>{
     const toggle = event.target.closest('.row-toggle');
@@ -1625,12 +1645,13 @@ function wireBookingActions(root, refresh) {
     if (!button || busy) return;
     const {bookingAction, bookingId} = button.dataset;
     if (bookingAction==='cancel' && !confirm('Cancel this booking and release its dates?')) return;
+    if (bookingAction==='no-show' && !confirm('Mark this guest as a no-show? The dates open up for other customers. You can undo it if the guest turns up and the dates are still free.')) return;
     if (bookingAction==='remove-block' && !confirm('Remove this repair block and release its dates?')) return;
     busy = true;
     button.disabled = true;
     try {
       const result = await api('booking-action',{id:bookingId,action:bookingAction});
-      await refresh(bookingAction==='remove-block' ? 'Repair block removed.' : 'Booking updated · '+bookingLabels[result.status]);
+      await refresh(bookingAction==='remove-block' ? 'Repair block removed.' : result.noShow ? 'Marked as a no-show. The dates are free again.' : 'Booking updated · '+bookingLabels[result.status]);
     } catch (error) {
       toast(error.message,true);
     } finally {
@@ -1705,6 +1726,7 @@ async function owner(feedback='') {
   const unassigned = cleaning?.turnovers.filter(task=>!task.assignment) ?? [];
   const feeDecisions = fees?.fees.filter(f=>(f.feeStatus==='held' && ['checked_out','cancelled'].includes(f.status)) || f.feeStatus==='refund_due') ?? [];
   const openReports = data.reports.filter(r=>r.status==='Open');
+  const blocked = data.stays.filter(b=>b.blocked && ['pending','confirmed','checked_in'].includes(b.status));
   const attention = [
     [pending.length, plural(pending.length,'booking')+' awaiting payment', '/owner/bookings?view=pending'],
     [toCheckIn.length, plural(toCheckIn.length,'guest')+' to check in', '#moves'],
@@ -1712,6 +1734,8 @@ async function owner(feedback='') {
     [unassigned.length, plural(unassigned.length,'checkout clean')+' to assign', '/owner/housekeeping'],
     [feeDecisions.length, plural(feeDecisions.length,'caution fee')+' to settle', '/owner/caution-fees'],
     [openReports.length, plural(openReports.length,'open report'), '/owner/reports'],
+    [data.requests, plural(data.requests,'guest request')+' to give out', '/owner/requests'],
+    [blocked.length, plural(blocked.length,'booking')+' from a blocked guest or name', `/owner/bookings?view=all&q=${encodeURIComponent(bookingReference(blocked[0]?.id ?? '').toLowerCase())}`],
     [data.incidents, plural(data.incidents,'incident')+' logged since yesterday', '/owner/log?view=incidents']
   ].filter(([count])=>count>0);
   main.innerHTML = ownerShell('Today',`
@@ -1963,6 +1987,7 @@ async function newBooking(saved) {
   form.addEventListener('input',event=>{
     if (event.target.name==='total') typedPrice = Boolean(event.target.value) && koboIn(event.target.value)!==quote()?.totalKobo;
     if (['total','paid'].includes(event.target.name)) drawPrice();
+    if (['guestName','phone','email'].includes(event.target.name)) { const submit = form.querySelector('.desk-slip [type=submit]'); delete submit.dataset.anyway; submit.textContent = 'Save booking'; }
     if (event.target.name==='guestName') slip.querySelector('p').textContent = event.target.value.trim() || 'Guest name';
   });
   fields.total.addEventListener('blur',()=>{ if (!fields.total.value) { typedPrice = false; drawPrice(); } });
@@ -1994,9 +2019,13 @@ async function newBooking(saved) {
     if (values.total && !total) throw Error('Check the price for the stay.');
     if (values.settled!=='none' && !total) throw Error('Enter the price for the stay.');
     if (values.settled==='part' && !koboIn(values.paid)) throw Error('Enter how much the guest has paid.');
-    const result = await api('walk-in',{...values,arrival,departure,total:plainAmount(values.total),
+    const submit = form.querySelector('.desk-slip [type=submit]');
+    const result = await api('walk-in',{...values,allowBlocked:submit.dataset.anyway ? 'yes' : 'no',arrival,departure,total:plainAmount(values.total),
       paid:values.settled==='full' ? plainAmount(values.total) : values.settled==='part' ? plainAmount(values.paid) : '',
-      arrived:arrival<=today && fields.arrived.checked ? 'yes' : 'no'});
+      arrived:arrival<=today && fields.arrived.checked ? 'yes' : 'no'}).catch(error=>{
+      if (error.blocked) { submit.textContent = 'Book them anyway'; submit.dataset.anyway = '1'; }
+      throw error;
+    });
     await newBooking({...result,name:values.guestName.trim(),room:room().name,roomId:room().id,arrival,departure});
     scrollTo({top:0});
   });
@@ -2009,37 +2038,71 @@ function savedBooking(b) {
     <p>${stayRange(b)}, ${nightLabel(nightsBetween(b.arrival,b.departure))}${b.status==='checked_in' ? '. Checked in' : ''}${due>0 ? `. ${esc(naira(due))} left to pay` : b.paid ? '. Paid in full' : ''}. These dates now show as booked on the website.${b.receipt ? ` Receipt emailed to ${esc(b.receipt)}.` : ''}${b.whatsapp ? ` Receipt sent on WhatsApp to +${esc(b.whatsapp)}.` : ''}</p>
     <p class="banner-links"><a href="/apartment/${esc(b.roomId)}" target="_blank" rel="noopener">See the customer calendar</a>${user.role==='owner' ? ` <a href="${esc(financeLink({customer:b.account,booking:b.id}))}">Payments and receipts</a>` : ''}</p></div></section>`;
 }
-// In the details of a walk-in: change the checkout date or the agreed price.
-function walkInChange(b) {
-  if (!b.walk_in || !['confirmed','checked_in'].includes(b.status)) return '';
-  return `<details class="walk-in-change"><summary>Change checkout or price</summary>
-    <form class="form" data-walk-in="${esc(b.id)}" data-room="${esc(b.room)}" data-arrival="${esc(b.arrival)}" data-departure="${esc(b.departure)}">
-      <div class="fields">${input('Checkout','departure','date',`min="${addDays(b.arrival,1)>today ? addDays(b.arrival,1) : today}" max="${addDays(b.arrival,90)}" value="${esc(b.departure)}"`)}
-      <label>Stay price (₦)<input name="total" data-amount inputmode="decimal" value="${b.quoted_kobo ? amountText(b.quoted_kobo) : ''}"></label></div>
+// In the details of a booking: other dates, another apartment or another price. Managers see it on walk-ins only.
+function bookingChange(b) {
+  if (!['confirmed','checked_in'].includes(b.status) || !(b.walk_in || user.role==='owner')) return '';
+  const list = rooms.some(room=>room.id===b.room) ? rooms : [{id:b.room,name:b.roomName ?? roomName(b.room)},...rooms];
+  const here = b.status==='checked_in';
+  return `<details class="walk-in-change"><summary>Change dates, apartment or price</summary>
+    <form class="form" data-change="${esc(b.id)}" data-room="${esc(b.room)}" data-arrival="${esc(b.arrival)}" data-departure="${esc(b.departure)}">
+      <label>Apartment<select name="room">${list.map(room=>`<option value="${esc(room.id)}" ${room.id===b.room?'selected':''}>${esc(room.name)}</option>`).join('')}</select></label>
+      <div class="fields"><label>Check-in<input name="arrival" type="date" required value="${esc(b.arrival)}" min="${b.walk_in ? addDays(today,-14) : b.arrival<today ? b.arrival : today}" ${here?'disabled':''}></label>
+        <label>Checkout<input name="departure" type="date" required value="${esc(b.departure)}" min="${addDays(b.arrival,1)>today ? addDays(b.arrival,1) : today}"></label></div>
+      <label>Stay price (₦)<input name="total" data-amount inputmode="decimal" value="${b.quoted_kobo ? amountText(b.quoted_kobo) : ''}"></label>
+      <p class="change-hint muted" aria-live="polite"></p>
+      ${b.email ? '<label class="payment-checkbox"><input type="checkbox" name="notify" value="yes" checked><span>Email the new details to the guest</span></label>' : ''}
       <button class="small">Save changes</button>${note}</form></details>`;
 }
-function wireWalkInChanges(root, refresh) {
+function wireBookingChanges(root, refresh) {
   wireAmounts(root);
-  root.addEventListener('change',event=>{
-    const form = event.target.closest('form[data-walk-in]');
-    if (!form || event.target.name!=='departure' || !roomFor(form.dataset.room)) return;
-    const price = day => day ? quoteBooking(roomFor(form.dataset.room),form.dataset.arrival,day)?.totalKobo : null;
-    // Follows the website price unless a different price was agreed.
-    if (koboIn(form.elements.total.value)===price(form.dataset.departure) && price(event.target.value)) {
-      form.elements.total.value = amountText(price(event.target.value));
-      form.dataset.departure = event.target.value;
+  const priceFor = form => {
+    const room = roomFor(form.elements.room.value), arrival = form.elements.arrival.value, departure = form.elements.departure.value;
+    return room && validDate(arrival) && validDate(departure) ? quoteBooking(room,arrival,departure)?.totalKobo ?? null : null;
+  };
+  const hint = form => {
+    const price = priceFor(form), box = form.querySelector('.change-hint');
+    const days = nightsBetween(form.elements.arrival.value,form.elements.departure.value);
+    box.innerHTML = !price ? '' : koboIn(form.elements.total.value)===price ? `Website price for ${nightLabel(days)}.`
+      : `Website price for ${nightLabel(days)}: ${esc(naira(price))} <button type="button" class="text-button" data-use-price="${price}">Use this price</button>`;
+  };
+  root.addEventListener('toggle',event=>{
+    const form = event.target.querySelector?.(':scope > form[data-change]');
+    if (form && event.target.open) { form.dataset.price = priceFor(form) ?? ''; hint(form); }
+  },true);
+  root.addEventListener('click',event=>{
+    const use = event.target.closest('[data-use-price]');
+    if (!use) return;
+    const form = use.closest('form');
+    form.elements.total.value = amountText(Number(use.dataset.usePrice));
+    hint(form);
+  });
+  root.addEventListener('input',event=>{
+    const form = event.target.closest('form[data-change]');
+    if (!form) return;
+    if (event.target.name==='arrival' && validDate(event.target.value)) {
+      const {departure} = form.elements, length = nightsBetween(form.dataset.arrival,form.dataset.departure);
+      if (departure.value===form.dataset.departure || departure.value<=event.target.value) departure.value = addDays(event.target.value,length);   // the stay keeps its length
+      departure.min = addDays(event.target.value,1);
     }
+    if (event.target.name!=='total') {
+      // Follows the website price unless a different price was agreed.
+      const price = priceFor(form);
+      if (price && String(koboIn(form.elements.total.value))===form.dataset.price) form.elements.total.value = amountText(price);
+      form.dataset.price = price ?? '';
+    }
+    hint(form);
   });
   root.addEventListener('submit',async event=>{
-    const form = event.target.closest('form[data-walk-in]');
+    const form = event.target.closest('form[data-change]');
     if (!form) return;
     event.preventDefault();
-    const button = form.querySelector('button'), notice = form.querySelector('.notice');
+    const button = form.querySelector('button:not([type])'), notice = form.querySelector('.notice');
     button.disabled = true;
     notice.textContent = '';
     try {
-      await api('walk-in-change',{id:form.dataset.walkIn,departure:form.elements.departure.value,total:plainAmount(form.elements.total.value)});
-      await refresh('Booking changed.');
+      const {emailed} = await api('booking-change',{id:form.dataset.change,room:form.elements.room.value,arrival:form.elements.arrival.value,departure:form.elements.departure.value,
+        total:plainAmount(form.elements.total.value),notify:form.elements.notify?.checked ? 'yes' : 'no'});
+      await refresh(`Booking changed.${emailed ? ` ${emailed} has been emailed.` : ''}`);
     } catch (error) { notice.setAttribute('data-error',''); notice.textContent = error.message; button.disabled = false; }
   });
 }
@@ -2053,13 +2116,14 @@ async function logBook(feedback='') {
   for (const entry of data.entries) { const key = groupOf(entry).split(' ')[1]; counts[key] = (counts[key] ?? 0)+1; }
   const time = new Intl.DateTimeFormat('en-GB',{hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Africa/Lagos'});
   const dayOf = new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'Africa/Lagos'});
-  const author = entry => entry.role==='owner' ? 'Owner' : entry.email;
+  const author = entry => entry.role==='owner' ? 'Owner' : entry.role==='guest' ? 'Guest' : entry.email;
   main.innerHTML = deskShell('Log book',`
     <div class="log-grid">
       <section class="panel" id="log-write">${panelHead('Write an entry')}${form('log-entry',`
         <div class="choice" role="radiogroup" aria-label="Kind of entry">${['note','incident','emergency'].map((kind,i)=>`<label><input type="radio" name="kind" value="${kind}" ${i?'':'checked'}><span>${logKinds[kind]}</span></label>`).join('')}</div>
         <label>What happened?<textarea name="details" required maxlength="2000" rows="5"></textarea></label>
-        <label><span>Apartment <span class="muted">(optional)</span></span><select name="room"><option value="">The whole property</option>${options(data.partnerRooms)}</select></label>`,'Add to log book')}
+        <label><span>Apartment <span class="muted">(optional)</span></span><select name="room"><option value="">The whole property</option>${options(data.partnerRooms)}</select></label>
+        ${data.everything ? '<label id="log-stay" hidden>Guest’s stay<select name="stay"></select></label>' : ''}`,'Add to log book')}
         <p class="muted log-rule">Entries can’t be changed or deleted, and each one shows who wrote it and when.</p></section>
       <section class="panel filtered-panel">
         <div class="toolbar">${filterTabs(data.everything ? [['all','All'],['notes','Notes'],['incidents','Incidents'],['actions','Actions']] : [['all','All'],['notes','Notes'],['incidents','Incidents']],counts)}${searchBox('Search the log book')}</div>
@@ -2067,13 +2131,21 @@ async function logBook(feedback='') {
           const when = new Date(entry.created), place = entry.room ? entry.roomName ?? roomName(entry.room) : '';
           return `<li class="row" data-kind="${entry.kind}" data-groups="${groupOf(entry)}" data-search="${esc([entry.details,place,author(entry),logKinds[entry.kind]].join(' ').toLowerCase())}">
             <time datetime="${esc(entry.created)}"><strong>${time.format(when)}</strong><small>${dayOf.format(when)}</small></time>
-            <div class="log-entry"><p>${esc(entry.details)}</p><small>${entry.kind==='activity' ? '' : `<span class="log-kind" data-kind="${entry.kind}">${logKinds[entry.kind]}</span>`}${[place,author(entry)].filter(Boolean).map(esc).join(' · ')}</small></div></li>`;
+            <div class="log-entry"><p>${esc(entry.details)}</p><small>${entry.kind==='activity' ? '' : `<span class="log-kind" data-kind="${entry.kind}">${logKinds[entry.kind]}</span>`}${[place,entry.kind!=='activity' && entry.guest && `${entry.guest}’s stay`,author(entry)].filter(Boolean).map(esc).join(' · ')}</small></div></li>`;
         }).join('')}</ul>` : emptyState(data.everything ? 'Nothing logged yet. Check-ins, payments and changes are added here automatically.' : 'You haven’t written anything yet.')}
         <p class="filter-empty" id="log-empty" hidden>Nothing here.</p>
       </section>
-    </div>`,{detail:data.everything ? 'Notes and incidents from the team, and every check-in, payment and change.' : 'Write down anything the manager should know.'});
+    </div>`,{detail:data.everything ? 'Notes and incidents from the team, and every sign-in, booking, payment and change.' : 'Write down anything the manager should know.'});
   wireLogout();
   wireFilter(main.querySelector('.filtered-panel'),params.get('view') ?? 'all','log-empty');
+  const logForm = document.getElementById('log-entry'), stayField = document.getElementById('log-stay');
+  if (stayField) logForm.elements.room.onchange = ()=>{
+    const stays = data.stays.filter(stay=>stay.rooms.includes(logForm.elements.room.value));
+    stayField.hidden = !stays.length;
+    stayField.querySelector('select').innerHTML = stays.map(stay=>`<option value="${esc(stay.id)}">${esc(stay.guest ?? 'Guest')}, ${dayMonth.format(new Date(stay.arrival))} to ${dayMonth.format(new Date(stay.departure))}${stay.status==='checked_in' ? ' (here now)' : ''}</option>`).join('')+(stays.length ? '<option value="none">Not about a guest</option>' : '');
+    const now = stays.find(stay=>stay.status==='checked_in');
+    if (stays.length) stayField.querySelector('select').value = now?.id ?? 'none';
+  };
   wire('log-entry',async values=>{ await api('log-book',values); await logBook('Added to the log book.'); });
   toast(feedback);
 }
@@ -2085,17 +2157,309 @@ const hoursBetween = (from,to) => {
 };
 const longShift = shift => (shift.ended_at ? Date.parse(shift.ended_at) : Date.now())-Date.parse(shift.started_at) > 16*3600000;
 const shiftTimes = shift => `${holdTime.format(new Date(shift.started_at))} – ${shift.ended_at ? holdTime.format(new Date(shift.ended_at)) : 'now'}`;
-function shiftRows(shifts, owner=false) {
+const lagosClock = value => new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Africa/Lagos'}).format(new Date(value));
+const minutesOf = clock => Number(clock.slice(0,2))*60+Number(clock.slice(3));
+const spell = minutes => minutes<60 ? `${minutes} min` : `${Math.floor(minutes/60)} h${minutes%60 ? ` ${minutes%60} min` : ''}`;
+// Ten minutes’ grace. Work that starts after closing time, such as a night shift, is not called late.
+function timekeeping(shift, times) {
+  if (!times?.start) return '';
+  const start = minutesOf(times.start), end = minutesOf(times.end), came = minutesOf(lagosClock(shift.started_at));
+  const marks = [];
+  if (came>start+10 && came<end) marks.push(`${spell(came-start)} late`);
+  if (shift.ended_at && came<end && holdDay.format(new Date(shift.started_at))===holdDay.format(new Date(shift.ended_at))) {
+    const left = minutesOf(lagosClock(shift.ended_at));
+    if (left<end-10) marks.push(`left ${spell(end-left)} early`);
+  }
+  return marks.length ? `<small class="shift-long">${marks.join(', ').replace(/^l/,'L')}</small>` : '';
+}
+function shiftRows(shifts, owner=false, times=null) {
   return `<ul class="rows shift-rows">${shifts.map(shift=>`<li class="row">
     <div class="row-main"><strong>${owner ? emailHtml(shift.email) : holdDay.format(new Date(shift.started_at))}</strong>${shift.note ? `<p class="row-text">${esc(shift.note)}</p>` : ''}</div>
-    <div class="row-dates"><span>${owner ? holdDay.format(new Date(shift.started_at))+', ' : ''}${shiftTimes(shift)}</span>${longShift(shift) ? '<small class="shift-long">Over 16 hours. They may have forgotten to finish.</small>' : ''}</div>
+    <div class="row-dates"><span>${owner ? holdDay.format(new Date(shift.started_at))+', ' : ''}${shiftTimes(shift)}</span>${longShift(shift) ? '<small class="shift-long">Over 16 hours. They may have forgotten to finish.</small>' : ''}${timekeeping(shift,times)}</div>
     <div class="row-amount"><span>${shift.ended_at ? hoursBetween(shift.started_at,shift.ended_at) : 'At work'}</span></div></li>`).join('')}</ul>`;
 }
-function dayPanel({open,shifts}) {
+function dayPanel({open,shifts,times}) {
   return `<section class="panel day-panel" data-open="${open?'yes':'no'}">${panelHead('Your day',open ? `<span class="booking-status" data-status="confirmed">At work since ${holdTime.format(new Date(open.started_at))}</span>` : '')}
     ${open ? form('shift-finish','<label>What did you do today?<textarea name="note" required maxlength="1000" rows="3" placeholder="e.g. Cleaned Darien, received diesel, checked in two guests"></textarea></label>','Finish work')
-      : form('shift-start','<p class="muted">Tap Start work when you arrive, so your hours are recorded.</p>','Start work')}
-    ${shifts.length ? `<details class="cleaning-history"><summary>Your past days</summary>${shiftRows(shifts)}</details>` : ''}</section>`;
+      : form('shift-start',`<p class="muted">Tap Start work when you arrive, so your hours are recorded.${times?.start ? ` Work starts at ${scheduledTime(times.start)} and ends at ${scheduledTime(times.end)}.` : ''}</p>`,'Start work')}
+    ${shifts.length ? `<details class="cleaning-history"><summary>Your past days</summary>${shiftRows(shifts,false,times)}</details>` : ''}</section>`;
+}
+
+/* ── Prices and offers ── */
+const ownApartments = () => rooms.filter(room=>room.rates);
+const standardOn = (room,day) => room.rates.standard.filter(entry=>entry.from<=day).at(-1)?.rate ?? 0;
+const nairaWhole = value => '₦'+value.toLocaleString('en-US');
+async function priceList(feedback='') {
+  const [data,catalogData] = await Promise.all([api('prices'),api('rooms')]);
+  ({rooms,today} = catalogData);
+  const list = ownApartments();
+  const nights = (from,to) => from===to ? dateLabel.format(new Date(from)) : `${dateLabel.format(new Date(from))} to ${dateLabel.format(new Date(to))}`;
+  main.innerHTML = ownerShell('Prices',`
+    <form id="price-form" class="panel price-panel" autocomplete="off">
+      ${panelHead('Price per night',`<label class="date-pick price-from"><span>New normal prices start on</span><input type="date" name="from" required min="${today}" max="${addDays(today,400)}" value="${today}"></label>`)}
+      <div class="price-grid" role="table" aria-label="Apartment prices">
+        <div class="price-head" aria-hidden="true"><span>Apartment</span><span>Normal price</span><span>16–31 December</span></div>
+        ${list.map(room=>`<div class="price-row" data-room="${esc(room.id)}">
+          <div class="price-name">${room.photo ? photo(room,'loading="lazy"','48px').replace(/alt="[^"]*"/,'alt=""') : '<span class="room-pick-blank" aria-hidden="true"></span>'}<span><strong>${esc(room.name)}</strong><small>${room.unlisted ? 'For testing only' : esc(typeLabel(room.type))}</small></span></div>
+          ${['standard','december'].map(season=>`<label class="price-cell"><span class="price-cell-label">${season==='standard'?'Normal':'16–31 Dec'}</span><span class="naira-field"><span aria-hidden="true">₦</span><input name="${season}:${esc(room.id)}" data-season="${season}" data-amount inputmode="numeric" aria-label="${esc(room.name)}, ${season==='standard'?'normal price':'price for 16 to 31 December'}"></span><small class="price-was" aria-live="polite"></small></label>`).join('')}
+        </div>`).join('')}
+      </div>
+      <div class="price-save"><p data-price-count>No changes yet.</p><div><button type="button" class="outline" data-reset disabled>Undo</button><button type="submit" disabled>Save prices</button></div>${note}</div>
+      <p class="muted price-note">Bookings already made keep their price. December prices change as soon as you save. Make It Sell prices are changed on Make It Sell.</p>
+    </form>
+    <div class="split">
+      <section class="panel">${panelHead('Add an offer')}${form('add-offer',`
+        ${input('Name guests will see','name','text','maxlength="40" placeholder="e.g. New year offer"')}
+        <div class="fields"><label>Discount<span class="naira-field after"><input name="percent" type="number" min="1" max="90" step="1" required inputmode="numeric"><span aria-hidden="true">%</span></span></label>
+          <label>Apartment<select name="room"><option value="">All apartments</option>${list.map(room=>`<option value="${esc(room.id)}">${esc(room.name)}</option>`).join('')}</select></label></div>
+        <div class="fields">${input('First night','from','date',`min="${today}" value="${today}"`)}${input('Last night','to','date',`min="${today}"`)}</div>
+        <p class="offer-preview muted" aria-live="polite">Guests see the old price crossed out next to the new one.</p>`,'Add offer')}</section>
+      <section class="panel">${panelHead('Offers and coming prices')}
+        ${data.offers.length || data.scheduled.length ? `<ul class="list offer-list">
+          ${data.offers.map(offer=>`<li><div><strong>${esc(offer.name)}, ${offer.percent}% off</strong><p>${offer.room ? esc(roomName(offer.room)) : 'All apartments'}. Nights of ${nights(offer.from_date,offer.to_date)}</p></div>
+            <div class="offer-side"><span class="booking-status" data-status="${offer.from_date<=today?'confirmed':'pending'}">${offer.from_date<=today?'On now':'Coming'}</span><button type="button" class="outline small" data-offer-end="${esc(offer.id)}" data-name="${esc(offer.name)}">${offer.from_date<=today?'End offer':'Remove'}</button></div></li>`).join('')}
+          ${data.scheduled.map(price=>`<li><div><strong>${esc(roomName(price.room))}, ${nairaWhole(price.rate)}</strong><p>Normal price from ${dateLabel.format(new Date(price.from_date))}</p></div>
+            <div class="offer-side"><span class="booking-status" data-status="pending">Coming</span><button type="button" class="outline small" data-price-cancel="${esc(price.room)}" data-from="${esc(price.from_date)}">Remove</button></div></li>`).join('')}</ul>`
+          : emptyState('No offers or coming price changes.')}
+        <p class="muted price-note">Long-stay discounts are taken off after an offer.</p></section>
+    </div>`,{detail:'What guests pay on the website. Changes show straight away.'});
+  wireLogout();
+  toast(feedback);
+  const priceForm = document.getElementById('price-form');
+  wireAmounts(priceForm);
+  const fields = [...priceForm.querySelectorAll('[data-season]')];
+  const roomOf = field => roomFor(field.closest('[data-room]').dataset.room);
+  const before = field => field.dataset.season==='december' ? roomOf(field).rates.december : standardOn(roomOf(field),priceForm.elements.from.value || today);
+  const changes = () => fields.filter(field=>field.value && Number(plainAmount(field.value))!==before(field));
+  const sync = () => {
+    const changed = changes();
+    for (const field of fields) {
+      const is = changed.includes(field);
+      field.closest('.price-cell').toggleAttribute('data-changed',is);
+      field.closest('.price-cell').querySelector('.price-was').textContent = is ? 'Was '+nairaWhole(before(field)) : '';
+    }
+    priceForm.querySelector('.price-save').toggleAttribute('data-changed',changed.length>0);
+    priceForm.querySelector('[data-price-count]').textContent = changed.length ? plural(changed.length,'price')+' changed' : 'No changes yet.';
+    priceForm.querySelector('[type=submit]').disabled = priceForm.querySelector('[data-reset]').disabled = !changed.length;
+  };
+  const fill = (all=true) => { for (const field of fields) if (all || !field.dataset.touched) { field.value = before(field).toLocaleString('en-US'); delete field.dataset.touched; } sync(); };
+  priceForm.addEventListener('input',event=>{ if (event.target.dataset.season) { event.target.dataset.touched = '1'; sync(); } });
+  priceForm.addEventListener('change',event=>{ if (event.target.name==='from') fill(false); else if (event.target.dataset.season && !event.target.value) { delete event.target.dataset.touched; fill(false); } });
+  priceForm.querySelector('[data-reset]').onclick = ()=>fill();
+  fill();
+  wire('price-form',async values=>{
+    const changed = changes();
+    const lines = changed.slice(0,12).map(field=>`${roomOf(field).name}${field.dataset.season==='december'?' (16–31 December)':''}: ${nairaWhole(before(field))} to ₦${field.value}`);
+    if (!confirm(`${changed.some(field=>field.dataset.season==='standard') ? `New normal prices start on ${dateLabel.format(new Date(values.from))}.\n\n` : ''}${lines.join('\n')}${changed.length>12 ? `\nand ${changed.length-12} more` : ''}\n\nSave these prices?`)) return;
+    await api('prices',{from:values.from,changes:changed.map(field=>({room:roomOf(field).id,season:field.dataset.season,rate:Number(plainAmount(field.value))}))});
+    await priceList(plural(changed.length,'price')+' saved.');
+  });
+  const offerForm = document.getElementById('add-offer');
+  offerForm.addEventListener('input',()=>{
+    const percent = Number(offerForm.elements.percent.value), from = offerForm.elements.from.value;
+    const room = roomFor(offerForm.elements.room.value) ?? list[0];
+    offerForm.elements.to.min = from || today;
+    if (!(percent>=1 && percent<=90) || !from) return;
+    const price = nightlyRate({...room,rates:{...room.rates,offers:[]}},from).rateKobo;
+    offerForm.querySelector('.offer-preview').innerHTML = `${esc(room.name)}: <s>${esc(naira(price))}</s> <strong>${esc(naira(Math.round(price*(100-percent)/10000)*100))}</strong> a night`;
+  });
+  wire('add-offer',async values=>{ await api('offers',values); await priceList('Offer added.'); });
+  main.querySelector('.offer-list')?.addEventListener('click',async event=>{
+    const button = event.target.closest('button');
+    if (!button) return;
+    const {offerEnd,priceCancel,from,name} = button.dataset;
+    if (!confirm(offerEnd ? `End “${name}”? Guests go back to the usual price.` : 'Remove this coming price change?')) return;
+    button.disabled = true;
+    try { await (offerEnd ? api('offer-end',{id:offerEnd}) : api('price-cancel',{room:priceCancel,from})); await priceList(offerEnd ? 'Offer ended.' : 'Price change removed.'); }
+    catch (error) { toast(error.message,true); button.disabled = false; }
+  });
+}
+
+/* ── Occupancy ── */
+const bookingSources = {website:'Website','walk-in':'Walk-in','make-it-sell':'Make It Sell',sheet:'Booking sheet'};
+async function occupancyReport() {
+  const data = await api('occupancy');
+  today = data.today;
+  const monthOf = (key,style='long') => new Intl.DateTimeFormat('en-GB',{month:style,year:style==='long'?'numeric':undefined,timeZone:'UTC'}).format(new Date(key+'-01'));
+  const share = entry => entry.capacity ? Math.round(entry.used/entry.capacity*100) : 0;
+  const thisMonth = today.slice(0,7);
+  let picked = data.months.some(entry=>entry.month===params.get('month')) ? params.get('month') : thisMonth;
+  main.innerHTML = ownerShell('Occupancy',`
+    <section class="panel">${panelHead('Share of nights booked, by month')}
+      <div class="month-chart" role="group" aria-label="Choose a month" style="--n:${data.months.length}">
+        <div class="month-grid" aria-hidden="true">${[100,50,0].map(tick=>`<span style="--at:${tick}"><small>${tick}%</small></span>`).join('')}</div>
+        ${data.months.map(entry=>`<button type="button" class="month-bar" data-month="${entry.month}" aria-label="${monthOf(entry.month)}: ${share(entry)}% of nights booked" title="${monthOf(entry.month)}: ${entry.used} of ${entry.capacity} nights">
+          <span class="month-slot"><span class="month-fill" style="--v:${share(entry)}"><b>${share(entry)}%</b></span></span><span class="month-name">${monthOf(entry.month,'short')}${entry.month>=thisMonth ? '<small>so far</small>' : ''}</span></button>`).join('')}
+      </div></section>
+    <div id="month-detail"></div>
+    <p class="muted occupancy-note">Repairs are not counted as booked. A Max apartment counts as two, because it uses the two-bedroom apartment and the studio.${data.partners ? ' Partner apartments are not included.' : ''}</p>`,
+    {detail:'How full the apartments are, and where the bookings come from.'});
+  wireLogout();
+  const bars = (rows,unit) => {
+    const most = Math.max(1,...rows.map(([,value])=>value));
+    return `<ul class="hbars">${rows.map(([label,value,extra])=>`<li title="${esc(`${label}: ${unit(value)}`)}"><span class="hbar-label">${esc(label)}</span><span class="hbar-track"><span class="hbar-fill" style="--v:${value/most*100}"></span><b>${value}</b></span>${extra ? `<small>${esc(extra)}</small>` : ''}</li>`).join('')}</ul>`;
+  };
+  const draw = () => {
+    for (const bar of main.querySelectorAll('.month-bar')) bar.setAttribute('aria-pressed',String(bar.dataset.month===picked));
+    const entry = data.months.find(item=>item.month===picked);
+    const bookings = Object.values(entry.sources).reduce((sum,item)=>sum+item.bookings,0);
+    document.getElementById('month-detail').innerHTML = `
+      <h2 class="month-title">${monthOf(picked)}</h2>
+      ${statStrip([['Nights booked',`${share(entry)}%`,`${entry.used} of ${entry.capacity}`],['Bookings starting',bookings],['Empty nights',entry.capacity-entry.used]])}
+      <div class="split month-split"><section class="panel">${panelHead('Bookings by source')}
+        ${bookings ? bars(Object.entries(bookingSources).map(([key,label])=>[label,entry.sources[key]?.bookings ?? 0,plural(entry.sources[key]?.nights ?? 0,'night')]),value=>plural(value,'booking')) : emptyState('No bookings start this month.')}
+        ${entry.sources.sheet ? '<p class="muted occupancy-note">Booking sheet means bookings brought in from Excel or Google Sheets.</p>' : ''}</section>
+      <section class="panel">${panelHead('Nights booked by apartment')}
+        ${bars(rooms.filter(room=>!room.partner && !room.unlisted).map(room=>[room.name,entry.rooms[room.id] ?? 0]).sort((a,b)=>b[1]-a[1]),value=>plural(value,'night'))}</section></div>`;
+  };
+  main.querySelector('.month-chart').addEventListener('click',event=>{
+    const bar = event.target.closest('.month-bar');
+    if (!bar) return;
+    picked = bar.dataset.month;
+    const url = new URL(location.href); url.searchParams.set('month',picked); history.replaceState(null,'',url);
+    draw();
+  });
+  draw();
+}
+
+/* ── Room status ── */
+const roomStates = {free:'Free',expected:'Arriving',occupied:'Occupied',dirty:'Needs cleaning',repair:'Under repair'};
+function roomBoard(data) {
+  const day = iso => dayMonth.format(new Date(iso));
+  const counts = {all:data.rooms.length};
+  for (const row of data.rooms) counts[row.state] = (counts[row.state] ?? 0)+1;
+  const line = row => ({
+    free:()=>[row.next ? `Until ${day(row.next)}` : 'No bookings ahead'],
+    expected:()=>[row.guest ?? 'Guest',row.pending ? 'Waiting for payment' : `Not checked in yet, until ${day(row.until)}`],
+    occupied:()=>[row.guest ?? 'Guest',row.until<today ? `Checkout was due ${day(row.until)}` : row.until===today ? 'Checks out today' : `Until ${day(row.until)}${row.sheet ? ', from the booking sheet' : ''}`],
+    dirty:()=>[{waiting:'Nobody is cleaning it yet',assigned:`Given to ${row.staff}`,in_progress:`${row.staff} is cleaning now`,damage:'Damage found'}[row.cleaning],row.expected ? `${row.expected.guest ?? 'A guest'} arrives today or is expected now` : ''],
+    repair:()=>[row.reason,`Until ${day(row.until)}`]
+  })[row.state]();
+  const action = row => row.state!=='dirty' ? '' : row.cleaning==='damage' ? (user.role==='owner' ? '<a class="button outline small" href="/owner/reports">See report</a>' : '')
+    : row.cleaning==='in_progress' ? '' : `${row.cleaning==='waiting' && user.role==='owner' ? `<a class="button small" href="/owner/housekeeping?turnover=${encodeURIComponent(row.booking)}#assign-cleaning">Assign</a>` : ''}<button type="button" class="outline small" data-room-ready="${esc(row.booking)}">Mark ready</button>`;
+  return `<section class="panel room-board">${panelHead('Room status')}
+    <div class="toolbar">${filterTabs([['all','All'],...Object.entries(roomStates)],counts)}</div>
+    <ul class="rows room-grid">${data.rooms.map(row=>{
+      const room = roomFor(row.id), [first,second] = line(row);
+      return `<li class="row room-tile" data-state="${row.state}" data-groups="all ${row.state}" data-search="">
+        <div class="room-tile-head"><strong>${esc(room?.name ?? row.id)}</strong><span class="room-state" data-state="${row.state}">${row.cleaning==='in_progress' ? 'Being cleaned' : roomStates[row.state]}</span></div>
+        <p>${esc(first)}</p>${second ? `<small>${esc(second)}</small>` : ''}${row.via ? `<small>${esc(`Shares its space with ${row.via}`)}</small>` : ''}
+        ${action(row) ? `<div class="room-tile-actions">${action(row)}</div>` : ''}</li>`;
+    }).join('')}</ul><p class="filter-empty" id="rooms-empty" hidden>No apartments here.</p></section>`;
+}
+function wireRoomBoard(refresh) {
+  const board = main.querySelector('.room-board');
+  wireFilter(board,params.get('view') ?? 'all','rooms-empty');
+  board.addEventListener('click',async event=>{
+    const button = event.target.closest('[data-room-ready]');
+    if (!button) return;
+    button.disabled = true;
+    try { await api('room-ready',{booking:button.dataset.roomReady}); await refresh('Apartment is ready.'); }
+    catch (error) { toast(error.message,true); button.disabled = false; }
+  });
+}
+async function staffRooms(feedback='') {
+  const data = await api('room-status');
+  today = data.today;
+  main.innerHTML = deskShell('Rooms',roomBoard(data),{detail:esc(fullDateLabel.format(new Date(today)))});
+  wireLogout();
+  wireRoomBoard(staffRooms);
+  toast(feedback);
+}
+
+/* ── Guest requests ── */
+const neededLabel = value => value ? `${shortDate.format(new Date(value.slice(0,10)))}, ${scheduledTime(value.slice(11))}` : 'As soon as possible';
+const requestFields = kinds => `<label>What is needed?<select name="kind" required>${kinds.map(kind=>`<option>${esc(kind)}</option>`).join('')}</select></label>
+  <label><span>Details <span class="muted">(optional)</span></span><textarea name="details" maxlength="500" rows="2" placeholder="e.g. Two bath towels, or where the taxi should go"></textarea></label>
+  <label><span>When? <span class="muted">(leave empty for as soon as possible)</span></span><input type="datetime-local" name="neededAt" min="${today}T00:00"></label>`;
+function requestRow(item, staff=[]) {
+  const place = item.roomName ?? roomName(item.room);
+  const open = item.status==='open';
+  return `<li class="row" data-groups="${open ? item.staff ? 'given' : 'new' : 'closed'}" data-search="${esc([item.kind,item.details,place,item.guest,item.staffEmail].filter(Boolean).join(' ').toLowerCase())}">
+    <div class="row-main"><strong>${esc(item.kind)}</strong>${item.details ? `<p class="row-text">${esc(item.details)}</p>` : ''}<span class="row-sub">${esc([place,item.guest].filter(Boolean).join(' · '))}</span></div>
+    <div class="row-dates"><span>${esc(neededLabel(item.needed_at))}</span><small>Asked ${esc(clockLabel.format(new Date(item.created)))}</small></div>
+    <div class="row-actions">${open ? `${staff.length ? `<select data-give="${esc(item.id)}" aria-label="Give ${esc(item.kind)} to a staff member"><option value="">${item.staff ? '' : 'Give to…'}</option>${staff.map(member=>`<option value="${esc(member.id)}" ${member.id===item.staff?'selected':''}>${esc(member.email)}</option>`).join('')}</select>` : ''}<button type="button" class="small" data-request="${esc(item.id)}" data-action="done">Done</button>`
+      : `<span class="booking-status" data-status="${item.status==='done'?'confirmed':'cancelled'}">${item.status==='done'?'Done':'Cancelled'}</span>`}</div></li>`;
+}
+function wireRequests(root, refresh) {
+  const act = async (control,data,message) => {
+    control.disabled = true;
+    try { const result = await api('guest-request-action',data); await refresh(typeof message==='function' ? message(result) : message); }
+    catch (error) { toast(error.message,true); control.disabled = false; }
+  };
+  root.addEventListener('click',event=>{
+    const button = event.target.closest('[data-request]');
+    if (button) act(button,{id:button.dataset.request,action:button.dataset.action},button.dataset.action==='done' ? 'Request done.' : 'Request cancelled.');
+  });
+  root.addEventListener('change',event=>{
+    const select = event.target.closest('[data-give]');
+    if (select?.value) act(select,{id:select.dataset.give,action:'give',staff:select.value},result=>`Given to ${result.staff}.${result.emailed ? ' They’ve been emailed.' : ''}`);
+  });
+}
+async function requestDesk(feedback='') {
+  const data = await api('guest-requests');
+  const group = item => item.status!=='open' ? 'closed' : item.staff ? 'given' : 'new';
+  const counts = {new:0,given:0,closed:0};
+  for (const item of data.requests) counts[group(item)]++;
+  main.innerHTML = deskShell('Requests',`
+    <div class="log-grid list-first"><section class="panel">${panelHead('Add a request')}${data.stays.length ? form('desk-request',`
+        <label>For<select name="booking" required>${data.stays.map(stay=>`<option value="${esc(stay.id)}">${esc(stay.roomName ?? roomName(stay.room))}${stay.guest ? ', '+esc(stay.guest) : ''}</option>`).join('')}</select></label>${requestFields(data.kinds)}`,'Add request')
+        : '<p class="muted">You can add a request when a guest is staying.</p>'}</section>
+      <section class="panel filtered-panel"><div class="toolbar">${filterTabs([['new','New'],['given','Given out'],['closed','Closed']],counts)}${searchBox('Search requests')}</div>
+        <ul class="rows request-rows">${data.requests.map(item=>requestRow(item,data.staff)).join('')}</ul>
+        <p class="filter-empty" id="requests-empty" hidden>Nothing here.</p></section></div>`,
+    {detail:'Guests send these from Room services. Give each one to a staff member, or mark it done yourself.'});
+  wireLogout();
+  wireFilter(main.querySelector('.filtered-panel'),params.get('view') ?? (counts.new || !counts.given ? 'new' : 'given'),'requests-empty');
+  wireRequests(main.querySelector('.request-rows'),requestDesk);
+  wire('desk-request',async values=>{ await api('guest-requests',values); await requestDesk('Request added.'); });
+  toast(feedback);
+}
+
+/* ── Blocked guests ── */
+async function blockedGuests(feedback='') {
+  const {guests} = await api('blocked-guests');
+  const from = name => esc(params.get(name) ?? '');
+  main.innerHTML = ownerShell('Blocked guests',`
+    <div class="log-grid"><section class="panel">${panelHead('Block a guest')}${form('block-guest',`
+        <label>Full name<input name="name" required maxlength="120" value="${from('name')}"></label>
+        <label><span>Phone <span class="muted">(optional)</span></span><input name="phone" type="tel" maxlength="28" placeholder="0803 123 4567" value="${params.get('phone') ? '+'+from('phone') : ''}"></label>
+        <label><span>Email <span class="muted">(optional)</span></span><input name="email" type="email" maxlength="254" autocapitalize="off" value="${from('email')}"></label>
+        <label>Reason<textarea name="reason" required maxlength="300" rows="3" placeholder="Only you and your managers see this"></textarea></label>`,'Block guest')}
+        <p class="muted log-rule">A phone number or email stops them booking online. With only a name, you get a warning, because two people can share a name.</p></section>
+      <section class="panel">${panelHead('Blocked',`<span class="panel-count">${guests.length}</span>`)}
+        ${guests.length ? `<ul class="list offer-list">${guests.map(guest=>`<li><div><strong>${esc(guest.name)}</strong><p>${esc(guest.reason)}</p><small>${esc([guest.phone && '+'+guest.phone,guest.email,'since '+dateLabel.format(new Date(guest.created))].filter(Boolean).join(' · '))}</small></div>
+          <button type="button" class="outline small" data-unblock="${esc(guest.id)}" data-name="${esc(guest.name)}">Unblock</button></li>`).join('')}</ul>` : emptyState('Nobody is blocked.')}</section></div>`,
+    {detail:'People you don’t want back. You’re warned if they try to book.'});
+  wireLogout();
+  wire('block-guest',async values=>{ await api('blocked-guests',values); for (const key of ['name','phone','email']) params.delete(key); history.replaceState(null,'','/owner/blocked'); await blockedGuests(`${values.name.trim()} is blocked.`); });
+  for (const button of main.querySelectorAll('[data-unblock]')) button.onclick = async()=>{
+    if (!confirm(`Unblock ${button.dataset.name}? They can book again.`)) return;
+    button.disabled = true;
+    try { const {name} = await api('blocked-guest-remove',{id:button.dataset.unblock}); await blockedGuests(`${name} is no longer blocked.`); }
+    catch (error) { toast(error.message,true); button.disabled = false; }
+  };
+  toast(feedback);
+}
+
+/* ── Guests: confirm an email address ── */
+async function confirmEmailPage() {
+  const token = new URLSearchParams(location.hash.slice(1)).get('token');
+  history.replaceState(null,'','/confirm');
+  let title = 'Your email is confirmed', text = '', done = true;
+  try { const {email} = await api('email-confirm',{token:token ?? ''}); text = `We’ll send your booking details and receipts to ${email}.`; }
+  catch (error) { title = 'This link didn’t work'; text = error.message; done = false; }
+  main.innerHTML = `<section class="narrow section"><h1>${title}</h1><p>${esc(text)}</p><a class="button" href="${done ? '/stays' : '/account'}">${done ? 'Browse apartments' : 'Go to my account'}</a></section>`;
+}
+const confirmBanner = () => `<div class="banner banner-ask" role="status"><div><strong>Confirm your email</strong><p>Open the link we sent to ${emailHtml(user.email)}, so your booking details and receipts reach you. Not there? Check your spam folder.</p>
+  <p class="banner-links"><button type="button" class="text-button" id="confirm-again">Send the link again</button></p></div></div>`;
+function wireConfirmBanner() {
+  document.getElementById('confirm-again')?.addEventListener('click',async event=>{
+    const button = event.currentTarget;
+    button.disabled = true;
+    try { const {email} = await api('email-confirm',{}); toast(`Link sent to ${email}.`); }
+    catch (error) { toast(error.message,true); button.disabled = false; }
+  });
 }
 
 function workbookImportPanel() {
@@ -2347,8 +2711,10 @@ async function ownerReports(feedback='') {
 }
 
 async function ownerRooms(feedback='') {
-  const data = await loadOwnerBookings();
+  const [data,board] = await Promise.all([loadOwnerBookings(),api('room-status')]);
+  today = board.today;
   main.innerHTML = ownerShell('Rooms',`
+    ${roomBoard(board)}
     <div class="split">
       <section class="panel">${panelHead('Block dates for repairs')}
         <p class="panel-note">Blocked dates can’t be booked until the block is removed.</p>
@@ -2363,6 +2729,7 @@ async function ownerRooms(feedback='') {
     <section class="panel">${panelHead('Repair blocks',`<span class="panel-count">${data.blocks.length}</span>`)}${bookingRows(data.blocks,'No repair blocks.',null,['Apartment and reason','Dates','','Status',''])}</section>`);
   wireLogout();
   wireBookingActions(main.querySelector('.app-main'),ownerRooms);
+  wireRoomBoard(ownerRooms);
   wire('repair-block',async values=>{ await api('repair-blocks',values); await ownerRooms('Repair dates blocked.'); });
   document.getElementById('print').onclick = ()=>window.print();
   toast(feedback);
@@ -2431,7 +2798,7 @@ function staffStatus(account) {
   return ['pending','Invited','Waiting for them to set a password · link expires '+inviteExpiry.format(new Date(account.expires))];
 }
 async function staffDirectory(invitation, feedback='') {
-  const [{staff:accounts, roles},{shifts}] = await Promise.all([api('staff-directory'),api('shifts')]);
+  const [{staff:accounts, roles},{shifts,times}] = await Promise.all([api('staff-directory'),api('shifts')]);
   const roleOptions = selected => Object.entries(roles).map(([id,label])=>`<option value="${esc(id)}" ${id===selected?'selected':''}>${esc(label)}</option>`).join('');
   const active = accounts.filter(account=>account.status==='active').length;
   main.innerHTML = ownerShell('Staff',`
@@ -2466,9 +2833,11 @@ async function staffDirectory(invitation, feedback='') {
       <p class="muted staff-foot">${active ? `Staff sign in at <strong>maluxuryapartments.com/staff</strong>. Forgotten passwords can be reset from that page.` : 'Once a staff member sets their password, you can assign them cleanings.'}</p>
     </section></div>
     <section class="panel">${panelHead('Working hours','<span class="muted desk-hint">Last 14 days</span>')}
-      ${shifts.length ? shiftRows(shifts,true) : emptyState('Hours appear here once staff tap Start work on their page.')}</section>`,{detail:'Invite staff, give each a role, and see their hours. Managers can also add walk-in bookings.'});
+      <form id="work-times" class="form work-times"><label>Work starts<input type="time" name="start" required value="${esc(times.start ?? '')}"></label><label>Closing time<input type="time" name="end" required value="${esc(times.end ?? '')}"></label><button class="outline">${times.start ? 'Save times' : 'Set times'}</button>${note}</form>
+      ${shifts.length ? shiftRows(shifts,true,times) : emptyState('Hours appear here once staff tap Start work on their page.')}</section>`,{detail:'Invite staff, give each a role, and see their hours. Managers can also add walk-in bookings.'});
   wireLogout();
   toast(feedback);
+  wire('work-times',async values=>{ await api('work-times',values); await staffDirectory(undefined,'Work times saved.'); });
   wire('staff-invite',async values=>staffDirectory(await api('staff-invite',values)));
   document.getElementById('copy-staff-invite')?.addEventListener('click',async event=>{
     const link = event.currentTarget.dataset.link;
@@ -2923,7 +3292,7 @@ async function init() {
   ({user}=session);
   const accountLink=document.getElementById('account-link');
   if (path==='/stays' || path.startsWith('/apartment/')) document.getElementById('apartments-link')?.setAttribute('aria-current','page');
-  const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/new-booking':'New booking','/staff/new-booking':'New booking','/owner/log':'Log book','/staff/log':'Log book','/owner/finance':'Finances',
+  const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/new-booking':'New booking','/staff/new-booking':'New booking','/owner/log':'Log book','/staff/log':'Log book','/owner/prices':'Prices','/owner/occupancy':'Occupancy','/owner/requests':'Requests','/staff/requests':'Requests','/staff/rooms':'Rooms','/owner/blocked':'Blocked guests','/confirm':'Confirm your email','/owner/finance':'Finances',
     '/owner/caution-fees':'Caution fees','/owner/rooms':'Rooms','/owner/partners':'Partners','/owner/staff':'Staff','/staff':'Staff portal'};
   const pageTitle = path==='/stays' ? 'Apartments' : consoleTitles[path] ?? (path==='/account' ? 'My stays' : roomFor(path.split('/')[2])?.name);
   if (pageTitle) document.title = pageTitle+' | MA Luxury';
@@ -2934,13 +3303,19 @@ async function init() {
   if (path==='/staff/activate') return activateStaff();
   if (path==='/forgot') return forgotPassword();
   if (path==='/reset') return resetPassword();
+  if (path==='/confirm') return confirmEmailPage();
   if (path==='/owner' || path.startsWith('/owner/') || path==='/staff' || path.startsWith('/staff/')) {
     const role=path.startsWith('/staff') ? 'staff' : 'owner';
     if(!user) return auth(false,role==='owner'?'Owner dashboard':'Staff portal');
     if (user.role===role) {
       if (path==='/owner/new-booking' || (path==='/staff/new-booking' && isManager())) return newBooking();
       if (path==='/owner/log' || path==='/staff/log') return logBook();
+      if (path==='/owner/requests' || (path==='/staff/requests' && isManager())) return requestDesk();
+      if (path==='/staff/rooms' && isManager()) return staffRooms();
       if (role==='staff') return staff();
+      if (path==='/owner/prices') return priceList();
+      if (path==='/owner/occupancy') return occupancyReport();
+      if (path==='/owner/blocked') return blockedGuests();
       if (path==='/owner/partners') return partnerCatalog();
       if (path==='/owner/bookings') return ownerBookings();
       if (path==='/owner/reports') return ownerReports();

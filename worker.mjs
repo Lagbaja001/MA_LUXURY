@@ -5,6 +5,7 @@ import { receiptFromLink, whatsappNumber, whatsappReceipt } from './whatsapp.mjs
 import { bookingWhatsappNumber } from './booking-phone.js';
 import parsePhoneNumber from 'libphonenumber-js/min';
 import { canRunDesk, frontDesk, hasEmail, record, recordBooking, shownEmail } from './front-desk.mjs';
+import { findBlocked, flagBlocked, operations, withPrices } from './operations.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), {status}); };
@@ -43,7 +44,7 @@ const partnerSelect = `SELECT p.id,p.name,p.type,p.location,p.description,p.phot
   p.business,b.name AS operator FROM partner_listings p JOIN partner_businesses b ON b.id=p.business`;
 async function roomFor(stmt, id, publicOnly=false) {
   const builtin = allRooms.find(room=>room.id===id);
-  if (builtin) return builtin;
+  if (builtin) return (await withPrices(stmt,[builtin]))[0];
   if (typeof id !== 'string' || !/^partner-[a-f0-9-]{36}$/.test(id)) fail('Room not found.',404);
   const row = await stmt(partnerSelect+' WHERE p.id=?'+(publicOnly?' AND p.published=1':''),id).first();
   if (!row) fail('Room not found.',404);
@@ -493,6 +494,11 @@ async function submitBooking(request, env, stmt, user) {
   if (!(file instanceof Blob) || !file.size || file.size>maxIdentityBytes) fail('Upload one ID of 4 MB or less.');
   const document = new Uint8Array(await file.arrayBuffer());
   identityContentType(document);
+  const blocked = await findBlocked(stmt,{name,phone:whatsapp,email:user.email});
+  if (blocked?.sure) {
+    await record(stmt,user,`Online booking stopped. ${blocked.name} is on the blocked list: ${blocked.reason}`,{room:String(form.get('room'))});
+    fail(`We can’t take this booking online. Please contact MA Luxury on ${BUSINESS.phone}.`,403);
+  }
   const room = await roomFor(stmt,form.get('room'),true);
   if (room.capacity && guestCount>room.capacity) fail(`This apartment accommodates up to ${room.capacity} guests.`);
   const arrival = form.get('arrival');
@@ -515,6 +521,7 @@ async function submitBooking(request, env, stmt, user) {
     } catch { /* Keep the encrypted object if the booking state could not be verified. */ }
     throw error;
   }
+  await recordBooking(stmt,user,'Online booking requested',id);
   return json({id,status:'pending',totalKobo:quote ? quote.totalKobo+caution : null,holdUntil:(await stmt('SELECT hold_until FROM bookings WHERE id=?',id).first())?.hold_until ?? null},201);
 }
 
@@ -647,7 +654,7 @@ async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
   const paymentId = String(charge?.payment_id ?? charge?.id ?? checkoutId);
   const transaction = crypto.randomUUID();
   const now = new Date().toISOString();
-  const [recorded] = await env.DB.batch([
+  const results = await env.DB.batch([
     stmt(`INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method)
       SELECT ?,b.id,'payment',? - CASE WHEN f.booking IS NULL THEN ? ELSE 0 END,?,?,b.account,?,?
       FROM bookings b LEFT JOIN caution_fees f ON f.booking=b.id WHERE b.id=? ON CONFLICT(kind,reference) DO NOTHING`,
@@ -664,7 +671,11 @@ async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
       <= COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=?),0)`, row.booking, row.booking, row.booking)
   ]);
   // Only the first time this payment is recorded (the webhook and the guest's return can both arrive).
-  if (recorded.meta.changes) {
+  const confirmedNow = results[row.caution_kobo ? 2 : 1].meta.changes>0;
+  if (results[0].meta.changes) {
+    const guest = await stmt('SELECT account AS id FROM bookings WHERE id=?',row.booking).first();
+    await recordBooking(stmt,guest,`Online payment of ${receiptMoney(amount).replace('.00','')} received${confirmedNow ? ', booking confirmed' : ''}`,row.booking);
+    if (confirmedNow) await bookingMail(env,stmt,row.booking,'confirmed');
     try { await emailReceipt(env, stmt, transaction); } catch (error) { console.error('Receipt email failed', error); }
     await whatsappReceiptFor(env, stmt, transaction);
   }
@@ -841,6 +852,101 @@ const emailPage = (heading, body, button, link, footer) => `<div style="font-fam
     <p style="margin:0 0 24px"><a href="${link}" style="display:inline-block;padding:14px 26px;border-radius:12px;background:#721c3c;color:#fff;font-weight:600;text-decoration:none">${button}</a></p>
     <p style="margin:0 0 8px;font-size:14px;line-height:1.5;color:#6b6468">${footer}</p>
   </div>`;
+// Emails about a stay: confirmed, changed, and a reminder the day before check-in.
+const htmlText = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const longDay = iso => new Intl.DateTimeFormat('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(iso));
+const detailRows = list => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;border-top:1px solid #ebe6e3">${list.map(([label,value])=>
+  `<tr><td style="padding:11px 12px 11px 0;border-bottom:1px solid #ebe6e3;color:#6b6468;font-size:14px;vertical-align:top;white-space:nowrap">${label}</td><td style="padding:11px 0;border-bottom:1px solid #ebe6e3;font-size:15px;font-weight:600;text-align:right">${htmlText(value)}</td></tr>`).join('')}</table>`;
+const mailPage = (heading, intro, list, footer, button) => `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1c1a1b">
+    <p style="margin:0 0 24px;font:italic 600 20px Georgia,serif;color:#721c3c">MA Luxury</p>
+    <h1 style="margin:0 0 12px;font:600 24px Georgia,serif">${heading}</h1>
+    <p style="margin:0 0 20px;line-height:1.55;color:#4a4447">${htmlText(intro)}</p>${detailRows(list)}
+    ${button ? `<p style="margin:0 0 24px"><a href="${button[1]}" style="display:inline-block;padding:14px 26px;border-radius:12px;background:#721c3c;color:#fff;font-weight:600;text-decoration:none">${button[0]}</a></p>` : ''}
+    <p style="margin:0;font-size:14px;line-height:1.5;color:#6b6468">${footer}</p></div>`;
+const bookingMails = {
+  confirmed:['Your booking is confirmed','Thank you for booking with MA Luxury. Here are the details of your stay.'],
+  changed:['Your booking has changed','We’ve updated your booking. These are the new details.'],
+  reminder:['See you tomorrow','A reminder that your stay with MA Luxury starts tomorrow.']
+};
+/** Emails the guest about their booking. Returns the address, or null when nothing was sent. Never throws. */
+async function bookingMail(env, stmt, booking, kind) {
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return null;
+  let claimed = false;
+  try {
+    const b = await stmt(`SELECT b.id,b.room,b.arrival,b.departure,a.email,COALESCE(i.guest_name,w.guest_name) AS guest,COALESCE(i.guest_count,w.guest_count) AS guests,q.total_kobo
+      FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
+      LEFT JOIN booking_prices q ON q.booking=b.id WHERE b.id=? AND b.status IN ('confirmed','checked_in')`,booking).first();
+    if (!b || !hasEmail(b.email)) return null;
+    if (kind!=='changed') {
+      claimed = (await stmt('INSERT INTO booking_messages (booking,kind,sent_at) VALUES (?,?,?) ON CONFLICT(booking,kind) DO NOTHING',b.id,kind,new Date().toISOString()).run()).meta.changes>0;
+      if (!claimed) return null;
+    }
+    const room = await roomFor(stmt,b.room);
+    const [heading,intro] = bookingMails[kind];
+    const nights = Math.round((Date.parse(b.departure)-Date.parse(b.arrival))/86400000);
+    const list = [['Guest',b.guest],['Apartment',room.name],['Check-in',longDay(b.arrival)+', from 11 a.m.'],['Checkout',longDay(b.departure)+', by 11 a.m.'],
+      ['Stay',`${nights} ${nights===1?'night':'nights'}${b.guests ? `, ${b.guests} ${b.guests===1?'guest':'guests'}` : ''}`],
+      ...(kind==='changed' && b.total_kobo ? [['Price',receiptMoney(b.total_kobo).replace('.00','')]] : []),
+      ['Address',room.partner ? room.location : BUSINESS.address],['Reference','MA-'+b.id.replaceAll('-','').slice(0,12).toUpperCase()]].filter(([,value])=>value);
+    const footer = `Questions? Call or WhatsApp ${BUSINESS.phone}, or reply to this email.`;
+    await sendEmail(env,b.email,kind==='reminder' ? `Your stay at ${room.name} starts tomorrow` : `${heading}: ${room.name}`,
+      [heading,'',intro,'',...list.map(([label,value])=>`${label}: ${value}`),'',footer,'','MA Luxury'].join('\n'),
+      mailPage(heading,intro,list,footer,['View my stay',SITE+'/account']),BUSINESS.email);
+    // Someone told today about a stay that starts by tomorrow doesn't need a reminder as well.
+    if (kind!=='reminder' && b.arrival<=dateShift(today(),1)) {
+      await stmt("INSERT INTO booking_messages (booking,kind,sent_at) VALUES (?,'reminder',?) ON CONFLICT(booking,kind) DO NOTHING",b.id,new Date().toISOString()).run();
+    }
+    return b.email;
+  } catch (error) {
+    console.error('Booking email failed',kind,error);
+    if (claimed) try { await stmt('DELETE FROM booking_messages WHERE booking=? AND kind=?',booking,kind).run(); }   // so the next run tries again
+      catch (cleanup) { console.error('Booking email could not be released',cleanup); }
+    return null;
+  }
+}
+/** Reminds guests who arrive tomorrow. Runs every morning, and again when the team opens the admin in case the morning run was missed. */
+async function sendReminders(env, stmt, limit=50) {
+  if (new Date().getUTCHours()<7) return 0;   // never before 8 a.m. in Lagos
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return 0;
+  const due = (await stmt(`SELECT b.id FROM bookings b JOIN accounts a ON a.id=b.account WHERE b.status='confirmed' AND b.arrival=? AND a.email NOT LIKE '%@walk-in.invalid'
+    AND NOT EXISTS (SELECT 1 FROM booking_messages m WHERE m.booking=b.id AND m.kind='reminder') LIMIT ?`,dateShift(today(),1),limit).all()).results;
+  let sent = 0;
+  for (const {id} of due) if (await bookingMail(env,stmt,id,'reminder')) sent++;
+  return sent;
+}
+/** Tells MA Luxury about a guest's new request, or a staff member that one was given to them. */
+async function requestMail(env, stmt, id, staff) {
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return false;
+  try {
+    const q = await stmt(`SELECT q.kind,q.details,q.needed_at,b.room,COALESCE(i.guest_name,w.guest_name) AS guest FROM guest_requests q JOIN bookings b ON b.id=q.booking
+      LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id WHERE q.id=?`,id).first();
+    const room = await roomFor(stmt,q.room);
+    const when = q.needed_at ? `${longDay(q.needed_at.slice(0,10))}, ${q.needed_at.slice(11)}` : 'As soon as possible';
+    const list = [['Apartment',room.name],['Guest',q.guest],['Needed',when],['Details',q.details]].filter(([,value])=>value);
+    const intro = staff ? 'This guest request was given to you. Mark it done on your staff page when you finish.' : 'A guest has asked for something. Give it to a staff member from the Requests page.';
+    const link = SITE+(staff ? '/staff' : '/owner/requests');
+    await sendEmail(env,staff ?? BUSINESS.email,`${q.kind}: ${room.name}`,[q.kind,'',intro,'',...list.map(([label,value])=>`${label}: ${value}`),'',link].join('\n'),
+      mailPage(htmlText(q.kind),intro,list,'MA Luxury staff only.',['Open requests',link]));
+    return true;
+  } catch (error) { console.error('Request email failed',error); return false; }
+}
+/** Asks a new guest to confirm their email. At most 4 links an hour. */
+async function confirmationMail(env, stmt, account) {
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return false;
+  const now = Date.now(), secret = token();
+  const saved = await stmt(`INSERT INTO email_confirmations (account,token,expires,sent_at) VALUES (?,?,?,?)
+    ON CONFLICT(account) DO UPDATE SET token=excluded.token,expires=excluded.expires,
+      sent=CASE WHEN sent_at>? THEN sent+1 ELSE 1 END,sent_at=CASE WHEN sent_at>? THEN sent_at ELSE excluded.sent_at END
+    WHERE confirmed_at IS NULL AND (sent<4 OR sent_at<=?)`,account.id,await digest(secret),now+3*86400000,now,now-3600000,now-3600000,now-3600000).run();
+  if (!saved.meta.changes) return false;
+  const link = `${SITE}/confirm#token=${secret}`;
+  try {
+    await sendEmail(env,account.email,'Confirm your email for MA Luxury',`Hello,\n\nOpen this link to confirm your email address:\n\n${link}\n\nWe send your booking details and receipts to it. The link works for 3 days. If you didn't create an MA Luxury account, ignore this email.\n\nMA Luxury`,
+      emailPage('Confirm your email','Tap the button to confirm this is your email address. We send your booking details and receipts to it.','Confirm my email',link,
+        'The link works for 3 days. If you didn’t create an MA Luxury account, ignore this email.'));
+    return true;
+  } catch (error) { console.error('Confirmation email failed',error); return false; }
+}
 // Job roles the owner gives staff when inviting them. Every role uses the same staff portal.
 const staffRoles = {housekeeping:'Housekeeping', front_desk:'Front desk', manager:'Manager', maintenance:'Maintenance', security:'Security', laundry:'Laundry'};
 function inviteEmail(link, role) {
@@ -877,9 +983,9 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms))?|staff(?:\/(?:activate|new-booking|log))?|services|forgot|reset|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
+      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms|prices|occupancy|requests|blocked))?|staff(?:\/(?:activate|new-booking|log|requests|rooms))?|services|forgot|reset|confirm|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
         return new Response(assets['/index.html'][1], {headers:{
-          'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':/^\/(staff\/activate|reset)/.test(url.pathname) ? 'no-referrer' : 'same-origin',
+          'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':/^\/(staff\/activate|reset|confirm)/.test(url.pathname) ? 'no-referrer' : 'same-origin',
           ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
         }});
       }
@@ -905,6 +1011,11 @@ async function api(request, env, url) {
     }
     const sheet = await import('./google-booking-sheet.mjs');
     return syncConnectedSheet(request,env,stmt,all,sheet,await sheetSettings(stmt));
+  }
+  if (path==='/api/reminders/cron') {
+    if (!get || !env.CRON_SECRET || !await matches(request.headers.get('Authorization') ?? '',`Bearer ${env.CRON_SECRET}`)) fail('Unauthorised.',401);
+    await stmt('DELETE FROM sign_in_failures WHERE at<?',Date.now()-86400000).run();
+    return json({sent:await sendReminders(env,stmt)});
   }
   if (path==='/api/owner/payout-split/cron') {
     if (!get || !env.CRON_SECRET || !await matches(request.headers.get('Authorization') ?? '',`Bearer ${env.CRON_SECRET}`)) {
@@ -941,7 +1052,7 @@ async function api(request, env, url) {
     (SELECT 1 FROM bookings WHERE room=p.id) ORDER BY p.name`)).map(partnerRoom);
   if (get && path === '/api/rooms') return json({
     apartmentTypes,
-    rooms:[...rooms.map(room => {
+    rooms:[...(await withPrices(stmt,rooms)).map(room => {
       const video = '/previews/'+room.id+'.mp4';
       const photography = roomPhotography[room.id] ?? {scenes:[]};
       const scenes = photography.scenes.filter(({src})=>Object.hasOwn(media,src));
@@ -1058,6 +1169,7 @@ async function api(request, env, url) {
     if (!result.meta.changes) fail('This invitation is invalid or expired.',400);
     // Signed in straight away: the staff member lands on their schedule.
     const account = await stmt("SELECT id,email,role FROM accounts WHERE email=? AND role='staff'",email).first();
+    await record(stmt,account,'Joined the team and signed in');
     const newToken = token();
     await stmt('INSERT INTO sessions VALUES (?,?,?)',await digest(newToken),account.id,Date.now()+86400000).run();
     return json({user:account},200,cookie(newToken,86400));
@@ -1077,6 +1189,19 @@ async function api(request, env, url) {
       try { await sendEmail(env,email,...resetEmail(`${SITE}/reset#token=${secret}`)); } catch (error) { console.error('Password reset email failed', error); }
     }
     return json({});
+  }
+  if (!get && path==='/api/email-confirm') {
+    if (data.token===undefined) {
+      if (user?.role!=='guest') fail('Sign in to confirm your email.',401);
+      if (!env.RESEND_API_KEY || !env.EMAIL_FROM) fail('We can’t send email right now. Please try again later.',503);
+      if (!await confirmationMail(env,stmt,user)) fail('We’ve already sent you a few links. Check your spam folder, or try again in an hour.',429);
+      return json({email:user.email});
+    }
+    const found = typeof data.token==='string' && /^[a-f0-9]{64}$/.test(data.token)
+      ? await stmt('SELECT c.account,c.expires,c.confirmed_at,a.email FROM email_confirmations c JOIN accounts a ON a.id=c.account WHERE c.token=?',await digest(data.token)).first() : null;
+    if (!found || (!found.confirmed_at && found.expires<=Date.now())) fail('This link has expired. Sign in and ask for a new one.');
+    await stmt('UPDATE email_confirmations SET confirmed_at=COALESCE(confirmed_at,?) WHERE account=?',new Date().toISOString(),found.account).run();
+    return json({email:found.email});
   }
   if (!get && path==='/api/pay') {
     if (!user) fail('Sign in to pay for your booking.',401);
@@ -1144,6 +1269,7 @@ async function api(request, env, url) {
     const salt = token();
     await stmt('UPDATE accounts SET password=? WHERE id=?',`${salt}:${await hash(password,salt)}`,reset.account).run();
     await stmt('DELETE FROM password_resets WHERE account=?',reset.account).run();
+    await stmt('UPDATE email_confirmations SET confirmed_at=COALESCE(confirmed_at,?) WHERE account=?',new Date().toISOString(),reset.account).run();   // the link proved the address
     await stmt('DELETE FROM sessions WHERE account=?',reset.account).run();   // sign out everywhere else
     const newToken = token();
     await stmt('INSERT INTO sessions VALUES (?,?,?)',await digest(newToken),reset.account,Date.now()+86400000).run();
@@ -1152,6 +1278,17 @@ async function api(request, env, url) {
   if (!get && ['/api/signup','/api/login'].includes(path)) {
     const email = emailAddress(data.email);
     const password = passwordValue(data.password);
+    // Wrong passwords are counted for this email from this connection, and for the connection as a whole,
+    // so guessing stops but nobody can lock the owner out from somewhere else.
+    const address = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'local';
+    const [source,pair] = await Promise.all([digest(path+'|'+address),digest(path+'|'+address+'|'+email)]);
+    const since = Date.now()-(path==='/api/signup' ? 3600000 : 900000);
+    const tries = async key => (await stmt('SELECT COUNT(*) AS n FROM sign_in_failures WHERE source=? AND at>?',key,since).first()).n;
+    const count = key => stmt('INSERT INTO sign_in_failures (source,at) VALUES (?,?)',key,Date.now());
+    if (path==='/api/signup' ? await tries(source)>=12 : await tries(pair)>=6 || await tries(source)>=40) {
+      fail(path==='/api/signup' ? 'Too many new accounts from this connection. Try again in an hour.' : 'Too many wrong passwords. Wait 15 minutes, or reset your password.',429);
+    }
+    const wrong = async () => { await env.DB.batch([count(source),count(pair)]); fail('Email or password is incorrect.',401); };
     const existing = await stmt('SELECT * FROM accounts WHERE email=?',email).first();
     if (path === '/api/signup') {
       if (existing?.role==='guest' && !existing.password) fail('You already have a booking with this email. Use “Forgot password?” to set your password.',409);
@@ -1160,18 +1297,22 @@ async function api(request, env, url) {
       const salt = token();
       const result = await stmt('INSERT INTO accounts (id,email,password,role) VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING',user.id,email,`${salt}:${await hash(password,salt)}`,user.role).run();
       if (!result.meta.changes) fail('This address is unavailable.',409);
+      await count(source).run();
+      await confirmationMail(env,stmt,user);
     } else {
       const role = ['owner','staff'].find(role => env[role.toUpperCase()+'_EMAIL']?.toLowerCase() === email && env[role.toUpperCase()+'_PASSWORD']);
       if (role) {
-        if (!(await matches(password,env[role.toUpperCase()+'_PASSWORD']))) fail('Email or password is incorrect.',401);
+        if (!(await matches(password,env[role.toUpperCase()+'_PASSWORD']))) await wrong();
         await stmt('INSERT INTO accounts (id,email,password,role) VALUES (?,?,?,?) ON CONFLICT(email) DO UPDATE SET role=excluded.role,password=excluded.password',crypto.randomUUID(),email,'',role).run();
         user = await stmt('SELECT id,email,role FROM accounts WHERE email=?',email).first();
       } else {
         const [salt, expected] = (existing?.password || ':').split(':');
-        if (!(await matches(await hash(password,salt),expected)) || !['guest','staff'].includes(existing?.role) || salt==='invite') fail('Email or password is incorrect.',401);
+        if (!(await matches(await hash(password,salt),expected)) || !['guest','staff'].includes(existing?.role) || salt==='invite') await wrong();
         if (existing.paused_at) fail('Your access is paused. Please speak to your manager.',403);
         user = {id:existing.id,email,role:existing.role};
       }
+      await stmt('DELETE FROM sign_in_failures WHERE source=?',pair).run();
+      if (user.role!=='guest') await record(stmt,user,'Signed in');
     }
     const newToken = token();
     if (session) await stmt('DELETE FROM sessions WHERE id=?', await digest(session)).run();
@@ -1179,15 +1320,17 @@ async function api(request, env, url) {
     return json({user},200,cookie(newToken,86400));
   }
   if (!user) fail('Sign in to continue.',401);
-  const desk = await frontDesk({path, get, data, user, env, stmt, all, json, fail, today, dates, requiredText, emailAddress, amountInKobo,
+  const context = {path, get, url, data, user, env, stmt, all, json, fail, today, date, dates, requiredText, emailAddress, amountInKobo,
     phoneNumber:value=>{ const number = whatsappNumber(value); return number && parsePhoneNumber('+'+number)?.isPossible() ? number : null; },
-    operationalRoom, operationalRooms, rooms, conflictingRooms, occupying, placeholders, bookingInsert, paymentMethods,
+    operationalRoom, operationalRooms, rooms, conflictingRooms, occupying, placeholders, bookingInsert, paymentMethods, findBlocked,
+    bookingMail:(booking,kind)=>bookingMail(env,stmt,booking,kind), requestMail:(id,staff)=>requestMail(env,stmt,id,staff),
     sendReceipts:async transaction=>{
       let receipt = null;
       try { receipt = await emailReceipt(env,stmt,transaction); } catch (error) { console.error('Receipt email failed',error); }
       return {receipt, whatsapp:await whatsappReceiptFor(env,stmt,transaction)};
-    }});
-  if (desk) return desk;
+    }};
+  const handled = await frontDesk(context) ?? await operations(context);
+  if (handled) return handled;
   if (get && path==='/api/cleaning') {
     if (!['owner','staff'].includes(user.role)) fail('Housekeeping access required.',403);
     const isOwner = user.role==='owner';
@@ -1200,7 +1343,7 @@ async function api(request, env, url) {
       FROM checkout_cleaning t JOIN bookings b ON b.id=t.booking LEFT JOIN partner_listings p ON p.id=b.room
       LEFT JOIN cleaning_assignments c ON c.turnover=t.booking AND c.status<>'cancelled'
       LEFT JOIN reports r ON r.id=c.damage_report
-      WHERE c.id IS NULL OR c.status IN ('scheduled','in_progress') OR c.outcome='damage'
+      WHERE t.ready_at IS NULL AND (c.id IS NULL OR c.status IN ('scheduled','in_progress') OR c.outcome='damage')
       ORDER BY t.queued_at DESC`) : [];
     return json({assignments,turnovers,today:today(),partnerRooms:isOwner ? await operationalRooms() : []});
   }
@@ -1229,6 +1372,7 @@ async function api(request, env, url) {
       id,room.id,data.workDate,data.start,data.end,instructions,user.id,new Date().toISOString(),turnover,
       data.staff,data.workDate,data.end,data.start,turnover,turnover).run();
     if (!result.meta.changes) fail('Check the staff schedule and whether this checkout task is already assigned.',409);
+    await record(stmt,user,`Cleaning given to ${(await stmt('SELECT email FROM accounts WHERE id=?',data.staff).first()).email} for ${data.workDate}`,{room:room.id});
     return json({id},201);
   }
   if (!get && path==='/api/cleaning-action') {
@@ -1268,6 +1412,8 @@ async function api(request, env, url) {
     } else fail('Choose a valid schedule action.');
     if (!result.meta.changes) fail(data.action==='mark-ready' ? 'Resolve the damage report before marking the room ready.'
       : 'That action is unavailable. Staff can clock in on their scheduled date after finishing any active assignment.',409);
+    const cleaned = await stmt('SELECT room,outcome FROM cleaning_assignments WHERE id=?',data.id).first();
+    await record(stmt,user,{cancel:'Cleaning cancelled','mark-ready':'Apartment marked ready','clock-in':'Cleaning started','clock-out':`Cleaning finished${cleaned.outcome==='damage' ? ', damage found' : ''}`}[data.action],{room:cleaned.room});
     return json({});
   }
   if (get && path==='/api/staff-directory') {
@@ -1419,6 +1565,7 @@ async function api(request, env, url) {
     if (!result.meta.changes) fail(settlesBooking ? 'Check the full amount due and use a new payment reference.' : 'Check the booking, refund amount, or duplicate transaction reference.',409);
     await recordBooking(stmt,user,`${data.kind==='payment' ? 'Payment' : 'Refund'} of ${receiptMoney(amount).replace('.00','')} recorded`,data.booking);
     let receipt = null, whatsapp = null;
+    if (confirmed) await bookingMail(env,stmt,data.booking,'confirmed');
     if (data.kind==='payment') {
       try { receipt = await emailReceipt(env, stmt, transaction); } catch (error) { console.error('Receipt email failed', error); }
       whatsapp = await whatsappReceiptFor(env, stmt, transaction);
@@ -1466,6 +1613,8 @@ async function api(request, env, url) {
         stmt(`DELETE FROM additional_booking_guests WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM booking_identity WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM walk_in_bookings WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM guest_requests WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM booking_messages WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM log_book WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM booking_prices WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM bachs_checkouts WHERE booking ${where}`, ...ids),
@@ -1501,13 +1650,14 @@ async function api(request, env, url) {
       VALUES (1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
       silver_stays=excluded.silver_stays,silver_kobo=excluded.silver_kobo,
       gold_stays=excluded.gold_stays,gold_kobo=excluded.gold_kobo`,silverStays,silverSpend,goldStays,goldSpend).run();
+    await record(stmt,user,'Loyalty rules changed');
     return json({});
   }
   if (get && path==='/api/caution-fees') {
     if (user.role !== 'owner') fail('Owner access required.',403);
     const fees = await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,a.email,p.name AS roomName,COALESCE(i.guest_name,w.guest_name) AS guest_name,
         f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,f.refund_reference,f.collected_at,f.decided_at,f.refunded_at,
-        t.booking AS turnover, c.status AS cleaning_status,c.outcome,r.details AS damageDetails,r.status AS damageStatus
+        t.booking AS turnover, t.ready_at, c.status AS cleaning_status,c.outcome,r.details AS damageDetails,r.status AS damageStatus
       FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN partner_listings p ON p.id=b.room
       LEFT JOIN caution_fees f ON f.booking=b.id
       LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
@@ -1555,6 +1705,7 @@ async function api(request, env, url) {
       const result = await stmt('INSERT INTO partner_businesses VALUES (?,?,?) ON CONFLICT(name) DO NOTHING',
         id,name,new Date().toISOString()).run();
       if (!result.meta.changes) fail('A business with this name already exists.',409);
+      await record(stmt,user,`Partner added: ${name}`);
       return json({id},201);
     }
     if (!get && path==='/api/partner-listing') {
@@ -1567,6 +1718,7 @@ async function api(request, env, url) {
         const result = await stmt('UPDATE partner_listings SET name=?,location=?,description=?,photo=? WHERE id=?',
           name,location,description,photo,data.id).run();
         if (!result.meta.changes) fail('Listing not found.',404);
+        await record(stmt,user,`Partner apartment edited: ${name}`,{room:data.id});
         return json({id:data.id});
       }
       if (!apartmentTypes.some(type=>type.id===data.type)) fail('Choose an apartment layout.');
@@ -1576,12 +1728,14 @@ async function api(request, env, url) {
         SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM partner_businesses WHERE id=?)`,
         id,data.business,name,data.type,location,description,photo,new Date().toISOString(),data.business).run();
       if (!result.meta.changes) fail('Choose a partner business.');
+      await record(stmt,user,`Partner apartment added: ${name}`,{room:id});
       return json({id},201);
     }
     if (!get && path==='/api/partner-visibility') {
       if (typeof data.id !== 'string' || typeof data.published !== 'boolean') fail('Invalid listing update.');
       const result = await stmt('UPDATE partner_listings SET published=? WHERE id=?',Number(data.published),data.id).run();
       if (!result.meta.changes) fail('Listing not found.',404);
+      await record(stmt,user,data.published ? 'Partner apartment shown on the website' : 'Partner apartment hidden from the website',{room:data.id});
       return json({published:data.published});
     }
   }
@@ -1622,13 +1776,16 @@ async function api(request, env, url) {
     return json({});
   }
   if (get && path === '/api/dashboard') {
+    if (user.role!=='guest') await sendReminders(env,stmt,5);
     if (user.role === 'owner') return json({
-      bookings:(await all(`SELECT b.*,a.email,p.name AS roomName,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,i.id_type,COALESCE(i.guest_count,w.guest_count) AS guest_count,i.removed_at,
+      bookings:(await flagBlocked(stmt,await all(`SELECT b.*,a.email,p.name AS roomName,i.whatsapp,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,i.id_type,COALESCE(i.guest_count,w.guest_count) AS guest_count,i.removed_at,
         w.booking IS NOT NULL AS walk_in,w.phone,w.note,s.email AS recorded_by,
-        CASE WHEN w.booking IS NULL THEN NULL ELSE COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) END AS paid_kobo,q.total_kobo AS quoted_kobo,q.priced_through
+        COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,q.total_kobo AS quoted_kobo,q.priced_through
         FROM bookings b JOIN accounts a ON b.account=a.id LEFT JOIN partner_listings p ON p.id=b.room
         LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id
-        LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN accounts s ON s.id=w.recorded_by ORDER BY b.arrival DESC`)).map(shownEmail),
+        LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN accounts s ON s.id=w.recorded_by ORDER BY b.arrival DESC`))).map(shownEmail),
+      notes:await all("SELECT booking,kind,details,created FROM log_book WHERE kind<>'activity' AND booking IS NOT NULL ORDER BY created DESC"),
+      requests:(await stmt("SELECT COUNT(*) AS n FROM guest_requests WHERE status='open' AND staff IS NULL").first()).n,
       incidents:(await stmt("SELECT COUNT(*) AS n FROM log_book WHERE kind IN ('incident','emergency') AND created>?",new Date(Date.now()-86400000).toISOString()).first()).n,
       reports:await all('SELECT r.*,a.email,a.role,p.name AS roomName FROM reports r JOIN accounts a ON r.account=a.id LEFT JOIN partner_listings p ON p.id=r.room ORDER BY r.created DESC'),
       partnerRooms:await operationalRooms(),
@@ -1636,13 +1793,14 @@ async function api(request, env, url) {
       additionalGuests:await all('SELECT booking,person,guest_name,id_type FROM additional_booking_guests ORDER BY booking,person')
     });
     return json({
-      bookings:await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,b.hold_until,b.expired_at,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,COALESCE(i.guest_count,w.guest_count) AS guest_count,q.total_kobo AS quoted_kobo,q.priced_through,
+      bookings:await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,b.hold_until,b.expired_at,b.no_show_at,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,COALESCE(i.guest_count,w.guest_count) AS guest_count,q.total_kobo AS quoted_kobo,q.priced_through,
         q.caution_kobo AS quoted_caution_kobo,e.hold_until AS extension_hold,e.previous_departure AS extension_from,
         COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
         FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id
         LEFT JOIN stay_extensions e ON e.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC`,user.id),
       reports:await all('SELECT r.id,r.room,r.category,r.details,r.status,r.created,p.name AS roomName FROM reports r LEFT JOIN partner_listings p ON p.id=r.room WHERE r.account=? ORDER BY r.created DESC',user.id),
-      partnerRooms:user.role==='staff' ? await operationalRooms() : []
+      partnerRooms:user.role==='staff' ? await operationalRooms() : [],
+      confirmEmail:user.role==='guest' && Boolean(await stmt('SELECT 1 AS ok FROM email_confirmations WHERE account=? AND confirmed_at IS NULL',user.id).first())
     });
   }
   if (get && path === '/api/qr') {
@@ -1666,6 +1824,20 @@ async function api(request, env, url) {
   if (!get && path === '/api/booking-action') {
     // Managers look after the walk-ins; every other booking stays with the owner.
     if (user.role !== 'owner' && !(canRunDesk(user) && typeof data.id==='string' && await stmt('SELECT 1 AS ok FROM walk_in_bookings WHERE booking=?',data.id).first())) fail('Owner access required.',403);
+    // The guest never came: the dates are freed, and can be taken back if the guest turns up late.
+    if (data.action==='no-show' || data.action==='undo-no-show') {
+      const undo = data.action==='undo-no-show';
+      const booking = await stmt('SELECT * FROM bookings WHERE id=?',String(data.id)).first();
+      if (!booking) fail('Booking not found.',404);
+      const linked = conflictingRooms(await roomFor(stmt,booking.room));
+      const result = undo ? await stmt(`UPDATE bookings SET status='confirmed',no_show_at=NULL WHERE id=? AND no_show_at IS NOT NULL AND departure>? AND NOT EXISTS
+          (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(linked)}) AND ${occupying} AND id<>? AND arrival<=? AND (departure>? OR (departure=? AND status<>'blocked')))`,
+          booking.id,today(),...linked,booking.id,booking.departure,booking.arrival,booking.arrival).run()
+        : await stmt("UPDATE bookings SET status='cancelled',no_show_at=? WHERE id=? AND status='confirmed' AND arrival<=?",new Date().toISOString(),booking.id,today()).run();
+      if (!result.meta.changes) fail(undo ? 'Those dates have been taken by another booking, or the stay is over.' : 'Only a confirmed booking can be marked as a no-show, from its check-in day.',409);
+      await recordBooking(stmt,user,undo ? 'No-show undone' : 'Marked as a no-show',booking.id);
+      return json({status:undo ? 'confirmed' : 'cancelled',noShow:!undo});
+    }
     if (typeof data.action !== 'string' || !Object.hasOwn(ownerActions,data.action) || typeof data.id !== 'string') fail('Invalid booking action.');
     const action = ownerActions[data.action];
     const current = today();
@@ -1717,6 +1889,7 @@ async function api(request, env, url) {
         booking.id,booking.departure,booking.departure,extra.totalKobo,new Date(Date.now()+holdMs).toISOString(),new Date().toISOString())
     ]))[0] : await update.run();
     if (!result.meta.changes) fail('The apartment is unavailable for those extra nights, or your booking has changed.',409);
+    await recordBooking(stmt,user,`Guest extended to ${data.departure}${extra ? ', waiting for payment' : ''}`,booking.id);
     const due = await stmt(`SELECT q.total_kobo - COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=q.booking),0) AS kobo
       FROM booking_prices q WHERE q.booking=?`,booking.id).first();
     return json({id:booking.id, due:Math.max(0,due?.kobo ?? 0)});
@@ -1731,6 +1904,7 @@ async function api(request, env, url) {
     if (user.role === 'guest' && !await stmt(`SELECT id FROM bookings WHERE account=? AND room=? AND ${activeStay} AND arrival<=? AND departure>=?`, user.id,room.id,today(),today()).first()) fail('An active booking for this room is required.',403);
     const id = crypto.randomUUID();
     await stmt('INSERT INTO reports (id,account,room,category,details,created) VALUES (?,?,?,?,?,?)',id,user.id,room.id,data.category,details,new Date().toISOString()).run();
+    await record(stmt,user,`${data.category} report sent`,{room:room.id});
     return json({id},201);
   }
   if (!get && path === '/api/resolve') {

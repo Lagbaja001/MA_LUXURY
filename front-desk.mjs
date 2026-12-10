@@ -2,6 +2,7 @@
 // A walk-in is saved as an ordinary booking, so the guest calendar, Make It Sell, payments, caution fees
 // and checkout cleaning treat it like any other stay. Only the guest's details live in walk_in_bookings.
 import {quoteBooking, shiftDate} from './pricing.js';
+import {workTimes} from './operations.mjs';
 
 // Bookings belong to a guest account with an email address. A walk-in who gives none gets an account at an
 // address that can't exist (.invalid is reserved), which is never shown or written to.
@@ -34,7 +35,7 @@ export async function recordBooking(stmt, user, action, booking) {
 /** Answers the front-desk routes, or returns null so the caller carries on. */
 export async function frontDesk(ctx) {
   const {path, get, url, data, user, env, stmt, all, json, fail, today, date, dates, requiredText, emailAddress, amountInKobo,
-    phoneNumber, operationalRoom, operationalRooms, rooms, conflictingRooms, occupying, placeholders, bookingInsert, paymentMethods, sendReceipts} = ctx;
+    phoneNumber, operationalRoom, operationalRooms, rooms, conflictingRooms, occupying, placeholders, bookingInsert, paymentMethods, sendReceipts, bookingMail, findBlocked} = ctx;
   const now = () => new Date().toISOString();
   const naira = kobo => '₦'+(kobo/100).toLocaleString('en-US');
 
@@ -105,6 +106,8 @@ export async function frontDesk(ctx) {
       : phone ? await stmt(`SELECT a.id,a.role FROM walk_in_bookings w JOIN bookings b ON b.id=w.booking JOIN accounts a ON a.id=b.account
           WHERE w.phone=? AND a.role='guest' AND a.email LIKE ? ORDER BY w.created DESC LIMIT 1`,phone,'%'+noEmailDomain).first() : null;
     if (account && account.role!=='guest') fail('That email belongs to a staff account. Use the guest’s own email or leave it blank.',409);
+    const blocked = await findBlocked(stmt,{name,phone,email});
+    if (blocked && data.allowBlocked!=='yes') return json({blocked:true,error:`${blocked.sure ? `${blocked.name} is on your blocked list` : `A guest named ${blocked.name} is on your blocked list`}: ${blocked.reason}`},409);
     const id = crypto.randomUUID(), transaction = crypto.randomUUID(), created = now();
     const setup = [];
     if (!account) {
@@ -134,52 +137,87 @@ export async function frontDesk(ctx) {
     }
     if (!results[setup.length].meta.changes) fail(await clash(room,data.arrival,data.departure),409);
     await recordBooking(stmt,user,here ? 'Walk-in checked in' : 'Walk-in booked',id);
+    if (blocked) await recordBooking(stmt,user,'Booked although the name or contact is on the blocked list',id);
     if (paid) await recordBooking(stmt,user,`Payment of ${naira(paid)} recorded`,id);
     if (caution) await recordBooking(stmt,user,`Caution deposit of ${naira(caution)} collected`,id);
     const receipts = paid ? await sendReceipts(transaction) : {receipt:null,whatsapp:null};
+    if (!here && email) await bookingMail(id,'confirmed');
     return json({id, status:here?'checked_in':'confirmed', total, paid, caution, account:account.id, ...receipts},201);
   }
 
-  // The guest stays longer, leaves early, or the agreed price changes.
-  if (!get && path==='/api/walk-in-change') {
+  // Moves a booking to other dates or another apartment, or changes its price. Managers change walk-ins; the owner changes any booking.
+  if (!get && path==='/api/booking-change') {
     if (!runsDesk(user)) fail('Owner or manager access required.',403);
-    const booking = typeof data.id==='string' ? await stmt(`SELECT b.* FROM bookings b JOIN walk_in_bookings w ON w.booking=b.id
+    const booking = typeof data.id==='string' ? await stmt(`SELECT b.*,w.booking IS NOT NULL AS walk_in,COALESCE(i.guest_count,w.guest_count) AS guests
+      FROM bookings b LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id
       WHERE b.id=? AND b.status IN ('confirmed','checked_in')`,data.id).first() : null;
-    if (!booking) fail('This walk-in stay has ended or was cancelled.',404);
-    const room = await operationalRoom(stmt,booking.room);
-    dates(booking.arrival,data.departure);
-    if (data.departure<today()) fail('Checkout can’t be in the past.');
+    if (!booking) fail('Only a confirmed or checked-in booking can be changed.',404);
+    if (user.role!=='owner' && !booking.walk_in) fail('Managers can change walk-in bookings. Ask the owner to change this one.',403);
+    const day = today();
+    const room = await operationalRoom(stmt,data.room || booking.room);
+    const arrival = data.arrival || booking.arrival, departure = data.departure;
+    if (room.retired && room.id!==booking.room) fail('This apartment is no longer offered.',410);
+    dates(arrival,departure);
+    if (arrival!==booking.arrival && booking.status==='checked_in') fail('This guest has already checked in, so the check-in date stays the same.');
+    if (arrival!==booking.arrival && arrival<(booking.walk_in ? earliestArrival(day) : day)) fail('Check-in can’t be in the past.');
+    if (departure<day) fail('Checkout can’t be in the past.');
+    if (room.id!==booking.room && room.capacity && booking.guests>room.capacity) fail(`${room.name} accommodates up to ${room.capacity} guests. This booking is for ${booking.guests}.`);
     const total = String(data.total ?? '').trim() ? amountInKobo(String(data.total).trim()) : null;
-    if (data.departure===booking.departure && !total) fail('Choose a new checkout date or price.');
-    const quote = quoteBooking(room,booking.arrival,data.departure);
+    const before = await stmt('SELECT total_kobo FROM booking_prices WHERE booking=?',booking.id).first();
+    const moved = room.id!==booking.room || arrival!==booking.arrival || departure!==booking.departure;
+    if (!moved && (!total || total===before?.total_kobo)) fail('Change the dates, the apartment or the price first.');
+    const quote = quoteBooking(room,arrival,departure);
     const ids = conflictingRooms(room);
-    const [moved] = await env.DB.batch([
-      stmt(`UPDATE bookings SET departure=? WHERE id=? AND departure=? AND status IN ('confirmed','checked_in') AND NOT EXISTS
-        (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(ids)}) AND ${occupying} AND id<>? AND arrival<=?
-         AND (departure>? OR (departure=? AND status<>'blocked')))`,
-        data.departure,booking.id,booking.departure,...ids,booking.id,data.departure,booking.arrival,booking.arrival),
-      ...(total ? [stmt(`INSERT INTO booking_prices (booking,total_kobo,priced_through,discount_kobo) SELECT id,?,?,? FROM bookings WHERE id=? AND departure=?
+    const saved = 'FROM bookings WHERE id=? AND room=? AND arrival=? AND departure=?', values = [booking.id,room.id,arrival,departure];
+    const [result] = await env.DB.batch([
+      stmt(`UPDATE bookings SET room=?,arrival=?,departure=? WHERE id=? AND room=? AND arrival=? AND departure=? AND status=?
+        ${moved ? `AND NOT EXISTS (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(ids)}) AND ${occupying} AND id<>? AND arrival<=?
+         AND (departure>? OR (departure=? AND status<>'blocked')))` : ''}`,
+        room.id,arrival,departure,booking.id,booking.room,booking.arrival,booking.departure,booking.status,
+        ...(moved ? [...ids,booking.id,departure,arrival,arrival] : [])),
+      ...(total ? [stmt(`INSERT INTO booking_prices (booking,total_kobo,priced_through,discount_kobo) SELECT id,?,?,? ${saved}
         ON CONFLICT(booking) DO UPDATE SET total_kobo=excluded.total_kobo,priced_through=excluded.priced_through,discount_kobo=excluded.discount_kobo`,
-        total,data.departure,total===quote?.totalKobo ? quote.discountKobo : 0,booking.id,data.departure)] : [])
+        total,departure,total===quote?.totalKobo ? quote.discountKobo : 0,...values)] : []),
+      // The new dates and price replace an extension the guest has not paid for yet.
+      stmt(`DELETE FROM stay_extensions WHERE booking IN (SELECT id ${saved})`,...values),
+      ...(arrival!==booking.arrival ? [stmt(`DELETE FROM booking_messages WHERE kind='reminder' AND booking IN (SELECT id ${saved})`,...values)] : [])
     ]);
-    if (!moved.meta.changes) fail(await clash(room,booking.arrival,data.departure,booking.id),409);
-    await recordBooking(stmt,user,data.departure===booking.departure ? `Price set to ${naira(total)}` : `Checkout moved from ${booking.departure} to ${data.departure}`,booking.id);
-    return json({});
+    if (!result.meta.changes) fail(await clash(room,arrival,departure,booking.id),409);
+    const said = [room.id!==booking.room && `moved from ${rooms.find(r=>r.id===booking.room)?.name ?? booking.room}`,
+      (arrival!==booking.arrival || departure!==booking.departure) && `dates changed from ${booking.arrival} – ${booking.departure} to ${arrival} – ${departure}`,
+      total && total!==before?.total_kobo && `price set to ${naira(total)}`].filter(Boolean).join(', ');
+    await recordBooking(stmt,user,said[0].toUpperCase()+said.slice(1),booking.id);
+    return json({emailed:data.notify==='yes' ? await bookingMail(booking.id,'changed') : null});
   }
 
   if (path==='/api/log-book') {
     if (!['owner','staff'].includes(user.role)) fail('Staff access required.',403);
     if (get) {
       const everything = runsDesk(user);
-      const entries = await all(`SELECT l.id,l.kind,l.room,l.booking,l.details,l.created,a.email,a.role,a.staff_role,p.name AS roomName
+      const select = `SELECT l.id,l.kind,l.room,l.booking,l.details,l.created,a.email,a.role,a.staff_role,p.name AS roomName${everything ? ',COALESCE(i.guest_name,w.guest_name) AS guest' : ''}
         FROM log_book l JOIN accounts a ON a.id=l.account LEFT JOIN partner_listings p ON p.id=l.room
-        ${everything ? '' : "WHERE l.account=? AND l.kind<>'activity'"} ORDER BY l.created DESC LIMIT 400`,...(everything ? [] : [user.id]));
-      return json({entries, everything, today:today(), partnerRooms:await operationalRooms()});
+        LEFT JOIN booking_identity i ON i.booking=l.booking LEFT JOIN walk_in_bookings w ON w.booking=l.booking`;
+      // Read separately, so many automatic entries never push out what people wrote.
+      const written = await all(`${select} WHERE l.kind<>'activity'${everything ? '' : ' AND l.account=?'} ORDER BY l.created DESC LIMIT 300`,...(everything ? [] : [user.id]));
+      const actions = everything ? await all(`${select} WHERE l.kind='activity' ORDER BY l.created DESC LIMIT 400`) : [];
+      return json({entries:[...written,...actions].sort((a,b)=>a.created<b.created ? 1 : -1).map(shownEmail), everything, today:today(), partnerRooms:await operationalRooms(),
+        stays:everything ? (await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,COALESCE(i.guest_name,w.guest_name) AS guest FROM bookings b
+          LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
+          WHERE b.arrival<=? AND (b.status='checked_in' OR (b.status='checked_out' AND b.departure>=?)) ORDER BY b.arrival DESC`,today(),shiftDate(today(),-7)))
+          .map(stay=>({...stay,rooms:rooms.filter(room=>(rooms.find(r=>r.id===stay.room)?.resources ?? []).some(part=>room.resources.includes(part))).map(room=>room.id).concat(stay.room)})) : []});
     }
     if (!['note','incident','emergency'].includes(data.kind)) fail('Choose what kind of entry this is.');
     const details = requiredText(data.details,'what happened, in a note',2000);
     const room = data.room ? await operationalRoom(stmt,data.room) : null;
-    await logInsert(stmt,user,details,{kind:data.kind,room:room?.id ?? null}).run();
+    // An entry about an apartment belongs to the stay of whoever is checked in there, unless the desk picks another.
+    let stay = null;
+    if (room && data.stay!=='none') {
+      const linked = conflictingRooms(room);
+      stay = runsDesk(user) && data.stay
+        ? await stmt(`SELECT id FROM bookings WHERE id=? AND room IN (${placeholders(linked)})`,String(data.stay),...linked).first()
+        : await stmt(`SELECT id FROM bookings WHERE room IN (${placeholders(linked)}) AND status='checked_in' AND arrival<=? ORDER BY room=? DESC LIMIT 1`,...linked,today(),room.id).first();
+    }
+    await logInsert(stmt,user,details,{kind:data.kind,room:room?.id ?? null,booking:stay?.id ?? null}).run();
     return json({},201);
   }
 
@@ -187,11 +225,12 @@ export async function frontDesk(ctx) {
     if (!['owner','staff'].includes(user.role)) fail('Staff access required.',403);
     if (get && user.role==='owner') {
       const start = shiftDate(today(),-13);
-      return json({today:today(), shifts:await all(`SELECT s.id,s.started_at,s.ended_at,s.note,a.email,a.staff_role
+      return json({today:today(), times:await workTimes(stmt), shifts:await all(`SELECT s.id,s.started_at,s.ended_at,s.note,a.email,a.staff_role
         FROM staff_shifts s JOIN accounts a ON a.id=s.staff WHERE s.ended_at IS NULL OR s.started_at>=? ORDER BY s.started_at DESC`,start)});
     }
     if (user.role!=='staff') fail('Staff access required.',403);
     if (get) return json({
+      times:await workTimes(stmt),
       open:await stmt('SELECT id,started_at FROM staff_shifts WHERE staff=? AND ended_at IS NULL',user.id).first(),
       shifts:await all('SELECT id,started_at,ended_at,note FROM staff_shifts WHERE staff=? AND ended_at IS NOT NULL ORDER BY started_at DESC LIMIT 14',user.id)
     });
