@@ -268,13 +268,13 @@ function catalog() {
   const featured = roomFor('countryside-max');
   const exterior = '/previews/ma-luxury-exterior.webp';
   main.classList.toggle('home',home);
-  main.innerHTML = (home ? `<section class="frame home-intro" data-chapter="Arrive" data-time="10:00">
+  main.innerHTML = (home ? `<section class="frame home-intro" data-chapter="Arrive" data-time="14:00">
     <div class="home-photos">
       <div class="hero-cover"><img ${imageAttrs(exterior,heroSizes)} alt="MA Luxury Apartments exterior at night" fetchpriority="high"></div>
     </div>
     <div class="home-copy">
       <h1 data-reveal="words">${words('Serviced apartments.')}</h1>
-      <p data-reveal="blur" style="--d:3">Studios, two-bedroom and three-bedroom stays. Free Wi‑Fi, smart TVs with Netflix and YouTube, air conditioning and 24/7 solar power in every apartment.</p>
+      <p data-reveal="blur" style="--d:3">Studios, two-bedroom and three-bedroom stays. Free Wi‑Fi, 55-inch smart TVs with Netflix and YouTube, air conditioning and 24/7 solar power in every apartment.</p>
       <a class="button" href="/stays">Browse apartments</a>
     </div>
     ${featured ? `<a class="hero-property" href="/apartment/countryside-max"><span class="hero-property-title">Countryside Max<small>Three bedrooms · Up to ${guestLabel(featured.capacity ?? 6)}</small></span>${chevron('right')}</a>` : ''}
@@ -286,8 +286,8 @@ function catalog() {
 /* ── Scroll story: a stay at MA Luxury, from check-in to checkout ── */
 const words = text => `<span class="words">${String(text).split(' ').map((word,i)=>`<span class="word"><span style="--w:${i}">${esc(word)}</span></span>`).join(' ')}</span>`;
 const storyRooms = [
-  {time:'11:00', label:'Living room', text:'A sectional sofa and a wall-mounted TV.', src:'/previews/countryside-living-full.webp'},
-  {time:'13:00', label:'Kitchen', text:'Gas hob, oven and microwave.', src:'/previews/darien-kitchen-alt-full.webp'},
+  {time:'15:00', label:'Living room', text:'A sectional sofa and a wall-mounted TV.', src:'/previews/countryside-living-full.webp'},
+  {time:'18:00', label:'Kitchen', text:'Gas hob, oven and microwave.', src:'/previews/darien-kitchen-alt-full.webp'},
   {time:'22:00', label:'Bedrooms', text:'Three bedrooms with beds made and towels laid out.', src:'/previews/countryside-bedroom-one-full.webp'},
   {time:'07:30', label:'Bathroom', text:'Marble-look tiling and a lit vanity mirror.', src:'/previews/shared-bathroom-full.webp'}
 ];
@@ -295,14 +295,14 @@ const bookingSteps = [
   ['Pick your dates','Choose check-in and checkout on the calendar.'],
   ['Add the guest','The staying guest’s name and one ID.'],
   ['Pay to confirm','Full payment confirms your booking.'],
-  ['Check in','From 11 a.m. Checkout is by 11 a.m.']
+  ['Check in','From 2 p.m. Checkout is by 11 a.m.']
 ];
 const readyChecklist = ['Cleaner assigned','Room cleaned','Condition checked','Marked ready'];
 const keyIcon = '<span class="key-card" aria-hidden="true"><span></span></span>';
 const checkIcon = svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>','class="check"');
 
 function howSection() {
-  return `<section class="how" data-chapter="Booking" data-time="10:40" aria-labelledby="how-heading">
+  return `<section class="how" data-chapter="Booking" data-time="14:20" aria-labelledby="how-heading">
     <div class="frame">
       <div class="section-head"><h2 id="how-heading" data-reveal="words">${words('How booking works.')}</h2>
         <p data-reveal="blur" style="--d:2">Four steps, all on this site.</p></div>
@@ -326,7 +326,7 @@ function storySection(featured) {
         </article>`).join('')}</div>
         <div class="story-stage" aria-hidden="true">
           ${storyRooms.map((room,i)=>`<img ${imageAttrs(room.src,'(max-width: 900px) 100vw, 50vw')} alt="" loading="lazy" data-stage="${i}">`).join('')}
-          <span class="osd osd-top"><span class="rec"></span><span id="osd-time">11:00</span></span>
+          <span class="osd osd-top"><span class="rec"></span><span id="osd-time">15:00</span></span>
           <span class="osd osd-name">Countryside Max</span>
           <span class="osd osd-room" id="osd-room">Living room</span>
         </div>
@@ -335,7 +335,7 @@ function storySection(featured) {
   </section>`;
 }
 function readySection() {
-  return `<section class="ready" id="ready" data-chapter="Checkout" data-time="14:00" aria-labelledby="ready-heading">
+  return `<section class="ready" id="ready" data-chapter="Checkout" data-time="11:00" aria-labelledby="ready-heading">
     <div class="frame">
       <div class="ready-status"><span id="ready-label">Getting it ready for the next guest</span><span id="ready-percent">0%</span></div>
       <div class="ready-bar" aria-hidden="true"><span id="ready-fill"></span></div>
@@ -346,10 +346,10 @@ function readySection() {
   </section>`;
 }
 function stayRail() {
-  const hours = Array.from({length:29},(_,i)=>(10+i)%24);
+  const hours = Array.from({length:22},(_,i)=>(14+i)%24);
   return `<aside class="stay-rail" aria-hidden="true">
     <div class="rail-ruler" id="rail-ruler">${hours.map((hour,i)=>`<span style="top:${i*48}px">${String(hour).padStart(2,'0')}</span>`).join('')}</div>
-    <div class="rail-readout"><span class="rail-day" id="rail-day">Day 1</span><span class="rail-time" id="rail-time">10:00</span><span class="rail-chapter" id="rail-chapter">Arrive</span></div>
+    <div class="rail-readout"><span class="rail-day" id="rail-day">Day 1</span><span class="rail-time" id="rail-time">14:00</span><span class="rail-chapter" id="rail-chapter">Arrive</span></div>
   </aside>`;
 }
 
@@ -408,7 +408,7 @@ function wireStayScroll() {
     const vh = innerHeight;
     const marker = vh*0.5;
     // ---- reads ----
-    // Story rooms anchor at their middle, where the heading sits, so the clock reads 13:00 as "Kitchen" passes.
+    // Story rooms anchor at their middle, where the heading sits, so the clock reads 18:00 as "Kitchen" passes.
     const anchorTops = anchors.map(a=>{ const r = a.el.getBoundingClientRect(); return a.el.dataset.step ? r.top+r.height/2 : r.top; });
     const heroRect = hero.getBoundingClientRect();
     const howRect = how.getBoundingClientRect();
@@ -431,7 +431,7 @@ function wireStayScroll() {
     railTime.textContent = fmt(minutes);
     railDay.textContent = minutes>=1440 ? 'Day 2' : 'Day 1';
     railChapter.textContent = chapter;
-    ruler.style.transform = `translate3d(0,${(-(minutes-600)/60*48).toFixed(1)}px,0)`;
+    ruler.style.transform = `translate3d(0,${(-(minutes-840)/60*48).toFixed(1)}px,0)`;
     rail.classList.toggle('on-dark', darkRects.some(r=>r.top<marker && r.bottom>marker));
 
     if (!still) {
@@ -481,7 +481,7 @@ function renderCatalog(home) {
   const listed = rooms.filter(room=>!room.unlisted).sort((left,right)=>
     standardRate(left)-standardRate(right) || left.name.localeCompare(right.name));
   const count = type => listed.filter(room => !type || room.type === type).length;
-  return `<section id="apartments" class="frame catalog${selected ? ' filtered' : ''}" data-chapter="Apartments" data-time="10:20">
+  return `<section id="apartments" class="frame catalog${selected ? ' filtered' : ''}" data-chapter="Apartments" data-time="14:10">
     <div class="catalog-heading"><${heading} data-reveal="words">${words(selectedLabel)}</${heading}>
     <nav class="category-nav" aria-label="Apartment types">${tabs.map(type=>`<a href="${filter(type.id)}" ${selected===type.id?'aria-current="true"':''}>${esc(type.label)}<span class="count">${count(type.id)}</span></a>`).join('')}</nav></div>
     ${apartmentTypes.filter(type => !selected || type.id === selected).map((type,index) => `<section class="apartment-category" ${selected ? `aria-label="${esc(type.label)}"` : `aria-labelledby="category-${type.id}"`}>
@@ -619,7 +619,7 @@ const shiftMonth = (month, offset) => {
 
 function dateControls(showTimes = false) {
   return `<div class="reservation-dates" role="group" aria-label="Stay dates">
-    ${[['arrival','Check-in','From 11 a.m.'],['departure','Checkout','By 11 a.m.']].map(([part,label,time])=>
+    ${[['arrival','Check-in','From 2 p.m.'],['departure','Checkout','By 11 a.m.']].map(([part,label,time])=>
       `<button type="button" data-date-part="${part}" aria-controls="calendar-months" aria-pressed="${part==='arrival'}" disabled>
         <span class="date-name">${label}</span><strong>Select a date</strong>${showTimes ? `<small>${time}</small>` : ''}
       </button>`).join('')}
@@ -993,7 +993,7 @@ async function wireAvailability(room) {
         fields.whatsapp.focus();
         return;
       }
-      document.getElementById('review-arrival').textContent = dateLabel.format(new Date(arrival))+' from 11 a.m.';
+      document.getElementById('review-arrival').textContent = dateLabel.format(new Date(arrival))+' from 2 p.m.';
       document.getElementById('review-departure').textContent = dateLabel.format(new Date(departure))+' by 11 a.m.';
       document.getElementById('review-stay').textContent = nightLabel(nights(departure))+' · '+guestLabel(Number(fields.guestCount.value));
       document.getElementById('review-guest').textContent = fields.guestName.value.trim()+' · '+documentLabels[fields.idType.value];
@@ -1080,14 +1080,14 @@ function apartmentFacts(room) {
   const facts = [
     room.bedrooms!==undefined && ['Bedrooms', room.bedrooms ? String(room.bedrooms) : 'Studio'],
     room.capacity && ['Guests', 'Up to '+room.capacity],
-    ['Check-in', 'From 11 a.m.'],
+    ['Check-in', 'From 2 p.m.'],
     ['Checkout', 'By 11 a.m.']
   ].filter(Boolean);
   return `<dl class="apartment-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${amenityList(room)}${featureList(room)}`;
 }
 const amenityInfo = {
   wifi: ['Free Wi‑Fi', 'Internet throughout the apartment', svg('<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.2" r=".9" fill="currentColor"/>')],
-  tv: ['Smart TV', 'Wall-mounted, with streaming apps', svg('<rect x="2.5" y="4.5" width="19" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 17v3.5"/>')],
+  tv: ['55-inch smart TV', 'Wall-mounted, with streaming apps', svg('<rect x="2.5" y="4.5" width="19" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 17v3.5"/>')],
   netflix: ['Netflix', 'Films and shows on the TV', svg('<path d="M7.5 3.5v17M16.5 3.5v17M7.5 3.5l9 17"/>')],
   youtube: ['YouTube', 'Videos and music on the TV', svg('<rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="M10 9.2v5.6l4.8-2.8z"/>')],
   'youtube-premium': ['YouTube Premium', 'Videos and music, no ads', svg('<rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="M10 9.2v5.6l4.8-2.8z"/>')],
@@ -1105,7 +1105,8 @@ function amenityList(room) {
   if (!items.length) return '';
   return `<section class="amenities" aria-labelledby="amenities-heading"><h3 id="amenities-heading">What’s included</h3><ul>${items.map(key => {
     const [name, detail, glyph] = amenityInfo[key];
-    return `<li>${glyph}<span><strong>${name}</strong><small>${detail}</small></span></li>`;
+    const note = key==='tv' && room.type!=='studio' ? 'In every bedroom, plus a 65-inch in the living room' : detail;
+    return `<li>${glyph}<span><strong>${name}</strong><small>${note}</small></span></li>`;
   }).join('')}</ul></section>`;
 }
 function panelRate(room, compact=false) {
@@ -1222,7 +1223,7 @@ function stayCard(b) {
       <div class="stay-top"><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span><small>Booking <b class="booking-number">${esc(bookingReference(b))}</b></small></div>
       <h3><a href="/apartment/${esc(b.room)}">${esc(name)}</a></h3>
       <dl class="stay-dates">
-        <div><dt>Check-in</dt><dd>${shortDate.format(new Date(b.arrival))}</dd><small>From 11 a.m.</small></div>
+        <div><dt>Check-in</dt><dd>${shortDate.format(new Date(b.arrival))}</dd><small>From 2 p.m.</small></div>
         <span class="stay-nights" aria-hidden="true">${nightLabel(nights)}</span>
         <div><dt>Checkout</dt><dd>${shortDate.format(new Date(b.departure))}</dd><small>By 11 a.m.</small></div>
       </dl>

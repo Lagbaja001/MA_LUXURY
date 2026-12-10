@@ -876,7 +876,7 @@ async function bookingMail(env, stmt, booking, kind) {
     const room = await roomFor(stmt,b.room);
     const [heading,intro] = bookingMails[kind];
     const nights = Math.round((Date.parse(b.departure)-Date.parse(b.arrival))/86400000);
-    const list = [['Guest',b.guest],['Apartment',room.name],['Check-in',longDay(b.arrival)+', from 11 a.m.'],['Checkout',longDay(b.departure)+', by 11 a.m.'],
+    const list = [['Guest',b.guest],['Apartment',room.name],['Check-in',longDay(b.arrival)+', from 2 p.m.'],['Checkout',longDay(b.departure)+', by 11 a.m.'],
       ['Stay',`${nights} ${nights===1?'night':'nights'}${b.guests ? `, ${b.guests} ${b.guests===1?'guest':'guests'}` : ''}`],
       ...(kind==='changed' && b.total_kobo ? [['Price',receiptMoney(b.total_kobo).replace('.00','')]] : []),
       ['Address',room.partner ? room.location : BUSINESS.address],['Booking number',await bookingNumber(stmt,b.id)]].filter(([,value])=>value);
