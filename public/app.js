@@ -1137,12 +1137,12 @@ function auth(title='', joinNext='') {
   main.innerHTML = `<section class="frame auth-layout${portal?' portal-auth':''}">
     <div class="auth-content">
       ${portal ? '<span class="portal-mark"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></span>' : ''}
-      <h1>${heading}</h1>${portal ? '<p class="portal-sub">Sign in to continue.</p>' : joining ? '<p class="portal-sub">Sign in with the email from your booking to add membership to your account.</p>' : ''}
+      <h1>${heading}</h1>
       <div class="panel auth-panel">
         ${path==='/staff' && params.has('activated') ? '<p class="notice" role="status">Account activated. Sign in with your new password.</p>' : ''}
         ${form('auth',input('Email address','email','email','autocomplete="email"')+input('Password','password','password',`minlength="12" maxlength="128" autocomplete="current-password"`),'Sign in')}
         ${path!=='/owner' && !path.startsWith('/owner/') ? `<a class="forgot-link" href="/forgot${path.startsWith('/staff')?'?from=staff':''}">${joining ? 'Forgot or need to set your password?' : 'Forgot password?'}</a>` : ''}
-        ${portal || joining ? '' : `<div class="auth-alternate"><span>New to MA Luxury?</span><a href="/signup${next ? '?next='+encodeURIComponent(next) : ''}">Create an account</a></div>`}
+        ${portal ? '' : `<div class="auth-alternate"><span>${joining ? 'No account yet?' : 'New to MA Luxury?'}</span><a href="/signup${next ? '?next='+encodeURIComponent(next) : ''}">Create an account</a></div>`}
       </div>
     </div>
     ${portal ? '<a class="portal-back" href="/">Back to website</a>' : ''}
@@ -1329,7 +1329,7 @@ async function account(view=viewFromPath(), feedback='') {
   // The stay to show first: the one just booked, one waiting for payment, then the nearest.
   const next = current.find(b=>b.id===request?.id) ?? current.find(b=>amountDue(b)) ?? current[0];
   const noStay = `<div class="guest-empty"><p>No upcoming stays.</p><a class="button" href="/stays">Browse apartments</a></div>`;
-  const addStay = `<details class="panel add-stay"><summary>Add a stay you booked at the front desk</summary><p class="muted">Type the booking number on your receipt. The stay moves into your account.</p>${form('add-stay',numberFields,'Add stay')}</details>`;
+  const addStay = `<details class="panel add-stay" ${stays.length ? '' : 'open'}><summary>Add a stay you booked at the front desk</summary><p class="muted">Type the booking number on your receipt. The stay moves into your account.</p>${form('add-stay',numberFields,'Add stay')}</details>`;
   const pages = {
     '':()=>`<div class="member-head"><h1>${first ? `Hi, ${esc(first)}` : 'Welcome'}</h1></div>
       ${joined ? `<div class="banner" role="status">${icon.check}<div><strong>You’re a member</strong><p>${member.points ? `Booking ${esc(member.joined_with)} counts, so you already have ${pointsText(member.points)} points.` : `You start at ${esc(member.tier)}. Points are added each time you pay for a stay.`}</p></div></div>` : ''}
@@ -1408,8 +1408,11 @@ async function joinPage() {
   const own = await api('membership');
   if (own.member) return location.replace('/account/membership');
   const number = (booking ?? own.can_join_with ?? '').toUpperCase().slice(0,10);
+  // Without a booking in the account, adding it is the first step, so it goes above the form.
+  const addFirst = `<p class="${own.can_join_with ? 'join-foot' : 'notice'}">Booked at the front desk? <a href="/account/stays">Add your booking in My stays</a> first.</p>`;
   main.innerHTML = `<section class="frame join-page"><div class="join-form">
       <h1>Become a member</h1><p class="join-sub">Membership is added to your account. Your points start from the booking you enter here.</p>
+      ${own.can_join_with ? '' : addFirst}
       <div class="panel auth-panel">${form('join',`
         <label>Booking number<input name="bookingNumber" required maxlength="10" placeholder="AB123456" autocapitalize="characters" autocomplete="off" spellcheck="false" class="booking-number-field" value="${esc(number)}" aria-describedby="number-help"></label>
         <p class="muted join-help" id="number-help">It’s on your receipt. The front desk can also give it to you.</p>
@@ -1419,7 +1422,7 @@ async function joinPage() {
         <label>Your NIN<input name="nin" type="file" required accept="image/jpeg,image/png,application/pdf" aria-describedby="nin-help"></label>
         <p class="muted join-help" id="nin-help">A clear photo or PDF of your NIN slip or card. It’s stored encrypted, and only MA Luxury’s owner can open it.</p>
       `,'Become a member')}</div>
-      <p class="join-foot">Booked at the front desk? <a href="/account/stays">Add your booking in My stays</a> first.</p></div>
+      ${own.can_join_with ? addFirst : ''}</div>
     <aside class="join-side">${joinCard()}</aside></section>`;
   wire('join',async values=>{
     const file = await smallerPhoto(values.nin);
@@ -1442,7 +1445,7 @@ function signupPage() {
   if (user) return location.replace(user.role==='guest' ? '/account' : '/'+user.role);
   const next = params.get('next');
   main.innerHTML = `<section class="frame auth-layout portal-auth signup-page"><div class="auth-content">
-    <h1>Create an account</h1><p class="portal-sub">You need one to book online. After your first booking, you can become a member and collect points.</p>
+    <h1>Create an account</h1><p class="portal-sub">${next?.split('?')[0]==='/join' ? 'Next, add your front-desk booking in My stays. Then you can become a member.' : 'You need one to book online. After your first booking, you can become a member and collect points.'}</p>
     <div class="panel auth-panel">${form('signup',input('Full name','name','text','maxlength="120" autocomplete="name"')
       +input('Email address','email','email','autocomplete="email" inputmode="email" autocapitalize="off"')
       +input('Password','password','password','minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="password-help"')

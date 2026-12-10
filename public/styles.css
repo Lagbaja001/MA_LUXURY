@@ -842,6 +842,7 @@ button.danger { color: var(--danger); }
 .auth-layout { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1fr); gap: clamp(24px, 5vw, 72px); max-width: 1060px; padding-block: 56px 72px; align-items: center; }
 .auth-layout.portal-auth { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; justify-items: stretch; gap: 20px; max-width: 420px; min-height: 100svh; padding-block: 48px; }
 .portal-auth .auth-content h1 { margin-bottom: 4px; font-size: 2.1rem; }
+.portal-auth .auth-content h1:has(+ .auth-panel) { margin-bottom: 22px; }
 .portal-sub { margin: 0 0 22px; color: var(--muted); }
 .portal-mark { display: inline-flex; align-items: center; gap: 10px; margin-bottom: 28px; }
 .portal-mark .monogram { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #000 url("/icons/mark-192.png") center / cover no-repeat; color: transparent; font: italic 500 1.02rem/1 var(--serif); }
@@ -2005,6 +2006,7 @@ button.month-bar:active:not(:disabled) { transform: none; }
 .join-foot { margin: 16px 0 0; color: var(--muted); font-size: .92rem; }
 .join-foot a { color: var(--accent); font-weight: 650; text-underline-offset: 3px; }
 .join-page .join-form { align-self: start; }
+.join-form > .notice { margin-bottom: 16px; }
 .join-page .join-side { align-self: start; padding-top: 12px; }
 .form input[type=file] { padding: 9px; font-size: .92rem; }
 .form input[type=file]::file-selector-button { margin-right: 12px; padding: 5px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--white); color: var(--ink); font: inherit; font-weight: 650; cursor: pointer; }
