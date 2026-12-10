@@ -11,18 +11,18 @@ const layouts = {
 };
 
 // What each apartment comes with, from the MA Luxury price lists.
-const kitchen = ['50-litre fridge','Gas burner','Microwave','Electric kettle','Pots, frying pan and knives','Plates, bowls, cups and cutlery'];
+const kitchen = ['Microwave','Electric kettle','Pots, frying pan and knives','Plates, bowls, cups and cutlery'];
 const bedroom = ['Queen-size bed','55-inch smart TV','1.5 HP air conditioning','Reading table and office chair','Mirror'];
 const studioFeatures = {
   Studio: bedroom,
-  Kitchenette: ['90-litre fridge',...kitchen.slice(1)],
+  Kitchenette: ['90-litre fridge','Gas burner',...kitchen],
   Also: ['Fire extinguisher','Dust bin']
 };
 function apartmentFeatures({seating='L-shaped sofa', extras=[], also=[]} = {}) {
   return {
     'Living room': ['65-inch smart TV','Home theatre',seating,'Marble stool',...extras],
     Bedrooms: bedroom.map(item => item.replace('Queen-size bed','Queen-size beds').replace('55-inch smart TV','55-inch smart TV in every bedroom')),
-    Kitchen: [...kitchen.slice(0,2),'Kitchen hood',...kitchen.slice(2,4),'Electric blender',...kitchen.slice(4)],
+    Kitchen: ['350-litre fridge','4-burner gas cooker','Kitchen hood',...kitchen.slice(0,2),'Electric blender',...kitchen.slice(2)],
     Also: ['Wi‑Fi router','Personal service intercom','Fire extinguisher',...also]
   };
 }
