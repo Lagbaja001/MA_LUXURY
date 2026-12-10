@@ -15,7 +15,7 @@ const kitchen = ['Microwave','Electric kettle','Pots, frying pan and knives','Pl
 const bedroom = ['Queen-size bed','55-inch smart TV','1.5 HP air conditioning','Reading table and office chair','Mirror'];
 const studioFeatures = {
   Studio: bedroom,
-  Kitchenette: ['90-litre fridge','Gas burner',...kitchen],
+  Kitchenette: ['90-litre fridge','2-burner gas cooker',...kitchen],
   Also: ['Fire extinguisher','Dust bin']
 };
 function apartmentFeatures({seating='L-shaped sofa', extras=[], also=[]} = {}) {
