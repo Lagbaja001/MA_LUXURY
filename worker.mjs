@@ -6,7 +6,7 @@ import { bookingWhatsappNumber } from './booking-phone.js';
 import parsePhoneNumber from 'libphonenumber-js/min';
 import { canRunDesk, frontDesk, hasEmail, record, recordBooking, shownEmail } from './front-desk.mjs';
 import { findBlocked, flagBlocked, operations, withPrices } from './operations.mjs';
-import { bookingNumber, checkJoinable, memberKobo, memberRoutes, membership, membershipRules, numberInsert, pointsFor, saveProfile, stayByNumber, withNumbers } from './membership.mjs';
+import { bookingNumber, checkJoinable, failNotYours, memberKobo, memberRoutes, membership, membershipRules, numberInsert, pointsFor, saveProfile, stayByNumber, withNumbers } from './membership.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), {status}); };
@@ -1119,7 +1119,7 @@ async function api(request, env, url) {
     const stay = await stayByNumber({stmt,fail,digest,address},form.get('bookingNumber'));
     if (stay.account!==user.id) {
       if (stay.unclaimed && stay.atDesk) fail('Add this front-desk booking under My stays before joining.',409);
-      fail('Use a booking from this account. Please ask the front desk if you need help.',409);
+      failNotYours(stay,fail);
     }
     checkJoinable(stay,fail);
     const name = requiredText(form.get('name'),'your full name',120);
@@ -1139,9 +1139,10 @@ async function api(request, env, url) {
       joined = result.meta.changes>0;
       if (!joined) fail('This booking can’t be used to join. Please check your stays or ask the front desk for help.',409);
     } finally {
-      if (!joined && !await stmt('SELECT 1 AS ok FROM members WHERE account=?',user.id).first()) {
-        try { await env.IDENTITY_BUCKET.delete(identityPath(ninId)); } catch (error) { console.error('Unused NIN could not be removed',error); }
-      }
+      // Keep the file only if another request made this account a member. A failure here must not hide the first error.
+      if (!joined) try {
+        if (!await stmt('SELECT 1 AS ok FROM members WHERE account=?',user.id).first()) await env.IDENTITY_BUCKET.delete(identityPath(ninId));
+      } catch (error) { console.error('Unused NIN could not be removed for account '+user.id,error); }
     }
     await saveProfile(stmt,user.id,name,phone).run();
     await record(stmt,user,`Became a member with booking ${stay.number}`,{booking:stay.id});
@@ -1217,7 +1218,9 @@ async function api(request, env, url) {
       await stmt('DELETE FROM password_resets WHERE expires<=?',now).run();
       await stmt('INSERT INTO password_resets VALUES (?,?,?,?)',await digest(secret),account.id,now,now+3600000).run();
       // The same answer whether or not the address has an account, so nobody can use this to find out who stays here.
-      try { await sendEmail(env,email,...resetEmail(`${SITE}/reset#token=${secret}`)); } catch (error) { console.error('Password reset email failed', error); }
+      // Someone setting a password on their way to joining goes back there afterwards.
+      const next = /^\/join(\?booking=[A-Z]{2}\d{6})?$/.test(data.next ?? '') ? '?next='+encodeURIComponent(data.next) : '';
+      try { await sendEmail(env,email,...resetEmail(`${SITE}/reset${next}#token=${secret}`)); } catch (error) { console.error('Password reset email failed', error); }
     }
     return json({});
   }

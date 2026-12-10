@@ -66,6 +66,12 @@ export function checkJoinable(stay, fail) {
   if (!['confirmed','checked_in','checked_out'].includes(stay.status)) fail('This booking was cancelled. Use the number of another booking.',409);
 }
 
+/** The booking exists, but in an account other than the one signed in. */
+export function failNotYours(stay, fail) {
+  if (stay.unclaimed && !stay.atDesk) fail('This booking was made with a different email. Sign in with that email instead. If you don’t have a password yet, use “Forgot password?” to set one.',409);
+  fail('This booking is in another account. Please ask the front desk for help.',409);
+}
+
 export const saveProfile = (stmt, account, name, phone) => stmt(`INSERT INTO guest_profiles (account,name,phone,created) VALUES (?,?,?,?)
   ON CONFLICT(account) DO UPDATE SET name=excluded.name,phone=excluded.phone`,account,name,phone,new Date().toISOString());
 
@@ -101,7 +107,7 @@ export async function memberRoutes(ctx) {
     if (user.role!=='guest') fail('Guest account required.',403);
     const stay = await stayByNumber(ctx,data.number);
     if (stay.account===user.id) fail('This stay is already in your account.',409);
-    if (!stay.unclaimed || !stay.atDesk) fail('This booking is in another account. Please ask the front desk for help.',409);
+    if (!stay.unclaimed || !stay.atDesk) failNotYours(stay,fail);
     const moved = await stmt(`UPDATE bookings SET account=? WHERE account=? AND EXISTS (SELECT 1 FROM accounts WHERE id=? AND password='')`,user.id,stay.account,stay.account).run();
     if (!moved.meta.changes) fail('This booking is in another account. Please ask the front desk for help.',409);
     await record(stmt,user,`Booking ${stay.number} added to ${user.email}`,{booking:stay.id});

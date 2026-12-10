@@ -157,10 +157,22 @@ test('an account alone is not a membership; points count from the booking used t
   const mailed = await walkIn('Dan',{email:'dan@example.test',arrival:day(70),departure:day(71)});
   const dan = client();
   const linkedAccount = db.prepare('SELECT account FROM bookings WHERE id=?').get(mailed.id).account;
-  assert.equal((await cat('add-stay',{number:mailed.number})).code,409);
-  assert.equal((await dan('password-forgot',{email:'dan@example.test'})).code,200);
+  const wrong = await cat('add-stay',{number:mailed.number});
+  assert.equal(wrong.code,409);
+  assert.match(wrong.error,/different email/);
+  // The reset link leads back to joining, and only there.
+  assert.equal((await dan('password-forgot',{email:'dan@example.test',next:'//evil.test'})).code,200);
+  assert.match(mail.at(-1).text,/\/reset#token=/);
+  assert.equal((await dan('password-forgot',{email:'dan@example.test',next:'/join?booking='+mailed.number})).code,200);
+  assert.ok(mail.at(-1).text.includes('/reset?next='+encodeURIComponent('/join?booking='+mailed.number)+'#token='));
   const token = mail.at(-1).text.match(/#token=([a-f0-9]{64})/)[1];
   assert.equal((await dan('password-reset',{token,password})).user.id,linkedAccount);
+  // If saving the membership fails, the NIN copy does not stay behind.
+  const copies = ninCopies();
+  db.exec("CREATE TRIGGER broken BEFORE INSERT ON members BEGIN SELECT RAISE(ABORT,'broken'); END");
+  assert.notEqual((await dan('member-join',joining(mailed.number,{name:'Dan',email:undefined,password:undefined})).catch(()=>({code:500}))).code,201);
+  db.exec('DROP TRIGGER broken');
+  assert.equal(ninCopies(),copies);
   assert.equal((await dan('member-join',joining(mailed.number,{name:'Dan',email:undefined,password:undefined}))).code,201);
   assert.equal(db.prepare('SELECT account FROM members WHERE booking=?').get(mailed.id).account,linkedAccount);
   for (let i=0;i<10;i++) await cat('add-stay',{number:'ZZ00000'+i});

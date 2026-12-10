@@ -1142,7 +1142,7 @@ function auth(title='', joinNext='') {
       <div class="panel auth-panel">
         ${path==='/staff' && params.has('activated') ? '<p class="notice" role="status">Account activated. Sign in with your new password.</p>' : ''}
         ${form('auth',input('Email address','email','email','autocomplete="email"')+input('Password','password','password',`minlength="12" maxlength="128" autocomplete="current-password"`),'Sign in')}
-        ${path!=='/owner' && !path.startsWith('/owner/') ? `<a class="forgot-link" href="/forgot${path.startsWith('/staff')?'?from=staff':''}">${joining ? 'Forgot or need to set your password?' : 'Forgot password?'}</a>` : ''}
+        ${path!=='/owner' && !path.startsWith('/owner/') ? `<a class="forgot-link" href="/forgot${path.startsWith('/staff')?'?from=staff':joining?'?next='+encodeURIComponent(next):''}">${joining ? 'Forgot or need to set your password?' : 'Forgot password?'}</a>` : ''}
         ${portal ? '' : `<div class="auth-alternate"><span>${joining ? 'No account yet?' : 'New to MA Luxury?'}</span><a href="/signup${next ? '?next='+encodeURIComponent(next) : ''}">Create an account</a></div>`}
       </div>
     </div>
@@ -1340,7 +1340,7 @@ async function account(view=viewFromPath(), feedback='') {
       <div class="member-home">${member.member ? memberCard(member) : joinInvite(member)}
         <section aria-labelledby="next-heading"><div class="member-section-head"><h2 id="next-heading">${next && next.arrival<=today && isConfirmedStay(next) ? 'Your stay' : 'Next stay'}</h2>${current.length>1 ? `<a href="/account/stays" data-view="stays">See all stays</a>` : ''}</div>
           ${next ? `<div class="stay-cards">${stayCard(next)}</div>` : noStay}</section></div>`,
-    stays:()=>`<div class="member-head"><h1>My stays</h1></div>
+    stays:()=>`<div class="member-head"><h1>My stays</h1>${!member.member && member.can_join_with ? `<a class="join-strip" href="/join"><span class="member-mark" aria-hidden="true"></span><span><strong>Become a member</strong><small>Collect points from booking ${esc(member.can_join_with)}.</small></span>${icon.arrow}</a>` : ''}</div>
       <section class="guest-section" aria-labelledby="current-heading"><h2 id="current-heading">Upcoming</h2>${current.length ? `<div class="stay-cards">${current.map(stayCard).join('')}</div>` : noStay}</section>
       ${past.length ? `<section class="guest-section" aria-labelledby="past-heading"><h2 id="past-heading">Past and cancelled</h2><div class="panel">${pastStays(past)}</div></section>` : ''}
       <section class="guest-section">${addStay}</section>`,
@@ -1399,21 +1399,25 @@ async function smallerPhoto(file) {
     return blob && blob.size<file.size ? new File([blob],'nin.jpg',{type:'image/jpeg'}) : file;
   } catch { return file; }
 }
+const cleanBookingNumber = value => {
+  const number = String(value ?? '').replace(/[\s-]/g,'').toUpperCase();
+  return /^[A-Z]{2}\d{6}$/.test(number) ? number : '';
+};
+const joinPath = number => '/join'+(number ? '?booking='+number : '');
+// Where to go after setting a password: only ever back to the join page.
+const returnToJoin = () => { const [page,query] = (params.get('next') ?? '').split('?'); return page==='/join' ? joinPath(cleanBookingNumber(new URLSearchParams(query).get('booking'))) : ''; };
 async function joinPage() {
-  const booking = params.get('booking');
-  if (!user) {
-    const next = booking ? '/join?'+new URLSearchParams({booking}) : '/join';
-    return auth('Sign in',next);
-  }
+  const booking = cleanBookingNumber(params.get('booking'));
+  if (!user) return auth('Sign in',joinPath(booking));
   if (user.role!=='guest') return location.replace('/'+user.role);
-  const own = await api('membership');
+  const [own,{bookings}] = await Promise.all([api('membership'),api('dashboard')]);
   if (own.member) return location.replace('/account/membership');
-  const number = (booking ?? own.can_join_with ?? '').toUpperCase().slice(0,10);
-  // Without a booking in the account, adding it is the first step, so it goes above the form.
-  const addFirst = `<p class="${own.can_join_with ? 'join-foot' : 'notice'}">Booked at the front desk? <a href="/account/stays">Add your booking in My stays</a> first.</p>`;
+  const asked = bookings.find(stay=>stay.number===booking);
+  // Joining needs a paid booking in this account. Add the booking first, so nobody uploads their NIN for nothing.
+  if (!own.can_join_with || (booking && !asked)) return addBookingFirst(own,bookings,asked ? '' : booking,asked);
+  const number = ['confirmed','checked_in','checked_out'].includes(asked?.status) ? booking : own.can_join_with;
   main.innerHTML = `<section class="frame join-page"><div class="join-form">
       <h1>Become a member</h1><p class="join-sub">Membership is added to your account. Your points start from the booking you enter here.</p>
-      ${own.can_join_with ? '' : addFirst}
       <div class="panel auth-panel">${form('join',`
         <label>Booking number<input name="bookingNumber" required maxlength="10" placeholder="AB123456" autocapitalize="characters" autocomplete="off" spellcheck="false" class="booking-number-field" value="${esc(number)}" aria-describedby="number-help"></label>
         <p class="muted join-help" id="number-help">It’s on your receipt. The front desk can also give it to you.</p>
@@ -1423,7 +1427,7 @@ async function joinPage() {
         <label>Your NIN<input name="nin" type="file" required accept="image/jpeg,image/png,application/pdf" aria-describedby="nin-help"></label>
         <p class="muted join-help" id="nin-help">A clear photo or PDF of your NIN slip or card. It’s stored encrypted, and only MA Luxury’s owner can open it.</p>
       `,'Become a member')}</div>
-      ${own.can_join_with ? addFirst : ''}</div>
+      <p class="join-foot">Want to start from a front-desk booking? <a href="/account/stays">Add it in My stays</a> first.</p></div>
     <aside class="join-side">${joinCard()}</aside></section>`;
   wire('join',async values=>{
     const file = await smallerPhoto(values.nin);
@@ -1437,6 +1441,25 @@ async function joinPage() {
     location.href = '/account?joined=1';
   });
 }
+function addBookingFirst(own,bookings,number,asked) {
+  const waiting = asked ?? bookings.find(stay=>stay.status==='pending');
+  const why = !waiting || own.can_join_with ? '' : waiting.status==='pending'
+    ? `Booking ${esc(waiting.number)} isn’t paid for yet. You can become a member once it’s confirmed. <a href="/account/stays">See my stays</a>`
+    : `Booking ${esc(waiting.number)} was cancelled. Use the number of another booking.`;
+  main.innerHTML = `<section class="frame join-page"><div class="join-form">
+      <h1>Become a member</h1><p class="join-sub">First, add your booking to your account.</p>
+      ${why ? `<p class="notice">${why}</p>` : ''}
+      <div class="panel auth-panel">${form('add-booking',`
+        <label>Booking number<input name="number" required maxlength="10" placeholder="AB123456" autocapitalize="characters" autocomplete="off" spellcheck="false" class="booking-number-field" value="${esc(number)}" aria-describedby="number-help"></label>
+        <p class="muted join-help" id="number-help">It’s on your receipt. The front desk can also give it to you.</p>`,'Add booking')}</div>
+      <p class="join-foot">${own.can_join_with ? `Or <a href="/join">join with booking ${esc(own.can_join_with)}</a>, which is already in your account.` : 'Haven’t booked yet? <a href="/stays">Browse apartments</a>. You can join after your first booking.'}</p></div>
+    <aside class="join-side">${joinCard()}</aside></section>`;
+  wire('add-booking',async values=>{
+    const typed = cleanBookingNumber(values.number);
+    if (!bookings.some(stay=>stay.number===typed)) await api('add-stay',values);
+    location.href = joinPath(typed);
+  });
+}
 const joinCard = () => `<div class="member-card" data-tier="Bronze" aria-hidden="true"><div class="member-card-top"><span class="member-mark"></span><span class="member-tier">Bronze</span></div>
     <p class="member-points"><strong>0</strong><span>points</span></p><div class="member-next"><div class="member-bar"><span style="--v:0%"></span></div><p>Bronze, Silver, Gold, Platinum</p></div></div>
   <ul class="svc-roles">${[[icon.tag,'Points on every stay','Added to your account when you pay.'],[memberViews[2][2],'Four levels','The more you spend on stays, the higher you go.'],[icon.calendar,'Your stays in one place','Bookings, payments and booking numbers.']].map(([glyph,title,text])=>`<li>${glyph}<div><strong>${title}</strong><span>${text}</span></div></li>`).join('')}</ul>`;
@@ -1446,12 +1469,13 @@ function signupPage() {
   if (user) return location.replace(user.role==='guest' ? '/account' : '/'+user.role);
   const next = params.get('next');
   main.innerHTML = `<section class="frame auth-layout portal-auth signup-page"><div class="auth-content">
-    <h1>Create an account</h1><p class="portal-sub">${next?.split('?')[0]==='/join' ? 'Next, add your front-desk booking in My stays. Then you can become a member.' : 'You need one to book online. After your first booking, you can become a member and collect points.'}</p>
+    <h1>Create an account</h1><p class="portal-sub">${next?.split('?')[0]==='/join' ? 'Then add your booking number to become a member. You can join after your first booking.' : 'You need one to book online. After your first booking, you can become a member and collect points.'}</p>
     <div class="panel auth-panel">${form('signup',input('Full name','name','text','maxlength="120" autocomplete="name"')
       +input('Email address','email','email','autocomplete="email" inputmode="email" autocapitalize="off"')
       +input('Password','password','password','minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="password-help"')
       +'<p class="muted join-help" id="password-help">At least 12 characters. A short sentence is easy to remember.</p>','Create account')}
-      <div class="auth-alternate"><span>Already have an account?</span><a href="/account${next ? '?next='+encodeURIComponent(next) : ''}">Sign in</a></div></div></div></section>`;
+      <div class="auth-alternate"><span>Already have an account?</span><a href="/account${next ? '?next='+encodeURIComponent(next) : ''}">Sign in</a></div>
+      <a class="forgot-link" href="/forgot${returnToJoin() ? '?next='+encodeURIComponent(returnToJoin()) : ''}">Forgot password?</a></div></div></section>`;
   wire('signup',async values=>{
     await api('signup',values);
     const target = next?.startsWith('/') ? new URL(next,location.origin) : null;
@@ -3049,7 +3073,7 @@ function activateStaff() {
 /* ── Forgotten password: email a one-time link, then choose a new password ── */
 const signInPages = {staff:'/staff', services:'/services'};
 function forgotPassword() {
-  const back = signInPages[params.get('from')] ?? '/account';
+  const next = returnToJoin(), back = signInPages[params.get('from')] ?? (next || '/account');
   document.title = 'Reset your password | MA Luxury';
   main.innerHTML = `<section class="frame auth-layout portal-auth reset-page"><div class="auth-content">
     <h1>Reset your password</h1>
@@ -3059,7 +3083,7 @@ function forgotPassword() {
       <div class="auth-alternate"><span>Remembered it?</span><a href="${back}">Sign in</a></div>
     </div></div></section>`;
   wire('forgot', async values => {
-    await api('password-forgot',values);
+    await api('password-forgot',{...values,next});
     document.getElementById('forgot-panel').innerHTML = `<div class="reset-sent" role="status">
       <h2>Check your email</h2>
       <p>If <strong>${esc(values.email)}</strong> has an MA Luxury account, we’ve sent it a link to choose a new password. The link works for 1 hour.</p>
@@ -3084,7 +3108,7 @@ function resetPassword() {
   wire('reset', async ({password, confirm}) => {
     if (password !== confirm) throw new Error('The two passwords don’t match. Type them again.');
     const {user} = await api('password-reset',{token:secret,password});
-    location.replace(user.role==='staff' ? '/staff' : '/account');
+    location.replace(user.role==='staff' ? '/staff' : returnToJoin() || '/account');
   });
 }
 
