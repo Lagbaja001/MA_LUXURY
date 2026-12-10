@@ -1413,24 +1413,11 @@ async function joinPage() {
           : input('Email address','email','email','autocomplete="email" inputmode="email" autocapitalize="off"')}
         <label>Your NIN<input name="nin" type="file" required accept="image/jpeg,image/png,application/pdf" aria-describedby="nin-help"></label>
         <p class="muted join-help" id="nin-help">A clear photo or PDF of your NIN slip or card. It’s stored encrypted, and only MA Luxury’s owner can open it.</p>
-        <div class="nin-check" aria-live="polite" hidden></div>
         ${user ? '' : `${input('Choose a password','password','password','minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="password-help"')}
         <p class="muted join-help" id="password-help">At least 12 characters. You’ll use it to sign in and see your points.</p>`}`,'Become a member')}
         ${user ? '' : '<div class="auth-alternate"><span>Already have an account?</span><a href="/account?next=%2Fjoin">Sign in</a></div>'}</div>
       <p class="join-foot">Haven’t booked yet? <a href="/stays">Browse apartments</a>. You can join after your first booking.</p></div>
     <aside class="join-side">${joinCard()}</aside></section>`;
-  const joinForm = document.getElementById('join'), check = joinForm.querySelector('.nin-check');
-  joinForm.elements.nin.addEventListener('change',async()=>{
-    const file = joinForm.elements.nin.files[0];
-    check.hidden = !file;
-    if (!file) return;
-    check.dataset.state = 'reading';
-    check.textContent = 'Checking that the NIN is readable…';
-    const found = await readNin(file);
-    if (joinForm.elements.nin.files[0]!==file) return;
-    check.dataset.state = found.length ? 'match' : 'unread';
-    check.innerHTML = found.length ? `${icon.check}<span>NIN found: ${ninGroups(found[0])}</span>` : 'We couldn’t read a NIN on this. If it’s blurry or cut off, take the photo again. If it’s clear, carry on.';
-  });
   wire('join',async values=>{
     const file = await smallerPhoto(values.nin);
     if (file.size>4*1024*1024) throw Error('This file is over 4 MB. Take a photo of your NIN slip instead.');

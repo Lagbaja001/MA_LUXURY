@@ -2008,7 +2008,6 @@ button.month-bar:active:not(:disabled) { transform: none; }
 .join-page .join-side { align-self: start; padding-top: 12px; }
 .form input[type=file] { padding: 9px; font-size: .92rem; }
 .form input[type=file]::file-selector-button { margin-right: 12px; padding: 5px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--white); color: var(--ink); font: inherit; font-weight: 650; cursor: pointer; }
-.join-page .nin-check { margin: -4px 0 0; }
 .join-invite { gap: 18px; }
 .join-invite h2 { margin: 0 0 6px; font: 500 1.7rem/1.1 var(--serif); letter-spacing: -.02em; }
 .join-invite p { margin: 0; color: rgb(255 255 255 / .8); font-size: .95rem; }
