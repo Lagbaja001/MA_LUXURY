@@ -812,7 +812,7 @@ button.danger { color: var(--danger); }
 .room-hero + .svc-card { margin-top: -44px; }
 .room-hero:has(+ .svc-card) .room-hero-copy { padding-bottom: 68px; }
 .svc-card h2 { margin: 0 0 6px; font-size: 1.35rem; letter-spacing: -.01em; }
-.svc-sub { margin: 0 0 18px; color: var(--muted); font-size: .94rem; }
+.svc-card h2:has(+ .form) { margin-bottom: 18px; }
 .svc-card .form > button { width: 100%; min-height: 48px; }
 .svc-roles { display: grid; gap: 14px; margin: 22px 0 0; padding: 20px 0 0; list-style: none; border-top: 1px solid var(--line); }
 .svc-roles li { display: grid; grid-template-columns: 36px 1fr; gap: 12px; align-items: start; }

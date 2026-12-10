@@ -1474,14 +1474,9 @@ async function services(preferRoom='', feedback='') {
   const featured = roomFor('countryside-max');
   if (!user) {
     main.innerHTML = `${servicesBar()}<section class="frame room-page svc-signin">${serviceHero(featured,'MA Luxury','Room services')}
-      <section class="panel svc-card"><h2>Sign in to continue</h2>
-        <p class="svc-sub">Guests, use the account you booked with. Staff, use your work account.</p>
+      <section class="panel svc-card"><h2>Sign in</h2>
         ${form('svc-auth',input('Email address','email','email','autocomplete="email" inputmode="email" autocapitalize="off"')+input('Password','password','password','minlength="12" maxlength="128" autocomplete="current-password"'),'Sign in')}
         <a class="forgot-link" href="/forgot?from=services">Forgot password?</a>
-        <ul class="svc-roles">
-          <li>${icon.key}<div><strong>Guests</strong><span>Ask for towels or a taxi, extend your stay, or report an issue.</span></div></li>
-          <li>${icon.clean}<div><strong>Staff</strong><span>Cleaning schedule, clock in and out, and damage reports.</span></div></li>
-        </ul>
       </section>
       <a class="join-strip" href="/join"><span class="member-mark" aria-hidden="true"></span><span><strong>Become a member</strong><small>For guests who have booked. You’ll need your booking number and your NIN.</small></span>${icon.arrow}</a>
       <p class="svc-foot">No booking yet? <a href="/stays">Browse apartments</a></p></section>`;

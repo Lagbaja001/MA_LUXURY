@@ -157,7 +157,7 @@ export const roomPhotography = {
       picture('clarendon-television-full','TV wall'),
       picture('clarendon-kitchen-full','Kitchenette'),
       bathroom,
-      picture('clarendon-hills-outdoor-lounge','Outdoor lounge','An outdoor seating area with views over the neighbourhood.')
+      picture('clarendon-hills-outdoor-lounge','Outdoor sit-out','An outdoor seating area with views over the neighbourhood.')
     ],
     extras:[picture('clarendon-bedroom-alt-full','Bedroom from the other side')]
   },
