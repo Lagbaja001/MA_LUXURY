@@ -1,8 +1,8 @@
 // Membership: levels, points, booking numbers and bringing a front-desk stay into a guest's own account.
 import {hasEmail, record} from './front-desk.mjs';
 
-// The owner's rules: 5% of what a guest pays for a stay, times 10, in points. ₦50,000 earns 25,000.
-const startingRules = {silver_kobo:700_000_000, gold_kobo:1_000_000_000, platinum_kobo:1_500_000_000, points_per_1000:5/100*10*1000};
+// The owner's rules: 5% of what a guest pays for a stay, divided by 10, in points. ₦50,000 earns 250.
+const startingRules = {silver_kobo:700_000_000, gold_kobo:1_000_000_000, platinum_kobo:1_500_000_000, points_per_1000:5};
 export const membershipRules = async stmt =>
   await stmt('SELECT silver_kobo,gold_kobo,platinum_kobo,points_per_1000 FROM membership_rules WHERE id=1').first() ?? startingRules;
 export const memberLevels = rules => [{tier:'Bronze',from_kobo:0},{tier:'Silver',from_kobo:rules.silver_kobo},
