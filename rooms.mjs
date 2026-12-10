@@ -51,9 +51,9 @@ const standardRates = [
     westmont:120000, streamwood:100000, derry:100000,
     'westmont-studio':70000, 'streamwood-studio':60000, 'derry-studio':50000, 'plydon-hills':50000, 'test-apartment':500}},
   {from:'2027-01-01', rates:{
-    'countryside-max':180000, 'westmont-max':150000, 'streamwood-max':140000, 'derry-max':130000,
-    westmont:120000, streamwood:110000, derry:100000,
-    'westmont-studio':70000, 'streamwood-studio':60000, 'derry-studio':55000, 'plydon-hills':45000, 'test-apartment':500}}
+    'countryside-max':200000, 'westmont-max':175000, 'streamwood-max':150000, 'derry-max':140000,
+    westmont:150000, streamwood:120000, derry:130000,
+    'westmont-studio':80000, 'streamwood-studio':70000, 'derry-studio':60000, 'plydon-hills':50000, 'test-apartment':500}}
 ];
 // December peak rates: the nights of 16–31 December, every year.
 const decemberRates = {

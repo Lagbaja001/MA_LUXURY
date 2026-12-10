@@ -7,7 +7,7 @@ const arrival = '2026-12-10';
 const quote = (nights, apartment=room)=>quoteBooking(apartment,arrival,shiftDate(arrival,nights));
 
 test('long-stay discount brackets apply to the whole nightly subtotal at the right boundaries',()=>{
-  for (const [nights,percent] of [[1,0],[6,0],[7,5],[13,5],[14,10],[30,10],[31,15],[90,15]]) {
+  for (const [nights,percent] of [[1,0],[7,0],[8,5],[14,5],[15,5],[16,7.5],[30,7.5],[31,7.5],[32,10],[90,10]]) {
     const fullPrice = quoteStay(room,arrival,shiftDate(arrival,nights)).totalKobo;
     const result = quote(nights);
     assert.equal(result.discountPercent,percent,`${nights} nights`);
@@ -18,10 +18,10 @@ test('long-stay discount brackets apply to the whole nightly subtotal at the rig
 });
 
 test('the discount is calculated after seasonal rates and applies only on new MA Luxury bookings',()=>{
-  const result = quote(7);
+  const result = quote(8);
   assert.equal(result.lines.length,2);
-  assert.equal(result.discountKobo,40_000);
-  assert.equal(result.totalKobo,760_000);
+  assert.equal(result.discountKobo,50_000);
+  assert.equal(result.totalKobo,950_000);
   assert.equal(quote(31,{...room,partner:true}).discountKobo,0);
   assert.equal(quote(31,{...room,unlisted:true}).discountKobo,0);
 });

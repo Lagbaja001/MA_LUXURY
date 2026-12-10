@@ -92,7 +92,7 @@ test('a new booking charges and records its refundable caution deposit once', as
     assert.equal(response.status,201,booking.error);
     return booking;
   };
-  const booking = await book('countryside-max',{whatsappCountryCode:'+44',whatsapp:'07700 900123'},7);
+  const booking = await book('countryside-max',{whatsappCountryCode:'+44',whatsapp:'07700 900123'},8);
   assert.equal(db.prepare('SELECT whatsapp FROM booking_identity WHERE booking=?').get(booking.id).whatsapp,'447700900123');
   const price = db.prepare('SELECT total_kobo,caution_kobo,discount_kobo FROM booking_prices WHERE booking=?').get(booking.id);
   assert.equal(price.caution_kobo,5_000_000);

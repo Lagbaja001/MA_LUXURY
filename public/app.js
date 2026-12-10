@@ -1,4 +1,4 @@
-import {decemberOffer, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
+import {decemberOffer, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
 import {bookingWhatsappNumber} from '/booking-phone.js';
 
 const main = document.querySelector('main');
@@ -205,10 +205,13 @@ const upcomingChip = next => next ? `<span class="rate-chip">${icon.calendar}<sp
 function listingRate(room, showNext=true) {
   const {current, comparison, previous, next, offer} = displayRate(room);
   if (!current) return '<div class="listing-rate"><span>Rates on request</span></div>';
+  const futureStandard = offer && room.rates.standard.find(period=>period.from>today);
+  const upcoming = futureStandard ? {from:futureStandard.from,rateKobo:futureStandard.rate*100}
+    : showNext && !offer ? next : null;
   return `<div class="listing-rate">
     <p class="rate-now">${priceNow(current,comparison,offer ? 'Regular December rate from 16 December' : undefined)}</p>
     ${offer ? promoNote(offer) : previous ? `<small class="rate-note">${esc(current.label)} since ${esc(rateDay(previous.since))}</small>` : ''}
-    ${showNext && !offer ? upcomingChip(next) : ''}</div>`;
+    ${upcomingChip(upcoming)}</div>`;
 }
 // Frosted label on the card photo, so an upcoming price change is seen before the card is opened.
 function priceFlag(room) {
@@ -470,7 +473,9 @@ function renderCatalog(home) {
   const categoryHeading = home ? 'h3' : 'h2';
   const listingHeading = selected ? 'h2' : home ? 'h4' : 'h3';
   const selectedLabel = selected ? typeLabel(selected) : 'Apartments';
-  const listed = rooms.filter(room => !room.unlisted);
+  const standardRate = room => room.rates?.standard?.at(-1)?.rate ?? Infinity;
+  const listed = rooms.filter(room=>!room.unlisted).sort((left,right)=>
+    standardRate(left)-standardRate(right) || left.name.localeCompare(right.name));
   const count = type => listed.filter(room => !type || room.type === type).length;
   return `<section id="apartments" class="frame catalog${selected ? ' filtered' : ''}" data-chapter="Apartments" data-time="10:20">
     <div class="catalog-heading"><${heading} data-reveal="words">${words(selectedLabel)}</${heading}>
@@ -677,6 +682,10 @@ function readNin(file) {
   })().catch(()=>[]));
   return ninReads.get(file);
 }
+const longStaySummary = longStayTiers.map(({minNights,percent},index)=>{
+  const next = longStayTiers[index+1];
+  return `${minNights}${next ? '–'+(next.minNights-1) : '+'} nights ${percent}% off`;
+}).join(' · ');
 function reservationSection(room) {
   if (room.retired) return '<p>This preview apartment has been retired.</p>';
   return `<form id="book" class="form reservation-form">
@@ -684,7 +693,7 @@ function reservationSection(room) {
     <div id="booking-dates" class="booking-step">
       ${dateControls(true)}
       <p class="muted" id="stay-length" aria-live="polite"></p>
-      ${!room.partner && !room.unlisted && room.rates ? '<p class="long-stay-rates"><strong>Long-stay discounts</strong><br>7–13 nights 5% off · 14–30 nights 10% off · 31+ nights 15% off</p>' : ''}
+      ${!room.partner && !room.unlisted && room.rates ? `<p class="long-stay-rates"><strong>Long-stay discounts</strong><br>${longStaySummary}</p>` : ''}
       <label>Guests<select name="guestCount">${Array.from({length:room.capacity ?? maximumGuests},(_,index)=>`<option value="${index+1}">${guestLabel(index+1)}</option>`).join('')}</select></label>
       <div id="date-quote" aria-live="polite"></div>
     </div>

@@ -70,12 +70,19 @@ export function quoteStay(room, arrival, departure) {
   return {totalKobo,lines};
 }
 
+export const longStayTiers = [
+  {minNights:8, percent:5},
+  {minNights:16, percent:7.5},
+  {minNights:32, percent:10},
+];
+
 // Discounts on new MA Luxury bookings, after pricing each night at its applicable rate.
 export function quoteBooking(room, arrival, departure) {
   const stay = quoteStay(room, arrival, departure);
   if (!stay) return null;
   const nights = (Date.parse(departure)-Date.parse(arrival))/dayMs;
-  const discountPercent = room.partner || room.unlisted ? 0 : nights>30 ? 15 : nights>=14 ? 10 : nights>=7 ? 5 : 0;
+  const tier = room.partner || room.unlisted ? null : longStayTiers.findLast(({minNights})=>nights>=minNights);
+  const discountPercent = tier?.percent ?? 0;
   const discountKobo = Math.round(stay.totalKobo*discountPercent/100);
   return {...stay, discountPercent, discountKobo, totalKobo:stay.totalKobo-discountKobo};
 }
