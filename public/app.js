@@ -205,13 +205,10 @@ const upcomingChip = next => next ? `<span class="rate-chip">${icon.calendar}<sp
 function listingRate(room, showNext=true) {
   const {current, comparison, previous, next, offer} = displayRate(room);
   if (!current) return '<div class="listing-rate"><span>Rates on request</span></div>';
-  const futureStandard = offer && room.rates.standard.find(period=>period.from>today);
-  const upcoming = futureStandard ? {from:futureStandard.from,rateKobo:futureStandard.rate*100}
-    : showNext && !offer ? next : null;
   return `<div class="listing-rate">
     <p class="rate-now">${priceNow(current,comparison,offer ? 'Regular December rate from 16 December' : undefined)}</p>
     ${offer ? promoNote(offer) : previous ? `<small class="rate-note">${esc(current.label)} since ${esc(rateDay(previous.since))}</small>` : ''}
-    ${upcomingChip(upcoming)}</div>`;
+    ${showNext && !offer ? upcomingChip(next) : ''}</div>`;
 }
 // Frosted label on the card photo, so an upcoming price change is seen before the card is opened.
 function priceFlag(room) {
