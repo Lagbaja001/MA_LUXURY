@@ -97,22 +97,19 @@ const picture = (file, label, text = '') => ({src:`/previews/${file}.webp`,label
 const bathroom = picture('shared-bathroom-full','Bathroom','Marble-look tiling and a lit vanity mirror.');
 const darienKitchen = picture('darien-kitchen-full','Kitchen');
 const studioKitchen = picture('shared-studio-kitchen-full','Kitchenette','A fitted kitchenette with a sink, gas hob and microwave.');
-const studioPhotos = (id) => [
-  picture(`${id}-studio-bedroom-full`,'Bedroom'),
-  picture(`${id}-studio-desk-full`,'TV and desk'),
-  studioKitchen,
-  bathroom
-];
-const layoutsForPhotos = (id, apartment, {photoPrefix = id, extras = [], maxKitchen} = {}) => {
-  const studio = studioPhotos(photoPrefix);
+const layoutsForPhotos = (id, apartment, {
+  photoPrefix = id, extras = [], maxKitchen, hasStudioBedroomPhoto = true
+} = {}) => {
+  const studioBedroom = hasStudioBedroomPhoto ? [picture(`${photoPrefix}-studio-bedroom-full`,'Bedroom')] : [];
+  const studioDesk = picture(`${photoPrefix}-studio-desk-full`,'TV and desk');
   const maxApartment = apartment.map(scene => maxKitchen && scene.label === 'Kitchen' ? maxKitchen : scene);
   return {
     [id]: {scenes:[...apartment,bathroom],extras},
     [id+'-max']: {
-      scenes:[...maxApartment,{...studio[0],label:'Studio bedroom'},bathroom],
-      extras:[...extras,{...studio[1],label:'Studio TV and desk'},{...studioKitchen,label:'Studio kitchenette'}]
+      scenes:[...maxApartment,...studioBedroom.map(scene => ({...scene,label:'Studio bedroom'})),bathroom],
+      extras:[...extras,{...studioDesk,label:'Studio TV and desk'},{...studioKitchen,label:'Studio kitchenette'}]
     },
-    [id+'-studio']: {scenes:studio}
+    [id+'-studio']: {scenes:[...studioBedroom,studioDesk,studioKitchen,bathroom]}
   };
 };
 
@@ -126,6 +123,7 @@ export const roomPhotography = {
       bathroom
     ],
     extras:[
+      picture('countryside-bedroom-confirmed-full','Another view of a bedroom'),
       picture('countryside-bedroom-two-full','Second bedroom'),
       picture('countryside-bedroom-three-full','Third bedroom'),
       picture('countryside-living-alt-full','Living room from the hallway'),
@@ -137,21 +135,23 @@ export const roomPhotography = {
   ...layoutsForPhotos('westmont',[
     picture('westmont-living-full','Living room'),
     picture('westmont-kitchen-full','Kitchen'),
-    picture('westmont-bedroom-one-full','First bedroom'),
-    picture('westmont-bedroom-two-full','Second bedroom')
+    picture('westmont-bedroom-two-full','Bedroom')
   ],{maxKitchen:darienKitchen}),
   ...layoutsForPhotos('streamwood',[
     picture('streamwood-living-full','Living room'),
     picture('streamwood-kitchen-full','Kitchen'),
     picture('streamwood-bedroom-full','First bedroom'),
     picture('streamwood-bedroom-two-full','Second bedroom')
-  ]),
+  ],{hasStudioBedroomPhoto:false}),
   ...layoutsForPhotos('derry',[
     picture('darien-living-full','Living room'),
     darienKitchen,
     picture('darien-bedroom-one-full','First bedroom'),
     picture('darien-bedroom-two-full','Second bedroom')
-  ],{photoPrefix:'darien',extras:[picture('darien-kitchen-alt-full','Kitchen from the entrance')]}),
+  ],{photoPrefix:'darien',extras:[
+    picture('darien-bedroom-confirmed-full','Another view of a bedroom'),
+    picture('darien-kitchen-alt-full','Kitchen from the entrance')
+  ]}),
   'plydon-hills': {
     scenes:[
       picture('clarendon-bedroom-full','Bedroom'),
