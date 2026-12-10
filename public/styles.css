@@ -1998,3 +1998,24 @@ button.month-bar:active:not(:disabled) { transform: none; }
   .level-fields { grid-template-columns: minmax(0, 1fr); }
   .past-list li > small { grid-column: 1; }
 }
+
+/* Joining, and the booking number on each reservation */
+.row-number { color: var(--muted); font-size: .84rem; }
+.row-number .booking-number { margin-left: 4px; color: var(--ink); font-size: .92rem; user-select: all; }
+.join-foot { margin: 16px 0 0; color: var(--muted); font-size: .92rem; }
+.join-foot a { color: var(--accent); font-weight: 650; text-underline-offset: 3px; }
+.join-page .join-form { align-self: start; }
+.join-page .join-side { align-self: start; padding-top: 12px; }
+.form input[type=file] { padding: 9px; font-size: .92rem; }
+.form input[type=file]::file-selector-button { margin-right: 12px; padding: 5px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--white); color: var(--ink); font: inherit; font-weight: 650; cursor: pointer; }
+.join-page .nin-check { margin: -4px 0 0; }
+.join-invite { gap: 18px; }
+.join-invite h2 { margin: 0 0 6px; font: 500 1.7rem/1.1 var(--serif); letter-spacing: -.02em; }
+.join-invite p { margin: 0; color: rgb(255 255 255 / .8); font-size: .95rem; }
+.join-invite .booking-number { color: #fff; }
+.join-invite .button { justify-self: start; background: #e2bd62; border-color: #e2bd62; color: #171214; }
+.member-record p { margin: 0 0 12px; }
+.member-nin { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (hover: hover) and (pointer: fine) { .join-invite .button:hover { background: #ecca78; border-color: #ecca78; } }
+.tag { white-space: nowrap; }
+.app .dashboard-grid > .panel + .panel { margin-top: 0; }

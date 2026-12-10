@@ -47,13 +47,23 @@ export async function stayByNumber({stmt, fail, digest, address}, value) {
   if ((await stmt('SELECT COUNT(*) AS n FROM sign_in_failures WHERE source=? AND at>?',source,since).first()).n>=10) fail('Too many wrong booking numbers. Try again in an hour.',429);
   const number = cleanNumber(value);
   if (!number) fail('A booking number has two letters and six numbers, like AB123456.');
-  const row = await stmt(`SELECT n.number,b.id,a.id AS account,a.email,a.password FROM booking_numbers n JOIN bookings b ON b.id=n.booking
+  const row = await stmt(`SELECT n.number,b.id,b.status,a.id AS account,a.email,a.password FROM booking_numbers n JOIN bookings b ON b.id=n.booking
     JOIN accounts a ON a.id=b.account WHERE n.number=? AND a.role='guest'`,number).first();
   if (!row) {
     await stmt('INSERT INTO sign_in_failures (source,at) VALUES (?,?)',source,Date.now()).run();
     fail('We can’t find that booking number. Check it and try again.',404);
   }
   return {...row, unclaimed:!row.password, atDesk:!hasEmail(row.email)};
+}
+
+/** Payments that count for a member: the booking they joined with and every stay from then on. */
+export const countedStay = '(b.id=j.booking OR b.arrival>=j.counts_from)';
+export const memberKobo = `COALESCE((SELECT SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END)
+  FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE b.account=j.account AND ${countedStay}),0)`;
+/** Membership is for people who have booked: the booking must be paid for, or already stayed. */
+export function checkJoinable(stay, fail) {
+  if (stay.status==='pending') fail('This booking isn’t paid for yet. You can become a member once it’s confirmed.',409);
+  if (!['confirmed','checked_in','checked_out'].includes(stay.status)) fail('This booking was cancelled. Use the number of another booking.',409);
 }
 
 export const saveProfile = (stmt, account, name, phone) => stmt(`INSERT INTO guest_profiles (account,name,phone,created) VALUES (?,?,?,?)
@@ -65,12 +75,16 @@ export async function memberRoutes(ctx) {
   if (get && path==='/api/membership') {
     if (user.role!=='guest') fail('Guest account required.',403);
     const rules = await membershipRules(stmt), totals = await guestTotals(user.id);
-    const history = await all(`SELECT t.id,t.kind,t.amount_kobo,t.paid_on,b.room,n.number,p.name AS roomName FROM stay_transactions t JOIN bookings b ON b.id=t.booking
-      LEFT JOIN booking_numbers n ON n.booking=b.id LEFT JOIN partner_listings p ON p.id=b.room WHERE b.account=? ORDER BY t.paid_on DESC,t.created DESC LIMIT 100`,user.id);
+    const joined = await stmt('SELECT n.number,j.joined_at FROM members j LEFT JOIN booking_numbers n ON n.booking=j.booking WHERE j.account=?',user.id).first();
+    const history = !joined ? [] : await all(`SELECT t.id,t.kind,t.amount_kobo,t.paid_on,b.room,n.number,p.name AS roomName FROM stay_transactions t JOIN bookings b ON b.id=t.booking
+      JOIN members j ON j.account=b.account LEFT JOIN booking_numbers n ON n.booking=b.id LEFT JOIN partner_listings p ON p.id=b.room WHERE b.account=? AND ${countedStay} ORDER BY t.paid_on DESC,t.created DESC LIMIT 100`,user.id);
     const stay = await stmt(`SELECT COALESCE(i.guest_name,w.guest_name) AS name FROM bookings b LEFT JOIN booking_identity i ON i.booking=b.id AND i.booked_for='self'
       LEFT JOIN walk_in_bookings w ON w.booking=b.id WHERE b.account=? AND COALESCE(i.guest_name,w.guest_name) IS NOT NULL ORDER BY b.arrival DESC LIMIT 1`,user.id).first();
     const profile = await stmt('SELECT name,phone FROM guest_profiles WHERE account=?',user.id).first();
-    return json({...membership(totals.net_kobo,rules), completed:totals.completed, nights:totals.nights,
+    // Not a member yet: the first booking in the account that lets them join, if there is one.
+    const first = joined ? null : await stmt(`SELECT n.number FROM bookings b JOIN booking_numbers n ON n.booking=b.id
+      WHERE b.account=? AND b.status IN ('confirmed','checked_in','checked_out') ORDER BY b.arrival LIMIT 1`,user.id).first();
+    return json({member:Boolean(joined), ...(joined ? {joined_at:joined.joined_at,joined_with:joined.number,...membership(totals.member_kobo,rules)} : {can_join_with:first?.number ?? null}),
       levels:memberLevels(rules), points_per_1000:rules.points_per_1000,
       profile:{name:profile?.name ?? stay?.name ?? '',phone:profile?.phone ?? null},
       history:history.map(row=>({...row,points:(row.kind==='refund' ? -1 : 1)*pointsFor(row.amount_kobo,rules)}))});

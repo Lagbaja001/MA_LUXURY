@@ -6,7 +6,7 @@ import { bookingWhatsappNumber } from './booking-phone.js';
 import parsePhoneNumber from 'libphonenumber-js/min';
 import { canRunDesk, frontDesk, hasEmail, record, recordBooking, shownEmail } from './front-desk.mjs';
 import { findBlocked, flagBlocked, operations, withPrices } from './operations.mjs';
-import { bookingNumber, memberRoutes, membership, membershipRules, numberInsert, pointsFor, saveProfile, stayByNumber, withNumbers } from './membership.mjs';
+import { bookingNumber, checkJoinable, memberKobo, memberRoutes, membership, membershipRules, numberInsert, pointsFor, saveProfile, stayByNumber, withNumbers } from './membership.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), {status}); };
@@ -84,11 +84,11 @@ function amountInKobo(value) {
 }
 const transactionNet = "CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END";
 const guestSummary = (scoped=false) => `SELECT a.id,a.email,(SELECT w.guest_name FROM walk_in_bookings w JOIN bookings b ON b.id=w.booking WHERE b.account=a.id ORDER BY w.created DESC LIMIT 1) AS walk_in_name,
-  (SELECT name FROM guest_profiles WHERE account=a.id) AS name,a.password<>'' AS member,
-  COALESCE(m.paid_kobo,0) AS paid_kobo,
+  (SELECT name FROM guest_profiles WHERE account=a.id) AS name,j.joined_at,${memberKobo} AS member_kobo,
+  j.nin_removed_at,(SELECT number FROM booking_numbers WHERE booking=j.booking) AS joined_with,COALESCE(m.paid_kobo,0) AS paid_kobo,
   COALESCE(m.refunded_kobo,0) AS refunded_kobo,COALESCE(m.net_kobo,0) AS net_kobo,
   COALESCE(s.completed,0) AS completed,COALESCE(s.nights,0) AS nights
-  FROM accounts a
+  FROM accounts a LEFT JOIN members j ON j.account=a.id
   LEFT JOIN (SELECT b.account,
     SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE 0 END) AS paid_kobo,
     SUM(CASE WHEN t.kind='refund' THEN t.amount_kobo ELSE 0 END) AS refunded_kobo,
@@ -416,7 +416,7 @@ async function identityKey(env) {
 }
 async function boundedForm(request) {
   const type = request.headers.get('Content-Type') ?? '';
-  if (!type.startsWith('multipart/form-data;') || !request.body) fail('Select an ID document to request this booking.');
+  if (!type.startsWith('multipart/form-data;') || !request.body) fail('Attach the ID document.');
   const limit = maxIdentityBytes+16000;
   const reader = request.body.getReader();
   const bytes = new Uint8Array(limit);
@@ -433,7 +433,7 @@ async function boundedForm(request) {
   }
   try {
     return await new Response(bytes.subarray(0,length),{headers:{'Content-Type':type}}).formData();
-  } catch { fail('The booking form could not be read. Attach the ID again.'); }
+  } catch { fail('The form could not be read. Attach the ID again.'); }
 }
 function identityContentType(bytes) {
   if ([137,80,78,71,13,10,26,10].every((v,i)=>bytes[i]===v)) return 'image/png';
@@ -685,7 +685,7 @@ const bachsMethod = (charge, session) => {
   return /transfer|bank/i.test(value) ? 'bank_transfer' : /card/i.test(value) ? 'card' : 'online';
 };
 async function receiptFor(stmt, transactionId) {
-  const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,a.password<>'' AS member,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp,p.total_kobo,p.priced_through,p.discount_kobo,
+  const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,EXISTS (SELECT 1 FROM members WHERE account=a.id) AS member,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp,p.total_kobo,p.priced_through,p.discount_kobo,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,
       f.amount_kobo AS caution_kobo, f.payment AS caution_payment
     FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account
@@ -975,7 +975,7 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|join|account(?:\/(?:stays|membership|profile))?|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms|prices|occupancy|requests|blocked))?|staff(?:\/(?:activate|new-booking|log|requests|rooms))?|services|forgot|reset|confirm|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
+      if (request.method === 'GET' && /^\/$|^\/(stays|join|signup|account(?:\/(?:stays|membership|profile))?|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms|prices|occupancy|requests|blocked))?|staff(?:\/(?:activate|new-booking|log|requests|rooms))?|services|forgot|reset|confirm|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
         return new Response(assets['/index.html'][1], {headers:{
           'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':/^\/(staff\/activate|reset|confirm)/.test(url.pathname) ? 'no-referrer' : 'same-origin',
           ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
@@ -1108,6 +1108,60 @@ async function api(request, env, url) {
     return submitBooking(request,env,stmt,user);
   }
 
+  const address = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'local';
+  // Become a member: a booking number, the guest's details and a copy of their NIN.
+  if (!get && path==='/api/member-join') {
+    if (request.method !== 'POST' || request.headers.get('Origin') !== url.origin) fail('Invalid request.',403);
+    if (user && user.role!=='guest') fail('Sign in with a guest account to become a member.',403);
+    if (user && await stmt('SELECT 1 AS ok FROM members WHERE account=?',user.id).first()) fail('You’re already a member.',409);
+    const form = await boundedForm(request);
+    const name = requiredText(form.get('name'),'your full name',120);
+    const digits = whatsappNumber(form.get('phone')), phone = digits && parsePhoneNumber('+'+digits)?.isPossible() ? digits : null;
+    if (!phone) fail('Check your phone number. For a number outside Nigeria, start with + and the country code.');
+    const email = user ? user.email : emailAddress(form.get('email'));
+    const password = user ? null : passwordValue(form.get('password'));
+    const file = form.get('nin');
+    if (!(file instanceof Blob) || !file.size || file.size>maxIdentityBytes) fail('Upload your NIN slip or card, up to 4 MB.');
+    const document = new Uint8Array(await file.arrayBuffer());
+    identityContentType(document);
+    const source = await digest('/api/signup|'+address);
+    if (!user && (await stmt('SELECT COUNT(*) AS n FROM sign_in_failures WHERE source=? AND at>?',source,Date.now()-3600000).first()).n>=12) fail('Too many new accounts from this connection. Try again in an hour.',429);
+    const stay = await stayByNumber({stmt,fail,digest,address},form.get('bookingNumber'));
+    const mine = user && stay.account===user.id;
+    if (user && !mine && !(stay.unclaimed && stay.atDesk)) fail('This booking is in another account. Please ask the front desk for help.',409);
+    if (!user) {
+      if (!stay.unclaimed) fail('This booking already has an account. Sign in first, then become a member.',409);
+      if (!stay.atDesk && stay.email!==email) fail('This booking was made with a different email. Use the email you gave when you booked.',409);
+      const existing = await stmt('SELECT id,role,password FROM accounts WHERE email=?',email).first();
+      if (existing?.role==='guest' && existing.id!==stay.account) fail(existing.password ? 'You already have an account with this email. Sign in first, then become a member.'
+        : 'You already have a booking with this email. Use “Forgot password?” to set your password, then become a member.',409);
+      if ((existing && existing.id!==stay.account) || [env.OWNER_EMAIL,env.STAFF_EMAIL].some(value => value?.toLowerCase() === email)) fail('This address is unavailable.',409);
+    }
+    checkJoinable(stay,fail);
+    const member = user ?? {id:stay.account,email,role:'guest'}, ninId = 'member/'+member.id;
+    const salt = token();
+    await storeIdentity(env,ninId,document,'');
+    let joined = false;
+    try {
+      const results = await env.DB.batch([
+        ...(user ? mine ? [] : [stmt("UPDATE bookings SET account=? WHERE account=? AND EXISTS (SELECT 1 FROM accounts WHERE id=? AND password='')",user.id,stay.account,stay.account)]
+          : [stmt("UPDATE accounts SET email=?,password=? WHERE id=? AND password='' AND email=? AND role='guest'",email,`${salt}:${await hash(password,salt)}`,stay.account,stay.email)]),
+        stmt(`INSERT INTO members (account,booking,counts_from,joined_at) SELECT b.account,b.id,b.arrival,? FROM bookings b JOIN accounts a ON a.id=b.account
+          WHERE b.id=? AND a.id=? AND a.email=? AND a.password<>'' ON CONFLICT DO NOTHING`,new Date().toISOString(),stay.id,member.id,email)]);
+      joined = results.at(-1).meta.changes>0;
+      if (!joined) fail('This booking number has already been used to join. Please ask the front desk for help.',409);
+    } finally {
+      if (!joined) try { await env.IDENTITY_BUCKET.delete(identityPath(ninId)); } catch (error) { console.error('Unused NIN could not be removed',error); }
+    }
+    await saveProfile(stmt,member.id,name,phone).run();
+    await record(stmt,member,`Became a member with booking ${stay.number}`,{booking:stay.id});
+    if (user) return json({number:stay.number},201);
+    await stmt('INSERT INTO sign_in_failures (source,at) VALUES (?,?)',source,Date.now()).run();
+    await confirmationMail(env,stmt,member);
+    const newToken = token();
+    await stmt('INSERT INTO sessions VALUES (?,?,?)',await digest(newToken),member.id,Date.now()+86400000).run();
+    return json({number:stay.number},201,cookie(newToken,86400));
+  }
   if (path==='/api/booking-workbook') return importBookings(request,env,stmt,all,url,user);
 
   let data = {};
@@ -1119,7 +1173,6 @@ async function api(request, env, url) {
     try { data = JSON.parse(raw); } catch { fail('Invalid request format.'); }
     if (!data || typeof data !== 'object' || Array.isArray(data)) fail('Invalid request format.');
   }
-  const address = request.headers.get('x-real-ip') || request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'local';
   if (path==='/api/booking-sheet-sync') return bookingSheet(request,env,stmt,all,user,data);
   if (path==='/api/owner/payout-split') {
     if (user?.role!=='owner') fail('Owner access required.',403);
@@ -1284,21 +1337,14 @@ async function api(request, env, url) {
     const existing = await stmt('SELECT * FROM accounts WHERE email=?',email).first();
     if (path === '/api/signup') {
       const profile = data.name===undefined ? null : requiredText(data.name,'your name',120);
-      // A guest who booked at the front desk joins with their booking number, and that stay becomes theirs.
-      const stay = String(data.bookingNumber ?? '').trim() ? await stayByNumber({stmt,fail,digest,address},data.bookingNumber) : null;
-      if (stay && !stay.unclaimed) fail('This booking is already in an account. Sign in to see it.',409);
-      if (stay && !stay.atDesk && stay.email!==email) fail('This booking was made with a different email. Use the email you gave when you booked.',409);
-      if (stay?.atDesk && existing?.password) fail('You already have an account with this email. Sign in, then add your booking number under My stays.',409);
-      if (existing?.role==='guest' && !existing.password && existing.id!==stay?.account) fail('You already have a booking with this email. Use “Forgot password?” to set your password.',409);
-      if ((existing && existing.id!==stay?.account) || [env.OWNER_EMAIL,env.STAFF_EMAIL].some(value => value?.toLowerCase() === email)) fail('This address is unavailable.',409);
-      const salt = token(), secret = `${salt}:${await hash(password,salt)}`;
-      user = {id:stay?.account ?? crypto.randomUUID(),email,role:'guest'};
-      const result = stay
-        ? await stmt("UPDATE accounts SET email=?,password=? WHERE id=? AND password='' AND email=? AND role='guest'",email,secret,stay.account,stay.email).run()
-        : await stmt('INSERT INTO accounts (id,email,password,role) VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING',user.id,email,secret,user.role).run();
+      if (existing?.role==='guest' && !existing.password) fail('You already have a booking with this email. Use “Forgot password?” to set your password.',409);
+      if (existing || [env.OWNER_EMAIL,env.STAFF_EMAIL].some(value => value?.toLowerCase() === email)) fail('This address is unavailable.',409);
+      user = {id:crypto.randomUUID(),email,role:'guest'};
+      const salt = token();
+      const result = await stmt('INSERT INTO accounts (id,email,password,role) VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING',user.id,email,`${salt}:${await hash(password,salt)}`,user.role).run();
       if (!result.meta.changes) fail('This address is unavailable.',409);
       if (profile) await saveProfile(stmt,user.id,profile,null).run();
-      await record(stmt,user,stay ? `Became a member with booking ${stay.number}` : 'Became a member',{booking:stay?.id ?? null});
+      await record(stmt,user,'Created an account');
       await count(source).run();
       await confirmationMail(env,stmt,user);
     } else {
@@ -1491,10 +1537,10 @@ async function api(request, env, url) {
   }
   if (get && path==='/api/my-spend') {
     if (user.role!=='guest') fail('Guest account required.',403);
-    const {password,member,...summary} = await stmt(guestSummary(true),user.id,user.id,user.id).first();
+    const summary = await stmt(guestSummary(true),user.id,user.id,user.id).first();
     const byBooking = await all(`SELECT t.booking,SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END) AS net_kobo
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE b.account=? GROUP BY t.booking`,user.id);
-    return json({summary:{...summary,tier:membership(summary.net_kobo,await membershipRules(stmt)).tier},byBooking});
+    return json({summary,byBooking});
   }
   if (get && path==='/api/finance') {
     if (user.role!=='owner') fail('Owner access required.',403);
@@ -1504,7 +1550,8 @@ async function api(request, env, url) {
     const customers = customerId
       ? await all(guestSummary(true),customerId,customerId,customerId)
       : await all(guestSummary()+' ORDER BY net_kobo DESC, completed DESC, a.email');
-    const summaries = customers.map(shownEmail).map(customer=>({...customer,tier:membership(customer.net_kobo,rules).tier,points:pointsFor(Math.max(0,customer.net_kobo),rules)}));
+    const summaries = customers.map(shownEmail).map(customer=>({...customer,
+      tier:customer.joined_at ? membership(customer.member_kobo,rules).tier : null,points:customer.joined_at ? pointsFor(Math.max(0,customer.member_kobo),rules) : null}));
     const customer = customerId ? summaries.find(entry=>entry.id===customerId) : null;
     if (customerId && !customer) fail('Customer not found.',404);
     const ledgerScope = customer ? ' AND b.account=?' : '';
@@ -1609,6 +1656,11 @@ async function api(request, env, url) {
       if (env.IDENTITY_BUCKET) await Promise.all([...ids.map(id=>guestIdentity(id,1)), ...guests.map(g=>guestIdentity(g.booking,g.person))]
         .map(key => Promise.resolve().then(() => env.IDENTITY_BUCKET.delete(identityPath(key))).catch(error => console.error('Test ID removal failed', key, error))));
       const where = `IN (${placeholders(ids)})`;
+      // People who joined with a test booking are members no more.
+      for (const {account} of await all(`SELECT account FROM members WHERE booking ${where}`,...ids)) {
+        try { await env.IDENTITY_BUCKET?.delete(identityPath('member/'+account)); } catch (error) { console.error('Test NIN removal failed',error); }
+        await stmt('DELETE FROM members WHERE account=?',account).run();
+      }
       await env.DB.batch([
         stmt(`DELETE FROM cleaning_assignments WHERE turnover ${where} OR room='test-apartment'`, ...ids),
         stmt(`DELETE FROM checkout_cleaning WHERE booking ${where}`, ...ids),
@@ -1733,6 +1785,22 @@ async function api(request, env, url) {
       "SELECT id FROM bookings WHERE room=? AND account=? AND status IN ('pending','confirmed','checked_in')",
       room.id,user.id).first()) fail('Room not found.',404);
     return json({room});
+  }
+  // The copy of a member's NIN: the owner can open it, or delete it once it has been checked.
+  if (path==='/api/member-nin') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    const account = String((get ? url.searchParams.get('account') : data.account) ?? '');
+    if (!await stmt('SELECT 1 AS ok FROM members WHERE account=? AND nin_removed_at IS NULL',account).first()) fail('This NIN is no longer stored.',404);
+    if (!get) {
+      await env.IDENTITY_BUCKET.delete(identityPath('member/'+account));
+      await stmt('UPDATE members SET nin_removed_at=? WHERE account=?',new Date().toISOString(),account).run();
+      await record(stmt,user,`Deleted the NIN copy of ${(await stmt('SELECT email FROM accounts WHERE id=?',account).first()).email}`);
+      return json({});
+    }
+    const {document} = await readIdentity(env,'member/'+account);
+    const type = identityContentType(document);
+    return new Response(document,{headers:{'Content-Type':type,'Content-Disposition':`attachment; filename="member-nin.${{'image/png':'png','image/jpeg':'jpg','application/pdf':'pdf'}[type]}"`,
+      'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':'sandbox'}});
   }
   if (path==='/api/booking-id') {
     if (user.role!=='owner') fail('Owner access required.',403);

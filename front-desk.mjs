@@ -144,8 +144,8 @@ export async function frontDesk(ctx) {
     if (caution) await recordBooking(stmt,user,`Caution deposit of ${naira(caution)} collected`,id);
     const receipts = paid ? await sendReceipts(transaction) : {receipt:null,whatsapp:null};
     if (!here && email) await bookingMail(id,'confirmed');
-    const member = await stmt('SELECT password FROM accounts WHERE id=?',account.id).first();
-    return json({id, number:await bookingNumber(stmt,id), member:Boolean(member?.password), status:here?'checked_in':'confirmed', total, paid, caution, account:account.id, ...receipts},201);
+    const member = await stmt('SELECT 1 AS ok FROM members WHERE account=?',account.id).first();
+    return json({id, number:await bookingNumber(stmt,id), member:Boolean(member), status:here?'checked_in':'confirmed', total, paid, caution, account:account.id, ...receipts},201);
   }
 
   // Moves a booking to other dates or another apartment, or changes its price. Managers change walk-ins; the owner changes any booking.
