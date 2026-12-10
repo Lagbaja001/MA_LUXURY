@@ -1112,55 +1112,40 @@ async function api(request, env, url) {
   // Become a member: a booking number, the guest's details and a copy of their NIN.
   if (!get && path==='/api/member-join') {
     if (request.method !== 'POST' || request.headers.get('Origin') !== url.origin) fail('Invalid request.',403);
-    if (user && user.role!=='guest') fail('Sign in with a guest account to become a member.',403);
-    if (user && await stmt('SELECT 1 AS ok FROM members WHERE account=?',user.id).first()) fail('You’re already a member.',409);
+    if (!user) fail('Sign in with the account you used to book before becoming a member.',401);
+    if (user.role!=='guest') fail('Sign in with a guest account to become a member.',403);
+    if (await stmt('SELECT 1 AS ok FROM members WHERE account=?',user.id).first()) fail('You’re already a member.',409);
     const form = await boundedForm(request);
+    const stay = await stayByNumber({stmt,fail,digest,address},form.get('bookingNumber'));
+    if (stay.account!==user.id) {
+      if (stay.unclaimed && stay.atDesk) fail('Add this front-desk booking under My stays before joining.',409);
+      fail('Use a booking from this account. Please ask the front desk if you need help.',409);
+    }
+    checkJoinable(stay,fail);
     const name = requiredText(form.get('name'),'your full name',120);
     const digits = whatsappNumber(form.get('phone')), phone = digits && parsePhoneNumber('+'+digits)?.isPossible() ? digits : null;
     if (!phone) fail('Check your phone number. For a number outside Nigeria, start with + and the country code.');
-    const email = user ? user.email : emailAddress(form.get('email'));
-    const password = user ? null : passwordValue(form.get('password'));
     const file = form.get('nin');
     if (!(file instanceof Blob) || !file.size || file.size>maxIdentityBytes) fail('Upload your NIN slip or card, up to 4 MB.');
     const document = new Uint8Array(await file.arrayBuffer());
     identityContentType(document);
-    const source = await digest('/api/signup|'+address);
-    if (!user && (await stmt('SELECT COUNT(*) AS n FROM sign_in_failures WHERE source=? AND at>?',source,Date.now()-3600000).first()).n>=12) fail('Too many new accounts from this connection. Try again in an hour.',429);
-    const stay = await stayByNumber({stmt,fail,digest,address},form.get('bookingNumber'));
-    const mine = user && stay.account===user.id;
-    if (user && !mine && !(stay.unclaimed && stay.atDesk)) fail('This booking is in another account. Please ask the front desk for help.',409);
-    if (!user) {
-      if (!stay.unclaimed) fail('This booking already has an account. Sign in first, then become a member.',409);
-      if (!stay.atDesk && stay.email!==email) fail('This booking was made with a different email. Use the email you gave when you booked.',409);
-      const existing = await stmt('SELECT id,role,password FROM accounts WHERE email=?',email).first();
-      if (existing?.role==='guest' && existing.id!==stay.account) fail(existing.password ? 'You already have an account with this email. Sign in first, then become a member.'
-        : 'You already have a booking with this email. Use “Forgot password?” to set your password, then become a member.',409);
-      if ((existing && existing.id!==stay.account) || [env.OWNER_EMAIL,env.STAFF_EMAIL].some(value => value?.toLowerCase() === email)) fail('This address is unavailable.',409);
-    }
-    checkJoinable(stay,fail);
-    const member = user ?? {id:stay.account,email,role:'guest'}, ninId = 'member/'+member.id;
-    const salt = token();
+    const ninId = 'member/'+user.id;
     await storeIdentity(env,ninId,document,'');
     let joined = false;
     try {
-      const results = await env.DB.batch([
-        ...(user ? mine ? [] : [stmt("UPDATE bookings SET account=? WHERE account=? AND EXISTS (SELECT 1 FROM accounts WHERE id=? AND password='')",user.id,stay.account,stay.account)]
-          : [stmt("UPDATE accounts SET email=?,password=? WHERE id=? AND password='' AND email=? AND role='guest'",email,`${salt}:${await hash(password,salt)}`,stay.account,stay.email)]),
-        stmt(`INSERT INTO members (account,booking,counts_from,joined_at) SELECT b.account,b.id,b.arrival,? FROM bookings b JOIN accounts a ON a.id=b.account
-          WHERE b.id=? AND a.id=? AND a.email=? AND a.password<>'' ON CONFLICT DO NOTHING`,new Date().toISOString(),stay.id,member.id,email)]);
-      joined = results.at(-1).meta.changes>0;
-      if (!joined) fail('This booking number has already been used to join. Please ask the front desk for help.',409);
+      const result = await stmt(`INSERT INTO members (account,booking,counts_from,joined_at) SELECT account,id,arrival,? FROM bookings
+        WHERE id=? AND account=? AND status IN ('confirmed','checked_in','checked_out') ON CONFLICT DO NOTHING`,
+        new Date().toISOString(),stay.id,user.id).run();
+      joined = result.meta.changes>0;
+      if (!joined) fail('This booking can’t be used to join. Please check your stays or ask the front desk for help.',409);
     } finally {
-      if (!joined) try { await env.IDENTITY_BUCKET.delete(identityPath(ninId)); } catch (error) { console.error('Unused NIN could not be removed',error); }
+      if (!joined && !await stmt('SELECT 1 AS ok FROM members WHERE account=?',user.id).first()) {
+        try { await env.IDENTITY_BUCKET.delete(identityPath(ninId)); } catch (error) { console.error('Unused NIN could not be removed',error); }
+      }
     }
-    await saveProfile(stmt,member.id,name,phone).run();
-    await record(stmt,member,`Became a member with booking ${stay.number}`,{booking:stay.id});
-    if (user) return json({number:stay.number},201);
-    await stmt('INSERT INTO sign_in_failures (source,at) VALUES (?,?)',source,Date.now()).run();
-    await confirmationMail(env,stmt,member);
-    const newToken = token();
-    await stmt('INSERT INTO sessions VALUES (?,?,?)',await digest(newToken),member.id,Date.now()+86400000).run();
-    return json({number:stay.number},201,cookie(newToken,86400));
+    await saveProfile(stmt,user.id,name,phone).run();
+    await record(stmt,user,`Became a member with booking ${stay.number}`,{booking:stay.id});
+    return json({number:stay.number},201);
   }
   if (path==='/api/booking-workbook') return importBookings(request,env,stmt,all,url,user);
 

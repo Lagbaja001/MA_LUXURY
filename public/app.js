@@ -1127,7 +1127,9 @@ function wireBookBar() {
     if (target) observer.observe(target);
   }
 }
-function auth(title='') {
+function auth(title='', joinNext='') {
+  const next = joinNext || params.get('next');
+  const joining = next?.split('?')[0]==='/join';
   const portal = path === '/owner' || path.startsWith('/owner/') || path.startsWith('/staff');
   const heading = portal ? title : 'Sign in';
   const featured = !portal ? roomFor('countryside-max') : null;
@@ -1135,12 +1137,12 @@ function auth(title='') {
   main.innerHTML = `<section class="frame auth-layout${portal?' portal-auth':''}">
     <div class="auth-content">
       ${portal ? '<span class="portal-mark"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></span>' : ''}
-      <h1>${heading}</h1>${portal ? '<p class="portal-sub">Sign in to continue.</p>' : ''}
+      <h1>${heading}</h1>${portal ? '<p class="portal-sub">Sign in to continue.</p>' : joining ? '<p class="portal-sub">Sign in with the email from your booking to add membership to your account.</p>' : ''}
       <div class="panel auth-panel">
         ${path==='/staff' && params.has('activated') ? '<p class="notice" role="status">Account activated. Sign in with your new password.</p>' : ''}
         ${form('auth',input('Email address','email','email','autocomplete="email"')+input('Password','password','password',`minlength="12" maxlength="128" autocomplete="current-password"`),'Sign in')}
-        ${path!=='/owner' && !path.startsWith('/owner/') ? `<a class="forgot-link" href="/forgot${path.startsWith('/staff')?'?from=staff':''}">Forgot password?</a>` : ''}
-        ${portal?'':`<div class="auth-alternate"><span>New to MA Luxury?</span><a href="/signup${params.get('next') ? '?next='+encodeURIComponent(params.get('next')) : ''}">Create an account</a></div>`}
+        ${path!=='/owner' && !path.startsWith('/owner/') ? `<a class="forgot-link" href="/forgot${path.startsWith('/staff')?'?from=staff':''}">${joining ? 'Forgot or need to set your password?' : 'Forgot password?'}</a>` : ''}
+        ${portal || joining ? '' : `<div class="auth-alternate"><span>New to MA Luxury?</span><a href="/signup${next ? '?next='+encodeURIComponent(next) : ''}">Create an account</a></div>`}
       </div>
     </div>
     ${portal ? '<a class="portal-back" href="/">Back to website</a>' : ''}
@@ -1148,7 +1150,6 @@ function auth(title='') {
   </section>`;
   wire('auth', async data => {
     const result = await api('login',data);
-    const next = params.get('next');
     const destination = next?.startsWith('/') ? new URL(next,location.origin) : null;
     if (destination?.origin === location.origin && /^\/((room|apartment)\/[a-z0-9-]+|services|join)$/.test(destination.pathname)) location.href=destination.href;
     else if (portal) location.reload();
@@ -1398,25 +1399,27 @@ async function smallerPhoto(file) {
   } catch { return file; }
 }
 async function joinPage() {
-  if (user && user.role!=='guest') return location.replace('/'+user.role);
-  const own = user ? await api('membership') : null;
-  if (own?.member) return location.replace('/account/membership');
-  const number = (params.get('booking') ?? own?.can_join_with ?? '').toUpperCase().slice(0,10);
+  const booking = params.get('booking');
+  if (!user) {
+    const next = booking ? '/join?'+new URLSearchParams({booking}) : '/join';
+    return auth('Sign in',next);
+  }
+  if (user.role!=='guest') return location.replace('/'+user.role);
+  const own = await api('membership');
+  if (own.member) return location.replace('/account/membership');
+  const number = (booking ?? own.can_join_with ?? '').toUpperCase().slice(0,10);
   main.innerHTML = `<section class="frame join-page"><div class="join-form">
-      <h1>Become a member</h1><p class="join-sub">For guests who have booked with MA Luxury. Your points start from the booking you enter here.</p>
+      <h1>Become a member</h1><p class="join-sub">Membership is added to your account. Your points start from the booking you enter here.</p>
       <div class="panel auth-panel">${form('join',`
         <label>Booking number<input name="bookingNumber" required maxlength="10" placeholder="AB123456" autocapitalize="characters" autocomplete="off" spellcheck="false" class="booking-number-field" value="${esc(number)}" aria-describedby="number-help"></label>
         <p class="muted join-help" id="number-help">It’s on your receipt. The front desk can also give it to you.</p>
         <label>Full name<input name="name" required maxlength="120" autocomplete="name" value="${esc(own?.profile.name ?? '')}"></label>
         <label>Phone number<input name="phone" type="tel" required maxlength="28" autocomplete="tel" placeholder="0803 123 4567" value="${own?.profile.phone ? '+'+esc(own.profile.phone) : ''}"></label>
-        ${user ? `<label>Email<input type="email" value="${esc(user.email)}" readonly class="readonly-field"></label>`
-          : input('Email address','email','email','autocomplete="email" inputmode="email" autocapitalize="off"')}
+        <label>Email<input type="email" value="${esc(user.email)}" readonly class="readonly-field"></label>
         <label>Your NIN<input name="nin" type="file" required accept="image/jpeg,image/png,application/pdf" aria-describedby="nin-help"></label>
         <p class="muted join-help" id="nin-help">A clear photo or PDF of your NIN slip or card. It’s stored encrypted, and only MA Luxury’s owner can open it.</p>
-        ${user ? '' : `${input('Choose a password','password','password','minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="password-help"')}
-        <p class="muted join-help" id="password-help">At least 12 characters. You’ll use it to sign in and see your points.</p>`}`,'Become a member')}
-        ${user ? '' : '<div class="auth-alternate"><span>Already have an account?</span><a href="/account?next=%2Fjoin">Sign in</a></div>'}</div>
-      <p class="join-foot">Haven’t booked yet? <a href="/stays">Browse apartments</a>. You can join after your first booking.</p></div>
+      `,'Become a member')}</div>
+      <p class="join-foot">Booked at the front desk? <a href="/account/stays">Add your booking in My stays</a> first.</p></div>
     <aside class="join-side">${joinCard()}</aside></section>`;
   wire('join',async values=>{
     const file = await smallerPhoto(values.nin);

@@ -77,18 +77,27 @@ test('every booking gets its own number, two letters and six digits',async()=>{
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM booking_numbers WHERE number=?').get(trial.number).n,1);
 });
 
-test('nobody joins without a booking number, their details and their NIN',async()=>{
-  const stay = await walkIn('Ada Obi',{phone:'0803 111 2222',total:'50000',paid:'50000',method:'cash',caution:'yes'});
+test('joining upgrades the signed-in booking account and requires booking details and a NIN',async()=>{
+  const ada = client();
+  const signup = await ada('signup',{name:'Ada Obi',email:'ada@example.test',password});
+  assert.equal(signup.code,200);
+  const stay = await walkIn('Ada Obi',{email:'ada@example.test',phone:'0803 111 2222',total:'50000',paid:'50000',method:'cash',caution:'yes'});
   assert.equal(stay.member,false);
   assert.ok(mail.at(-1).html.includes(stay.number));
-  const ada = client();
+  const signedOut = client();
+  const accountCount = () => db.prepare('SELECT COUNT(*) AS n FROM accounts').get().n;
+  const before = accountCount();
+  assert.equal((await signedOut('member-join',joining(stay.number))).code,401);
+  assert.equal((await signedOut('membership')).code,401);
   for (const [form,code] of [[joining(''),400],[joining('nonsense'),400],[joining('ZZ000000'),404],[joining(stay.number,{name:' '}),400],[joining(stay.number,{phone:''}),400],
-    [joining(stay.number,{phone:'12'}),400],[joining(stay.number,{email:'nope'}),400],[joining(stay.number,{password:'short'}),400],[joining(stay.number,{},null),400],
+    [joining(stay.number,{phone:'12'}),400],[joining(stay.number,{},null),400],
     [joining(stay.number,{},new Blob(['not a picture'],{type:'image/png'})),400]]) assert.equal((await ada('member-join',form)).code,code);
   assert.equal(ninCopies(),0);
-  assert.equal((await ada('membership')).code,401);
 
-  assert.equal((await ada('member-join',joining(stay.number.slice(0,2).toLowerCase()+' '+stay.number.slice(2)))).code,201);
+  assert.equal((await ada('member-join',joining(stay.number.slice(0,2).toLowerCase()+' '+stay.number.slice(2),{email:'ignored@example.test',password:undefined}))).code,201);
+  assert.equal(accountCount(),before);
+  assert.equal(db.prepare('SELECT account FROM bookings WHERE id=?').get(stay.id).account,signup.user.id);
+  assert.equal(db.prepare('SELECT account FROM members WHERE booking=?').get(stay.id).account,signup.user.id);
   const member = await ada('membership');
   assert.deepEqual([member.member,member.tier,member.points,member.spent_kobo,member.next.left_kobo,member.profile,member.joined_with],
     [true,'Bronze',250,naira(50000),naira(6_950_000),{name:'Ada Obi',phone:'2348031112222'},stay.number]);   // the caution deposit is not spending
@@ -96,7 +105,7 @@ test('nobody joins without a booking number, their details and their NIN',async(
   assert.equal((await ada('member-join',joining(stay.number))).code,409);
   // The number works once, and a failed try leaves no NIN behind.
   const thief = client();
-  assert.equal((await thief('member-join',joining(stay.number,{email:'thief@example.test'}))).code,409);
+  assert.equal((await thief('member-join',joining(stay.number,{email:'thief@example.test'}))).code,401);
   assert.equal((await thief('dashboard')).code,401);
   assert.equal(ninCopies(),1);
   // The same guest walking in again collects more points; a refund takes its points away.
@@ -131,10 +140,12 @@ test('an account alone is not a membership; points count from the booking used t
   }
   assert.equal((await cat('member-join',joining(later.number,{email:undefined,password:undefined}))).code,409);   // someone else's
   assert.equal((await cat('membership')).member,false);
-  // A guest with an account can join with a front-desk booking, which moves into that account.
+  // An unclaimed walk-in must first be added through My stays.
   const desk = await walkIn('Cat',{arrival:day(50),departure:day(51),total:'50000',paid:'50000',method:'cash'});
   const stranger = client();
-  assert.match((await stranger('member-join',joining(desk.number,{email:'cat@example.test'}))).error,/Sign in first/);
+  assert.equal((await stranger('member-join',joining(desk.number,{email:'cat@example.test'}))).code,401);
+  assert.match((await cat('member-join',joining(desk.number))).error,/Add this front-desk booking/);
+  assert.equal((await cat('add-stay',{number:desk.number})).code,200);
   assert.equal((await cat('member-join',joining(desk.number,{name:'Cat',email:undefined,password:undefined}))).code,201);
   assert.equal((await cat('membership')).points,250);
   // Members can add more front-desk stays. Guessing numbers stops.
@@ -142,13 +153,18 @@ test('an account alone is not a membership; points count from the booking used t
   assert.equal((await cat('add-stay',{number:more.number})).code,200);
   assert.equal((await cat('add-stay',{number:more.number})).code,409);
   assert.equal((await cat('membership')).points,500);
-  for (let i=0;i<10;i++) await cat('add-stay',{number:'ZZ00000'+i});
-  assert.equal((await cat('add-stay',{number:'ZZ999999'})).code,429);
   // A booking made with an email only opens for that email.
   const mailed = await walkIn('Dan',{email:'dan@example.test',arrival:day(70),departure:day(71)});
   const dan = client();
-  assert.equal((await dan('member-join',joining(mailed.number,{email:'wrong@example.test'}))).code,409);
-  assert.equal((await dan('member-join',joining(mailed.number,{name:'Dan',email:'dan@example.test'}))).code,201);
+  const linkedAccount = db.prepare('SELECT account FROM bookings WHERE id=?').get(mailed.id).account;
+  assert.equal((await cat('add-stay',{number:mailed.number})).code,409);
+  assert.equal((await dan('password-forgot',{email:'dan@example.test'})).code,200);
+  const token = mail.at(-1).text.match(/#token=([a-f0-9]{64})/)[1];
+  assert.equal((await dan('password-reset',{token,password})).user.id,linkedAccount);
+  assert.equal((await dan('member-join',joining(mailed.number,{name:'Dan',email:undefined,password:undefined}))).code,201);
+  assert.equal(db.prepare('SELECT account FROM members WHERE booking=?').get(mailed.id).account,linkedAccount);
+  for (let i=0;i<10;i++) await cat('add-stay',{number:'ZZ00000'+i});
+  assert.equal((await cat('add-stay',{number:'ZZ999999'})).code,429);
 });
 
 test('the NIN copy is encrypted, opens for the owner only, and can be deleted',async()=>{
