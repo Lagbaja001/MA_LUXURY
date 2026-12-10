@@ -73,3 +73,4 @@ await copyFile(new URL('./booking-workbook.mjs',import.meta.url),new URL('bookin
 await copyFile(new URL('./google-booking-sheet.mjs',import.meta.url),new URL('google-booking-sheet.mjs',out));
 await copyFile(new URL('./bachs-payout-preview.mjs',import.meta.url),new URL('bachs-payout-preview.mjs',out));
 await copyFile(new URL('./bachs-payout-split.mjs',import.meta.url),new URL('bachs-payout-split.mjs',out));
+await copyFile(new URL('./front-desk.mjs',import.meta.url),new URL('front-desk.mjs',out));

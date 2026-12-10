@@ -115,7 +115,8 @@ export function planSheetUpdates(months, reservations, current, relatedRooms) {
     for (const stay of month.bookings) {
       const related = relatedRooms(stay.room);
       for (let night = stay.arrival < current ? current : stay.arrival; night<stay.departure; night = shiftDate(night,1)) {
-        const sameManualHold = row => row.room===stay.room && row.status==='blocked' &&
+        // Already on the calendar: added by hand, or typed in at the front desk as a walk-in.
+        const sameManualHold = row => row.room===stay.room && (row.status==='blocked' || row.walk_in) &&
           row.departure>night && !linkedHold(row) && normalName(row.guest_name)===normalName(stay.guest);
         const rows = related.flatMap(room=>(byRoom.get(room) ?? []).filter(row=>row.arrival<=night &&
           (row.departure>night || (row.departure===night && row.status!=='blocked'))));

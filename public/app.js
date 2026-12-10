@@ -133,6 +133,7 @@ const icon = {
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>'),
   down: svg('<path d="M6 9l6 6 6-6"/>'),
   in: svg('<path d="M10 4H5.5A1.5 1.5 0 004 5.5v13A1.5 1.5 0 005.5 20H10M14 8l4 4-4 4M18 12H8"/>'),
+  book: svg('<path d="M5 4.5A1.5 1.5 0 016.5 3H19v15H6.5A1.5 1.5 0 005 19.5zM5 19.5A1.5 1.5 0 006.5 21H19v-3M9 7.5h6M9 11h4"/>'),
   qr: svg('<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2"/>')
 };
 
@@ -156,17 +157,19 @@ function toast(message, error=false) {
   setTimeout(()=>{ item.dataset.leaving=''; setTimeout(()=>item.remove(),260); }, error ? 6000 : 3800);
 }
 const ownerNav = [
-  ['Operations',[['/owner','Today',icon.today],['/owner/bookings','Reservations',icon.calendar],['/owner/housekeeping','Cleaning',icon.clean],['/owner/reports','Reports',icon.report]]],
+  ['Operations',[['/owner','Today',icon.today],['/owner/bookings','Reservations',icon.calendar],['/owner/housekeeping','Cleaning',icon.clean],['/owner/reports','Reports',icon.report],['/owner/log','Log book',icon.book]]],
   ['Money',[['/owner/finance','Finances',icon.money],['/owner/caution-fees','Caution fees',icon.shield]]],
   ['Property',[['/owner/rooms','Rooms',icon.key],['/owner/partners','Partners',icon.building],['/owner/staff','Staff',icon.people]]]
 ];
-const staffNav = [
-  ['Housekeeping',[['#staff-schedule','Schedule',icon.clean],['#file-report','Report an issue',icon.report],['#staff-history','My reports',icon.calendar]]]
+const staffNav = () => [
+  ...(isManager() ? [['Front desk',[['/staff/new-booking','New booking',icon.calendar]]]] : []),
+  ['My work',[['/staff','Schedule',icon.clean],['/staff#file-report','Report an issue',icon.report],['/staff#staff-history','My reports',icon.check],['/staff/log','Log book',icon.book]]]
 ];
+const currentNav = href => href===path || (path==='/owner/new-booking' && href==='/owner/bookings');
 function appShell({nav, role, title, detail='', actions='', content}) {
   document.body.classList.add('in-app');
   const links = nav.map(([group,items])=>`<div class="nav-group"><p>${group}</p>${items.map(([href,label,glyph])=>
-    `<a href="${href}" ${href===path?'aria-current="page"':''}>${glyph}<span>${label}</span></a>`).join('')}</div>`).join('');
+    `<a href="${href}" ${currentNav(href)?'aria-current="page"':''}>${glyph}<span>${label}</span></a>`).join('')}</div>`).join('');
   return `<div class="app">
     <aside class="app-sidebar">
       <div class="app-brand"><a class="brand" href="/${role==='Owner'?'owner':'staff'}" aria-label="MA Luxury ${role.toLowerCase()} home"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></a><span class="app-role">${role}</span></div>
@@ -1121,7 +1124,7 @@ function wireBookBar() {
   }
 }
 function auth(signup=false, title='Your guest account') {
-  const portal = path === '/owner' || path.startsWith('/owner/') || path === '/staff';
+  const portal = path === '/owner' || path.startsWith('/owner/') || path.startsWith('/staff');
   const heading = portal ? title : signup ? 'Create an account' : 'Sign in';
   const featured = !portal ? roomFor('countryside-max') : null;
   if (portal) document.body.classList.add('in-app');
@@ -1132,7 +1135,7 @@ function auth(signup=false, title='Your guest account') {
       <div class="panel auth-panel">
         ${path==='/staff' && params.has('activated') ? '<p class="notice" role="status">Account activated. Sign in with your new password.</p>' : ''}
         ${form('auth',input('Email address','email','email','autocomplete="email"')+input('Password','password','password',`minlength="12" maxlength="128" autocomplete="${signup?'new-password':'current-password'}"`),signup?'Create account':'Sign in')}
-        ${!signup && path!=='/owner' && !path.startsWith('/owner/') ? `<a class="forgot-link" href="/forgot${path==='/staff'?'?from=staff':''}">Forgot password?</a>` : ''}
+        ${!signup && path!=='/owner' && !path.startsWith('/owner/') ? `<a class="forgot-link" href="/forgot${path.startsWith('/staff')?'?from=staff':''}">Forgot password?</a>` : ''}
         ${portal?'':`<div class="auth-alternate"><span>${signup?'Already have an account?':'New to MA Luxury?'}</span><button type="button" id="switch-auth" class="text-button">${signup?'Sign in':'Create an account'}</button></div>`}
       </div>
     </div>
@@ -1450,13 +1453,14 @@ function wireCleaningActions(assignments,owner,refresh) {
 }
 
 async function staff(feedback='') {
-  const [data,schedule] = await Promise.all([api('dashboard'),api('cleaning')]);
+  const [data,schedule,hours] = await Promise.all([api('dashboard'),api('cleaning'),api('shifts')]);
   today = schedule.today;
   const upcoming = schedule.assignments.filter(shift=>shift.status==='in_progress' || (shift.status==='scheduled' && shift.work_date>=schedule.today));
   const history = schedule.assignments.filter(shift=>!upcoming.includes(shift)).reverse();
   const now = upcoming.filter(shift=>shift.status==='in_progress' || shift.work_date===schedule.today);
   const later = upcoming.filter(shift=>!now.includes(shift));
-  main.innerHTML = appShell({nav:staffNav, role:'Staff', title:'Cleaning schedule', detail:esc(fullDateLabel.format(new Date(schedule.today)))+' · Lagos time', content:`
+  main.innerHTML = appShell({nav:staffNav(), role:'Staff', title:'Cleaning schedule', actions:isManager() ? newBookingButton() : '', detail:esc(fullDateLabel.format(new Date(schedule.today)))+' · Lagos time', content:`
+      ${dayPanel(hours)}
       <section id="staff-schedule" class="panel">${panelHead('Today',`<span class="panel-count">${now.length}</span>`)}
         ${cleaningList(now,false,'Nothing scheduled for today.')}
         ${later.length ? `<h3 class="sub-head">Coming up <span>${later.length}</span></h3>${cleaningList(later)}` : ''}
@@ -1472,6 +1476,9 @@ async function staff(feedback='') {
   report.elements.room.onchange = ()=>{
     if (report.elements.room.value==='property-surroundings') report.elements.category.value='Environment';
   };
+  wire('shift-start',async()=>{ await api('shifts',{action:'start'}); await staff('You’re at work. Have a good day.'); });
+  wire('shift-finish',async values=>{ await api('shifts',{...values,action:'finish'}); await staff('Work finished. Your hours are saved.'); });
+  if (location.hash && !staff.scrolled) { staff.scrolled = true; main.querySelector(location.hash.replace(/[^#\w-]/g,''))?.scrollIntoView({block:'start'}); }
   wire('staff-report',async values=>{ await api('reports',values); await staff('Report sent to management.'); });
 }
 
@@ -1542,28 +1549,33 @@ function ownerPrimary(b) {
   if (b.status==='blocked') return `<button type="button" class="outline ${small}" data-booking-id="${esc(b.id)}" data-booking-action="remove-block">Remove block</button>`;
   return '';
 }
+const walkInDue = b => b.walk_in && b.status!=='cancelled' && b.quoted_kobo ? Math.max(0,b.quoted_kobo-(b.paid_kobo ?? 0)) : 0;
 function ownerMore(b) {
   if (b.status==='blocked') return '';
   const facts = [
     ['Reference', bookingReference(b.id)],
-    ['Booked by', b.email],
-    b.guest_name && ['Staying guest', b.guest_name+(b.booked_for==='someone_else' ? ' (booked for them)' : '')],
+    b.walk_in ? ['Added by', b.recorded_by] : ['Booked by', b.email],
+    b.walk_in && b.phone && ['Phone', '+'+b.phone],
+    b.walk_in && b.email && ['Email', b.email],
+    b.walk_in && ['Paid', naira(b.paid_kobo ?? 0)],
+    b.walk_in && b.note && ['Note', b.note],
+    b.guest_name && !b.walk_in && ['Staying guest', b.guest_name+(b.booked_for==='someone_else' ? ' (booked for them)' : '')],
     b.quoted_kobo && ['Priced', b.priced_through===b.departure ? naira(b.quoted_kobo)+' for the full stay' : naira(b.quoted_kobo)+' through '+dateLabel.format(new Date(b.priced_through))]
   ].filter(Boolean);
-  const cancel = ['pending','confirmed'].includes(b.status)
+  const cancel = ['pending','confirmed'].includes(b.status) || (b.walk_in && b.status==='checked_in')
     ? `<button type="button" class="outline small danger" data-booking-id="${esc(b.id)}" data-booking-action="cancel">Cancel booking</button>` : '';
   return `<dl class="row-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
-    ${identityControls(b)}${cancel ? `<div class="row-danger">${cancel}</div>` : ''}`;
+    ${identityControls(b)}${walkInChange(b)}${cancel || walkInDue(b) ? `<div class="row-danger">${walkInDue(b) && user.role==='owner' ? `<a class="button outline small" href="${esc(financeLink({customer:b.account,booking:b.id}))}">Record payment</a>` : ''}${cancel}</div>` : ''}`;
 }
 function bookingRow(b, groups='') {
   const name = b.roomName ?? roomName(b.room);
   const block = b.status==='blocked';
   const more = ownerMore(b);
-  const search = [name,b.email,b.guest_name,bookingReference(b.id),b.reason].filter(Boolean).join(' ').toLowerCase();
+  const search = [name,b.email,b.guest_name,bookingReference(b.id),b.reason,b.phone,b.walk_in && 'walk-in'].filter(Boolean).join(' ').toLowerCase();
   return `<li class="row" data-groups="${groups}" data-search="${esc(search)}">
-    <div class="row-main"><strong>${esc(name)}</strong><span class="row-sub">${block ? esc(b.reason) : esc(b.guest_name ?? b.email)}</span></div>
+    <div class="row-main"><strong>${esc(name)}${b.walk_in ? ' <span class="tag">Walk-in</span>' : ''}</strong><span class="row-sub">${block ? esc(b.reason) : esc(b.guest_name ?? b.email)}</span></div>
     <div class="row-dates"><span>${stayRange(b)}</span><small>${nightLabel(nightsBetween(b.arrival,b.departure))}${b.guest_count?' · '+guestLabel(b.guest_count):''}</small></div>
-    <div class="row-amount">${b.quoted_kobo ? `<span>${esc(naira(b.quoted_kobo))}</span><small>${b.priced_through===b.departure?'Stay total':'Partly priced'}</small>` : (block ? '' : '<small>No quote</small>')}</div>
+    <div class="row-amount">${b.quoted_kobo ? `<span>${esc(naira(b.quoted_kobo))}</span><small>${walkInDue(b) ? esc(naira(walkInDue(b)))+' to pay' : b.priced_through===b.departure?'Stay total':'Partly priced'}</small>` : (block ? '' : '<small>No quote</small>')}</div>
     <div class="row-status"><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span>${b.status==='pending' && b.hold_until ? `<small>Held until ${esc(holdLabel(b.hold_until))}</small>` : ''}</div>
     <div class="row-actions">${ownerPrimary(b)}${more ? `<button type="button" class="icon-button row-toggle" aria-expanded="false" aria-label="Details for ${esc(name)}, ${esc(stayRange(b))}">${icon.down}</button>` : ''}</div>
     ${more ? `<div class="row-more" hidden>${more}</div>` : ''}
@@ -1576,6 +1588,7 @@ function bookingRows(list, empty, groupsFor, head=['Apartment and guest','Dates'
     <ul class="rows">${list.map(b=>bookingRow(b,groupsFor?.(b) ?? '')).join('')}</ul></div>`;
 }
 function wireBookingActions(root, refresh) {
+  wireWalkInChanges(root,refresh);
   let busy = false;
   root.addEventListener('click',async event=>{
     const toggle = event.target.closest('.row-toggle');
@@ -1698,7 +1711,8 @@ async function owner(feedback='') {
     [toCheckOut.length, plural(toCheckOut.length,'guest')+' to check out', '#moves'],
     [unassigned.length, plural(unassigned.length,'checkout clean')+' to assign', '/owner/housekeeping'],
     [feeDecisions.length, plural(feeDecisions.length,'caution fee')+' to settle', '/owner/caution-fees'],
-    [openReports.length, plural(openReports.length,'open report'), '/owner/reports']
+    [openReports.length, plural(openReports.length,'open report'), '/owner/reports'],
+    [data.incidents, plural(data.incidents,'incident')+' logged since yesterday', '/owner/log?view=incidents']
   ].filter(([count])=>count>0);
   main.innerHTML = ownerShell('Today',`
     ${statStrip([
@@ -1717,7 +1731,7 @@ async function owner(feedback='') {
       </section>
     </div>
     <section class="panel">${panelHead('Next 14 days',tapeLegend)}${occupancyChart(data.all,roomList)}</section>`,
-    {detail:esc(fullDateLabel.format(new Date(today)))});
+    {detail:esc(fullDateLabel.format(new Date(today))),actions:newBookingButton()});
   wireLogout();
   const day = document.getElementById('operations-date');
   const lists = document.getElementById('operations-lists');
@@ -1730,6 +1744,358 @@ async function owner(feedback='') {
   renderMoves();
   wireBookingActions(main.querySelector('.app-main'),owner);
   toast(feedback);
+}
+
+/* ── Front desk: walk-in bookings, log book, working hours ── */
+const isManager = () => user?.role==='staff' && user.staff_role==='manager';
+const deskShell = (title, content, extra={}) => user.role==='owner' ? ownerShell(title,content,extra) : appShell({nav:staffNav(), role:'Staff', title, content, ...extra});
+const deskPath = page => (user.role==='owner' ? '/owner/' : '/staff/')+page;
+const newBookingButton = () => `<a class="button" href="${deskPath('new-booking')}">${svg('<path d="M12 5v14M5 12h14"/>')}New booking</a>`;
+const plainAmount = value => String(value ?? '').replace(/[₦,\s]/g,'');
+const koboIn = value => /^\d{1,9}(\.\d{1,2})?$/.test(plainAmount(value)) ? Math.round(Number(plainAmount(value))*100) : null;
+const amountText = kobo => (kobo/100).toLocaleString('en-US');
+// Thousands separators as the amount is typed; the caret is always at the end of a money field in practice.
+function wireAmounts(root) {
+  root.addEventListener('input',event=>{
+    if (!event.target.matches('[data-amount]')) return;
+    const [whole,...rest] = plainAmount(event.target.value).replace(/[^\d.]/g,'').split('.');
+    event.target.value = whole.replace(/\B(?=(\d{3})+$)/g,',')+(rest.length ? '.'+rest.join('').slice(0,2) : '');
+  });
+}
+
+async function newBooking(saved) {
+  const desk = await api('walk-in');
+  today = desk.today;
+  const list = [...rooms.filter(room=>!room.unlisted),...rooms.filter(room=>room.unlisted)];
+  const holdsFor = new Map(list.map(room=>[room.id,desk.holds.filter(hold=>hold.room===room.id)]));
+  const holdOn = (id,day) => holdsFor.get(id)?.find(hold=>hold.arrival<=day && day<hold.departure);
+  const tonight = room => {
+    let day = today;
+    for (let hold; (hold = holdOn(room.id,day)); ) day = hold.departure;
+    if (day!==today) return ['taken',`Free from ${dayMonth.format(new Date(day))}`];
+    const next = holdsFor.get(room.id).find(hold=>hold.arrival>today);
+    return ['free',next ? `Free until ${dayMonth.format(new Date(next.arrival))}` : 'Free'];
+  };
+  const choice = (name,options,picked) => `<div class="choice" role="radiogroup">${options.map(([value,label])=>
+    `<label><input type="radio" name="${name}" value="${value}" ${value===picked?'checked':''}><span>${label}</span></label>`).join('')}</div>`;
+  const manager = user.role!=='owner';
+
+  main.innerHTML = deskShell('New booking',`
+    ${saved ? savedBooking(saved) : ''}
+    <form id="walk-in" class="desk" autocomplete="off">
+      <div class="desk-steps">
+        <section class="panel form">${panelHead('Guest')}
+          ${input('Full name','guestName','text','maxlength="120" autocapitalize="words"')}
+          <div class="fields">
+            <label><span>Phone <span class="muted">(optional)</span></span><input name="phone" type="tel" maxlength="28" placeholder="0803 123 4567"></label>
+            <label>Guests staying<select name="guestCount"></select></label>
+          </div>
+          <label><span>Email <span class="muted">(optional)</span></span><input name="email" type="email" maxlength="254" autocapitalize="off" spellcheck="false" placeholder="Only if they want the receipt by email"></label>
+        </section>
+        <section class="panel">${panelHead('Apartment','<span class="muted desk-hint">Availability tonight</span>')}
+          <div class="room-picks" role="radiogroup" aria-label="Apartment">${list.map(room=>{
+            const [state,label] = tonight(room);
+            return `<label class="room-pick"><input type="radio" name="room" value="${esc(room.id)}" required>
+              <span class="room-pick-card">${room.photo ? photo(room,'loading="lazy"','72px').replace(/alt="[^"]*"/,'alt=""') : '<span class="room-pick-blank" aria-hidden="true"></span>'}
+                <span class="room-pick-text"><strong>${esc(room.name)}</strong><small>${esc(typeLabel(room.type))}</small><small class="room-pick-state" data-state="${state}">${esc(label)}</small></span></span></label>`;
+          }).join('')}</div>
+        </section>
+        <section class="panel" id="desk-dates">${panelHead('Dates')}
+          <div id="desk-pick-room" class="empty">${icon.calendar}<p>Choose an apartment to see its calendar.</p></div>
+          <div id="desk-calendar" hidden>
+            <div class="desk-stay">
+              <div class="reservation-dates" role="group" aria-label="Stay dates">
+                <button type="button" data-part="arrival"><span class="date-name">Check-in</span><strong></strong></button>
+                <button type="button" data-part="departure"><span class="date-name">Checkout</span><strong></strong></button>
+              </div>
+              <div class="night-stepper" role="group" aria-label="Number of nights">
+                <button type="button" class="icon-button" data-nights="-1" aria-label="One night less">${svg('<path d="M6 12h12"/>')}</button>
+                <output aria-live="polite"></output>
+                <button type="button" class="icon-button" data-nights="1" aria-label="One night more">${svg('<path d="M12 6v12M6 12h12"/>')}</button>
+              </div>
+            </div>
+            <p class="desk-message" aria-live="polite" hidden></p>
+            <div class="desk-months-wrap">
+              <div class="calendar-nav"><button type="button" class="icon-button" data-month="-1" aria-label="Previous month">${chevron('left')}</button><button type="button" class="icon-button" data-month="1" aria-label="Next month">${chevron('right')}</button></div>
+              <div class="calendar-months"></div>
+            </div>
+            <div class="calendar-footer"><p><span class="calendar-swatch" aria-hidden="true"></span> Booked</p><p class="desk-who" aria-live="polite"></p></div>
+            <label class="payment-checkbox desk-arrived"><input type="checkbox" name="arrived" value="yes"><span>The guest has arrived. Check them in now.</span></label>
+          </div>
+        </section>
+        <section class="panel form">${panelHead('Payment')}
+          <label><span>Price for the stay (₦)</span><input name="total" data-amount inputmode="decimal" placeholder="0" aria-describedby="desk-price-note"></label>
+          <p class="muted desk-price-note" id="desk-price-note">The website price fills in here once you pick dates. Change it if you agreed another price.</p>
+          <div class="desk-field"><span class="desk-label" id="paid-label">Paid so far</span>${choice('settled',[['none','Nothing yet'],['full','In full'],['part','Part']],'none')}</div>
+          <div id="desk-paid" class="form" hidden>
+            <label data-part-paid hidden>Amount paid (₦)<input name="paid" data-amount inputmode="decimal" placeholder="0"></label>
+          </div>
+          <label class="payment-checkbox" id="desk-caution"><input type="checkbox" name="caution" value="yes"><span></span></label>
+          <div id="desk-method" class="form" hidden>
+            <div class="desk-field"><span class="desk-label">Paid by</span>${choice('method',[['bank_transfer','Transfer'],['pos','POS'],['cash','Cash'],['card','Card']],'bank_transfer')}</div>
+            <label data-reference hidden><span>Payment reference <span class="muted">(optional)</span></span><input name="reference" maxlength="120"></label>
+          </div>
+          <label><span>Note <span class="muted">(optional)</span></span><textarea name="note" maxlength="500" rows="2" placeholder="Anything the team should know"></textarea></label>
+        </section>
+      </div>
+      <aside class="desk-slip panel" aria-label="Booking summary">
+        <div class="slip-photo" hidden></div>
+        <div class="slip-body"></div>
+        <button type="submit">Save booking</button>
+        ${note}
+      </aside>
+    </form>
+    ${manager ? `<section class="panel" id="walk-ins">${panelHead('Walk-ins',`<span class="panel-count">${desk.recent.length}</span>`)}
+      ${bookingRows(desk.recent.map(b=>({...b,walk_in:1})),'Bookings you add appear here.')}</section>` : ''}`,
+    {detail:'For guests who walk in or call. The dates show as booked on the website as soon as you save.',
+      actions:manager ? '' : '<a class="button outline" href="/owner/bookings">All reservations</a>'});
+  wireLogout();
+
+  const form = document.getElementById('walk-in');
+  const fields = form.elements;
+  const months = form.querySelector('.calendar-months');
+  const slip = form.querySelector('.slip-body');
+  const message = form.querySelector('.desk-message');
+  const who = form.querySelector('.desk-who');
+  wireAmounts(form);
+  let arrival = '', departure = '', active = 'arrival', month = monthStart(today), typedPrice = false;
+  const room = () => list.find(entry=>entry.id===fields.room.value);
+  const holds = () => holdsFor.get(fields.room.value) ?? [];
+  const freeArrival = day => day>=desk.earliest && !holdOn(fields.room.value,day);
+  const clashFor = (from,to) => holds().find(hold=>hold.arrival<=to && hold.departure>from);
+  const freeDeparture = day => Boolean(arrival) && day>arrival && day>today && nightsBetween(arrival,day)<=90 && !clashFor(arrival,day);
+  const quote = () => room() && departure ? quoteBooking(room(),arrival,departure) : null;
+  const say = text => { message.textContent = text; message.hidden = !text; };
+
+  function calendarMonth(value) {
+    const blanks = (value.getUTCDay()+6)%7;
+    const count = Math.round((shiftMonth(value,1)-value)/dayMs);
+    return `<section class="calendar-month" aria-label="${monthLabel.format(value)}"><h3>${monthLabel.format(value)}</h3>
+      <div class="calendar-grid">${['Mo','Tu','We','Th','Fr','Sa','Su'].map(day=>`<span class="weekday" aria-hidden="true">${day}</span>`).join('')}${'<span aria-hidden="true"></span>'.repeat(blanks)}${Array.from({length:count},(_,index)=>{
+        const date = new Date(value.getTime()+index*dayMs), iso = date.toISOString().slice(0,10);
+        const hold = holdOn(fields.room.value,iso);
+        const boundary = iso===arrival || iso===departure;
+        const open = active==='departure' ? freeDeparture(iso) : freeArrival(iso);
+        const tone = boundary ? ` boundary${departure ? iso===arrival ? ' range-start' : ' range-end' : ''}` : departure && iso>arrival && iso<departure ? ' in-range' : hold ? ' booked' : '';
+        const state = iso===arrival ? ', check-in' : iso===departure ? ', checkout' : hold ? `, taken by ${esc(hold.label)}` : '';
+        return `<button type="button" class="calendar-day${tone}${iso===today?' is-today':iso<today?' is-past':''}" data-date="${iso}" ${hold ? `data-who="${esc(hold.label)}" title="${esc(hold.label)}"` : ''} aria-label="${fullDateLabel.format(date)}${state}" aria-pressed="${boundary}" ${open ? '' : 'aria-disabled="true"'}>${index+1}</button>`;
+      }).join('')}</div></section>`;
+  }
+  function draw() {
+    const apartment = room();
+    form.querySelector('#desk-pick-room').hidden = Boolean(apartment);
+    form.querySelector('#desk-calendar').hidden = !apartment;
+    if (apartment) {
+      months.innerHTML = calendarMonth(month)+calendarMonth(shiftMonth(month,1));
+      form.querySelector('[data-month="-1"]').disabled = month<=monthStart(desk.earliest);
+      for (const button of form.querySelectorAll('[data-part]')) {
+        const value = button.dataset.part==='arrival' ? arrival : departure;
+        button.setAttribute('aria-pressed',String(active===button.dataset.part));
+        button.disabled = button.dataset.part==='departure' && !arrival;
+        button.querySelector('strong').textContent = value ? (value===today ? 'Today, ' : '')+(value===today ? dayMonth : shortDate).format(new Date(value)) : 'Pick a date';
+      }
+      const count = departure ? nightsBetween(arrival,departure) : 0;
+      form.querySelector('.night-stepper output').textContent = count ? nightLabel(count) : 'Nights';
+      form.querySelector('[data-nights="-1"]').disabled = count<2 || !freeDeparture(addDays(departure,-1));
+      form.querySelector('[data-nights="1"]').disabled = !arrival || !freeDeparture(addDays(departure || arrival,1));
+      const arrived = form.querySelector('.desk-arrived');
+      arrived.hidden = !arrival || arrival>today;
+    }
+    drawPrice();
+  }
+  function drawPrice() {
+    const apartment = room(), price = quote();
+    if (!typedPrice) fields.total.value = price ? amountText(price.totalKobo) : '';
+    const total = koboIn(fields.total.value);
+    const settled = fields.settled.value;
+    const paid = settled==='full' ? total ?? 0 : settled==='part' ? koboIn(fields.paid.value) ?? 0 : 0;
+    const deposit = apartment?.cautionFeeKobo ?? 0;
+    const caution = document.getElementById('desk-caution');
+    caution.hidden = !deposit;
+    if (!deposit) fields.caution.checked = false;
+    caution.querySelector('span').textContent = `The guest also paid the ${naira(deposit)} refundable caution deposit`;
+    form.querySelector('#desk-paid').hidden = form.querySelector('[data-part-paid]').hidden = settled!=='part';
+    form.querySelector('#desk-method').hidden = settled==='none' && !fields.caution.checked;
+    form.querySelector('[data-reference]').hidden = settled==='none';
+    document.getElementById('desk-price-note').textContent = !departure ? 'The website price fills in here once you pick dates. Change it if you agreed another price.'
+      : !price ? 'This apartment has no set price. Enter what you agreed.'
+      : total===price.totalKobo ? `Website price for ${nightLabel(nightsBetween(arrival,departure))}${price.discountPercent ? `, with ${price.discountPercent}% off for a long stay` : ''}.`
+      : `The website price is ${naira(price.totalKobo)}.`;
+    const photoBox = form.querySelector('.slip-photo');
+    if (photoBox.dataset.room!==(apartment?.id ?? '')) {
+      photoBox.dataset.room = apartment?.id ?? '';
+      photoBox.hidden = !apartment?.photo;
+      photoBox.innerHTML = apartment?.photo ? photo(apartment,'','340px') : '';
+    }
+    const line = (label,value,strong='') => `<div ${strong}><dt>${label}</dt><dd>${value}</dd></div>`;
+    slip.innerHTML = `<h2>${apartment ? esc(apartment.name) : 'New booking'}</h2>
+      <p>${esc(fields.guestName.value.trim() || 'Guest name')}</p>
+      <dl>${line('Check-in',arrival ? shortDate.format(new Date(arrival)) : '–')}${line('Checkout',departure ? shortDate.format(new Date(departure)) : '–')}${line('Stay',departure ? nightLabel(nightsBetween(arrival,departure)) : '–')}
+        ${line('Price',total ? esc(naira(total)) : '–')}${paid ? line('Paid',esc(naira(paid))) : ''}${fields.caution.checked ? line('Caution deposit',esc(naira(deposit))) : ''}
+        ${total ? line(paid>=total ? 'Paid in full' : 'Left to pay',esc(naira(Math.max(0,total-paid))),`class="slip-total" data-due="${paid>=total?'no':'yes'}"`) : ''}</dl>`;
+  }
+  function setStay(from,to) {
+    arrival = from; departure = to;
+    active = !from ? 'arrival' : !to ? 'departure' : null;
+    fields.arrived.checked = from===today || (Boolean(from) && from<today);
+    if (from && (monthStart(from)<month || monthStart(from)>shiftMonth(month,1))) month = monthStart(from);
+  }
+  form.addEventListener('change',event=>{
+    if (event.target.name==='room') {
+      const apartment = room();
+      const limit = apartment.capacity ?? maximumGuests, guests = Number(fields.guestCount.value) || 1;
+      fields.guestCount.innerHTML = guestOptions(limit,Math.min(guests,limit));
+      say('');
+      if (!arrival) { if (freeArrival(today)) setStay(today,''); }
+      else if (!freeArrival(arrival) || (departure && clashFor(arrival,departure))) {
+        say(`${apartment.name} isn’t free for ${stayRange({arrival,departure:departure || addDays(arrival,1)})}. Pick other dates.`);
+        setStay('','');
+      }
+      if (arrival && !departure && freeDeparture(addDays(arrival,1))) { setStay(arrival,addDays(arrival,1)); }
+      if (!arrival) {
+        let day = today;
+        for (let hold; (hold = holdOn(apartment.id,day)); ) day = hold.departure;
+        month = monthStart(day);
+      }
+      draw();
+    } else if (event.target.name!=='total') drawPrice();
+  });
+  form.addEventListener('input',event=>{
+    if (event.target.name==='total') typedPrice = Boolean(event.target.value) && koboIn(event.target.value)!==quote()?.totalKobo;
+    if (['total','paid'].includes(event.target.name)) drawPrice();
+    if (event.target.name==='guestName') slip.querySelector('p').textContent = event.target.value.trim() || 'Guest name';
+  });
+  fields.total.addEventListener('blur',()=>{ if (!fields.total.value) { typedPrice = false; drawPrice(); } });
+  form.addEventListener('click',event=>{
+    const button = event.target.closest('button');
+    if (!button || button.type==='submit') return;
+    const {part,nights,month:step,date} = button.dataset;
+    if (part) { active = part; const at = part==='arrival' ? arrival : departure || arrival; if (at) month = monthStart(at); draw(); }
+    else if (nights) { say(''); setStay(arrival,addDays(departure || arrival,Number(nights))); draw(); }
+    else if (step) { month = shiftMonth(month,Number(step)); draw(); }
+    else if (date) {
+      who.textContent = button.dataset.who ? `${dayMonth.format(new Date(date))}: ${button.dataset.who}` : '';
+      if (active!=='departure' && freeArrival(date)) {
+        const keep = active==='arrival' && departure && date<departure && departure>today && !clashFor(date,departure) && nightsBetween(date,departure)<=90;
+        setStay(date,keep ? departure : '');
+      } else if (active==='departure' && freeDeparture(date)) setStay(arrival,date);
+      else if (active==='departure' && date<=arrival && freeArrival(date)) setStay(date,'');
+      else return;
+      say('');
+      draw();
+      months.querySelector(`[data-date="${date}"]`)?.focus({preventScroll:true});
+    }
+  });
+  fields.guestCount.innerHTML = guestOptions(maximumGuests,1);
+  draw();
+  wire('walk-in',async values=>{
+    if (!departure) { document.getElementById('desk-dates').scrollIntoView({block:'start',behavior:'smooth'}); throw Error('Pick the check-in and checkout dates.'); }
+    const total = koboIn(values.total);
+    if (values.total && !total) throw Error('Check the price for the stay.');
+    if (values.settled!=='none' && !total) throw Error('Enter the price for the stay.');
+    if (values.settled==='part' && !koboIn(values.paid)) throw Error('Enter how much the guest has paid.');
+    const result = await api('walk-in',{...values,arrival,departure,total:plainAmount(values.total),
+      paid:values.settled==='full' ? plainAmount(values.total) : values.settled==='part' ? plainAmount(values.paid) : '',
+      arrived:arrival<=today && fields.arrived.checked ? 'yes' : 'no'});
+    await newBooking({...result,name:values.guestName.trim(),room:room().name,roomId:room().id,arrival,departure});
+    scrollTo({top:0});
+  });
+  if (manager) wireBookingActions(document.getElementById('walk-ins'),async text=>{ await newBooking(); toast(text); });
+}
+const guestOptions = (limit,picked) => Array.from({length:limit},(_,i)=>`<option value="${i+1}" ${i+1===picked?'selected':''}>${guestLabel(i+1)}</option>`).join('');
+function savedBooking(b) {
+  const due = b.total ? b.total-b.paid : 0;
+  return `<section class="banner desk-saved" role="status">${icon.check}<div><strong>${esc(b.name)} is booked into ${esc(b.room)}.</strong>
+    <p>${stayRange(b)}, ${nightLabel(nightsBetween(b.arrival,b.departure))}${b.status==='checked_in' ? '. Checked in' : ''}${due>0 ? `. ${esc(naira(due))} left to pay` : b.paid ? '. Paid in full' : ''}. These dates now show as booked on the website.${b.receipt ? ` Receipt emailed to ${esc(b.receipt)}.` : ''}${b.whatsapp ? ` Receipt sent on WhatsApp to +${esc(b.whatsapp)}.` : ''}</p>
+    <p class="banner-links"><a href="/apartment/${esc(b.roomId)}" target="_blank" rel="noopener">See the customer calendar</a>${user.role==='owner' ? ` <a href="${esc(financeLink({customer:b.account,booking:b.id}))}">Payments and receipts</a>` : ''}</p></div></section>`;
+}
+// In the details of a walk-in: change the checkout date or the agreed price.
+function walkInChange(b) {
+  if (!b.walk_in || !['confirmed','checked_in'].includes(b.status)) return '';
+  return `<details class="walk-in-change"><summary>Change checkout or price</summary>
+    <form class="form" data-walk-in="${esc(b.id)}" data-room="${esc(b.room)}" data-arrival="${esc(b.arrival)}" data-departure="${esc(b.departure)}">
+      <div class="fields">${input('Checkout','departure','date',`min="${addDays(b.arrival,1)>today ? addDays(b.arrival,1) : today}" max="${addDays(b.arrival,90)}" value="${esc(b.departure)}"`)}
+      <label>Stay price (₦)<input name="total" data-amount inputmode="decimal" value="${b.quoted_kobo ? amountText(b.quoted_kobo) : ''}"></label></div>
+      <button class="small">Save changes</button>${note}</form></details>`;
+}
+function wireWalkInChanges(root, refresh) {
+  wireAmounts(root);
+  root.addEventListener('change',event=>{
+    const form = event.target.closest('form[data-walk-in]');
+    if (!form || event.target.name!=='departure' || !roomFor(form.dataset.room)) return;
+    const price = day => day ? quoteBooking(roomFor(form.dataset.room),form.dataset.arrival,day)?.totalKobo : null;
+    // Follows the website price unless a different price was agreed.
+    if (koboIn(form.elements.total.value)===price(form.dataset.departure) && price(event.target.value)) {
+      form.elements.total.value = amountText(price(event.target.value));
+      form.dataset.departure = event.target.value;
+    }
+  });
+  root.addEventListener('submit',async event=>{
+    const form = event.target.closest('form[data-walk-in]');
+    if (!form) return;
+    event.preventDefault();
+    const button = form.querySelector('button'), notice = form.querySelector('.notice');
+    button.disabled = true;
+    notice.textContent = '';
+    try {
+      await api('walk-in-change',{id:form.dataset.walkIn,departure:form.elements.departure.value,total:plainAmount(form.elements.total.value)});
+      await refresh('Booking changed.');
+    } catch (error) { notice.setAttribute('data-error',''); notice.textContent = error.message; button.disabled = false; }
+  });
+}
+
+const logKinds = {note:'Note',incident:'Incident',emergency:'Emergency',activity:'Action'};
+async function logBook(feedback='') {
+  const data = await api('log-book');
+  today = data.today;
+  const groupOf = entry => 'all '+({note:'notes',incident:'incidents',emergency:'incidents',activity:'actions'})[entry.kind];
+  const counts = {all:data.entries.length};
+  for (const entry of data.entries) { const key = groupOf(entry).split(' ')[1]; counts[key] = (counts[key] ?? 0)+1; }
+  const time = new Intl.DateTimeFormat('en-GB',{hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Africa/Lagos'});
+  const dayOf = new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'Africa/Lagos'});
+  const author = entry => entry.role==='owner' ? 'Owner' : entry.email;
+  main.innerHTML = deskShell('Log book',`
+    <div class="log-grid">
+      <section class="panel" id="log-write">${panelHead('Write an entry')}${form('log-entry',`
+        <div class="choice" role="radiogroup" aria-label="Kind of entry">${['note','incident','emergency'].map((kind,i)=>`<label><input type="radio" name="kind" value="${kind}" ${i?'':'checked'}><span>${logKinds[kind]}</span></label>`).join('')}</div>
+        <label>What happened?<textarea name="details" required maxlength="2000" rows="5"></textarea></label>
+        <label><span>Apartment <span class="muted">(optional)</span></span><select name="room"><option value="">The whole property</option>${options(data.partnerRooms)}</select></label>`,'Add to log book')}
+        <p class="muted log-rule">Entries can’t be changed or deleted, and each one shows who wrote it and when.</p></section>
+      <section class="panel filtered-panel">
+        <div class="toolbar">${filterTabs(data.everything ? [['all','All'],['notes','Notes'],['incidents','Incidents'],['actions','Actions']] : [['all','All'],['notes','Notes'],['incidents','Incidents']],counts)}${searchBox('Search the log book')}</div>
+        ${data.entries.length ? `<ul class="rows log-rows">${data.entries.map(entry=>{
+          const when = new Date(entry.created), place = entry.room ? entry.roomName ?? roomName(entry.room) : '';
+          return `<li class="row" data-kind="${entry.kind}" data-groups="${groupOf(entry)}" data-search="${esc([entry.details,place,author(entry),logKinds[entry.kind]].join(' ').toLowerCase())}">
+            <time datetime="${esc(entry.created)}"><strong>${time.format(when)}</strong><small>${dayOf.format(when)}</small></time>
+            <div class="log-entry"><p>${esc(entry.details)}</p><small>${entry.kind==='activity' ? '' : `<span class="log-kind" data-kind="${entry.kind}">${logKinds[entry.kind]}</span>`}${[place,author(entry)].filter(Boolean).map(esc).join(' · ')}</small></div></li>`;
+        }).join('')}</ul>` : emptyState(data.everything ? 'Nothing logged yet. Check-ins, payments and changes are added here automatically.' : 'You haven’t written anything yet.')}
+        <p class="filter-empty" id="log-empty" hidden>Nothing here.</p>
+      </section>
+    </div>`,{detail:data.everything ? 'Notes and incidents from the team, and every check-in, payment and change.' : 'Write down anything the manager should know.'});
+  wireLogout();
+  wireFilter(main.querySelector('.filtered-panel'),params.get('view') ?? 'all','log-empty');
+  wire('log-entry',async values=>{ await api('log-book',values); await logBook('Added to the log book.'); });
+  toast(feedback);
+}
+
+// Working hours
+const hoursBetween = (from,to) => {
+  const minutes = Math.max(0,Math.round((Date.parse(to)-Date.parse(from))/60000));
+  return minutes<60 ? `${minutes} min` : `${Math.floor(minutes/60)} h${minutes%60 ? ` ${minutes%60} min` : ''}`;
+};
+const longShift = shift => (shift.ended_at ? Date.parse(shift.ended_at) : Date.now())-Date.parse(shift.started_at) > 16*3600000;
+const shiftTimes = shift => `${holdTime.format(new Date(shift.started_at))} – ${shift.ended_at ? holdTime.format(new Date(shift.ended_at)) : 'now'}`;
+function shiftRows(shifts, owner=false) {
+  return `<ul class="rows shift-rows">${shifts.map(shift=>`<li class="row">
+    <div class="row-main"><strong>${owner ? emailHtml(shift.email) : holdDay.format(new Date(shift.started_at))}</strong>${shift.note ? `<p class="row-text">${esc(shift.note)}</p>` : ''}</div>
+    <div class="row-dates"><span>${owner ? holdDay.format(new Date(shift.started_at))+', ' : ''}${shiftTimes(shift)}</span>${longShift(shift) ? '<small class="shift-long">Over 16 hours. They may have forgotten to finish.</small>' : ''}</div>
+    <div class="row-amount"><span>${shift.ended_at ? hoursBetween(shift.started_at,shift.ended_at) : 'At work'}</span></div></li>`).join('')}</ul>`;
+}
+function dayPanel({open,shifts}) {
+  return `<section class="panel day-panel" data-open="${open?'yes':'no'}">${panelHead('Your day',open ? `<span class="booking-status" data-status="confirmed">At work since ${holdTime.format(new Date(open.started_at))}</span>` : '')}
+    ${open ? form('shift-finish','<label>What did you do today?<textarea name="note" required maxlength="1000" rows="3" placeholder="e.g. Cleaned Darien, received diesel, checked in two guests"></textarea></label>','Finish work')
+      : form('shift-start','<p class="muted">Tap Start work when you arrive, so your hours are recorded.</p>','Start work')}
+    ${shifts.length ? `<details class="cleaning-history"><summary>Your past days</summary>${shiftRows(shifts)}</details>` : ''}</section>`;
 }
 
 function workbookImportPanel() {
@@ -1914,10 +2280,11 @@ function wireWorkbookImport() {
 
 async function ownerBookings(feedback='') {
   const [data,sheetSettings] = await Promise.all([loadOwnerBookings(),api('booking-sheet-sync').catch(()=>null)]);
-  const tabs = [['all','All'],['pending','Awaiting payment'],['upcoming','Upcoming'],['in-house','In house'],['past','Checked out'],['cancelled','Cancelled']];
+  const tabs = [['all','All'],['walk-in','Walk-ins'],['pending','Awaiting payment'],['upcoming','Upcoming'],['in-house','In house'],['past','Checked out'],['cancelled','Cancelled']];
   const groupOf = b => ({pending:'pending',confirmed:'upcoming',checked_in:'in-house',checked_out:'past',cancelled:'cancelled'})[b.status];
   const counts = {all:data.stays.length};
   for (const b of data.stays) counts[groupOf(b)] = (counts[groupOf(b)] ?? 0)+1;
+  counts['walk-in'] = data.stays.filter(b=>b.walk_in).length;
   const tests = data.stays.filter(b => b.room==='test-apartment');
   main.innerHTML = ownerShell('Reservations',`
     ${bookingSheetPanel(sheetSettings)}
@@ -1931,9 +2298,9 @@ async function ownerBookings(feedback='') {
       <button type="button" class="outline small" id="clear-tests">Clear test records</button></section>` : ''}
     <section class="panel filtered-panel">
       <div class="toolbar">${filterTabs(tabs,counts)}${searchBox('Guest, email or reference',params.get('q') ?? '')}</div>
-      ${bookingRows(data.stays,'No reservations yet. New bookings appear here.',b=>'all '+groupOf(b))}
+      ${bookingRows(data.stays,'No reservations yet. New bookings appear here.',b=>'all '+groupOf(b)+(b.walk_in ? ' walk-in' : ''))}
       <p class="filter-empty" id="bookings-empty" hidden>No reservations match.</p>
-    </section>`,{detail:plural(data.stays.length,'reservation')});
+    </section>`,{detail:plural(data.stays.length,'reservation'),actions:newBookingButton()});
   wireLogout();
   wireFilter(main.querySelector('.filtered-panel'),params.get('view') ?? 'all','bookings-empty');
   wireBookingSheet();
@@ -2058,12 +2425,13 @@ async function partnerCatalog(feedback='') {
 
 const inviteExpiry = new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Africa/Lagos'});
 function staffStatus(account) {
+  if (account.status==='paused') return ['cancelled','Paused','Can’t sign in until you restore their access'];
   if (account.status==='active') return ['confirmed','Active','Can sign in and see their schedule'];
   if (account.expires<=Date.now()) return ['cancelled','Invitation expired','Send a new invitation so they can set up their account'];
   return ['pending','Invited','Waiting for them to set a password · link expires '+inviteExpiry.format(new Date(account.expires))];
 }
 async function staffDirectory(invitation, feedback='') {
-  const {staff:accounts, roles} = await api('staff-directory');
+  const [{staff:accounts, roles},{shifts}] = await Promise.all([api('staff-directory'),api('shifts')]);
   const roleOptions = selected => Object.entries(roles).map(([id,label])=>`<option value="${esc(id)}" ${id===selected?'selected':''}>${esc(label)}</option>`).join('');
   const active = accounts.filter(account=>account.status==='active').length;
   main.innerHTML = ownerShell('Staff',`
@@ -2091,12 +2459,14 @@ async function staffDirectory(invitation, feedback='') {
             <label class="person-role"><span class="visually-hidden">Role for ${esc(account.email)}</span><select data-staff-role="${esc(account.id)}">${account.role ? '' : '<option value="" selected>Choose a role</option>'}${roleOptions(account.role)}</select></label>
             <small>${esc(hint)}</small></div>
           <div class="person-actions">
-            ${account.status==='active' ? '' : `<button type="button" class="outline small" data-staff-resend="${esc(account.email)}">${account.expires<=Date.now()?'Send new invitation':'Resend'}</button>`}
+            ${['active','paused'].includes(account.status) ? `<button type="button" class="outline small" data-staff-pause="${esc(account.id)}" data-email="${esc(account.email)}" data-paused="${account.status==='paused'?'yes':'no'}">${account.status==='paused'?'Restore access':'Pause'}</button>` : `<button type="button" class="outline small" data-staff-resend="${esc(account.email)}">${account.expires<=Date.now()?'Send new invitation':'Resend'}</button>`}
             <button type="button" class="outline small danger" data-staff-remove="${esc(account.id)}" data-email="${esc(account.email)}">Remove</button>
           </div></li>`;}).join('')}</ul>`
         : emptyState('No staff yet. Invite your first staff member and they’ll get an email to set up their account.')}
       <p class="muted staff-foot">${active ? `Staff sign in at <strong>maluxuryapartments.com/staff</strong>. Forgotten passwords can be reset from that page.` : 'Once a staff member sets their password, you can assign them cleanings.'}</p>
-    </section></div>`,{detail:'Invite staff, give each a role, see who has joined and remove access.'});
+    </section></div>
+    <section class="panel">${panelHead('Working hours','<span class="muted desk-hint">Last 14 days</span>')}
+      ${shifts.length ? shiftRows(shifts,true) : emptyState('Hours appear here once staff tap Start work on their page.')}</section>`,{detail:'Invite staff, give each a role, and see their hours. Managers can also add walk-in bookings.'});
   wireLogout();
   toast(feedback);
   wire('staff-invite',async values=>staffDirectory(await api('staff-invite',values)));
@@ -2116,6 +2486,13 @@ async function staffDirectory(invitation, feedback='') {
     try { await api('staff-role',{id:select.dataset.staffRole, role:select.value}); select.querySelector('option[value=""]')?.remove(); toast(`Role changed to ${roles[select.value]}.`); }
     catch (error) { toast(error.message,true); }
     select.disabled = false;
+  });
+  for (const button of main.querySelectorAll('[data-staff-pause]')) button.addEventListener('click',async()=>{
+    const paused = button.dataset.paused!=='yes';
+    if (paused && !confirm(`Pause ${button.dataset.email}? They’ll be signed out at once and can’t sign in until you restore their access. Their cleanings stay on the schedule.`)) return;
+    button.disabled = true;
+    try { await api('staff-pause',{id:button.dataset.staffPause,paused}); await staffDirectory(undefined,paused ? 'Access paused.' : 'Access restored.'); }
+    catch (error) { button.disabled = false; toast(error.message,true); }
   });
   for (const button of main.querySelectorAll('[data-staff-remove]')) button.addEventListener('click',async()=>{
     if (!confirm(`Remove ${button.dataset.email}? They’ll be signed out at once and their upcoming cleanings will be cancelled. You can invite them again later.`)) return;
@@ -2222,8 +2599,8 @@ async function cautionFees(feedback='') {
         const name = f.roomName ?? roomName(f.room);
         const form = feeActions(f);
         const button = form ? `<button type="button" class="${actionLabel?'':'outline '}small row-toggle" aria-expanded="false">${actionLabel || 'Record deposit'}</button>` : '';
-        return `<li class="row" data-groups="${group}" data-search="${esc([name,f.email,bookingReference(f.id)].join(' ').toLowerCase())}">
-          <div class="row-main"><strong>${esc(name)}</strong><span class="row-sub">${esc(f.email)}</span></div>
+        return `<li class="row" data-groups="${group}" data-search="${esc([name,f.email,f.guest_name,bookingReference(f.id)].join(' ').toLowerCase())}">
+          <div class="row-main"><strong>${esc(name)}</strong><span class="row-sub">${esc(f.guest_name ?? f.email)}</span></div>
           <div class="row-dates"><span>${stayRange(f)}</span><small>${esc(bookingLabels[f.status])}</small></div>
           <div class="row-amount">${f.amount_kobo ? `<span>${esc(naira(f.amount_kobo))}</span>` : '<small>—</small>'}</div>
           <div class="row-status"><span class="booking-status" data-status="${status}">${esc(label)}</span></div>
@@ -2276,14 +2653,15 @@ function loyaltyForm(rules) {
       ${input('Minimum spend (₦)','goldSpend','text',`inputmode="decimal" value="${rules.gold_kobo/100}"`)}
     </div></fieldset>`,'Save tier rules');
 }
+const customerName = customer => customer.email || `${customer.walk_in_name} (walk-in)`;   // walk-ins may give no email
 function customerDirectory(customers,start,end) {
   if (!customers.length) return '<p class="muted">Customer accounts will appear here.</p>';
-  return `<label class="search finance-search">${icon.search}<span class="visually-hidden">Find a customer</span><input type="search" id="customer-search" placeholder="Search by email"></label>
+  return `<label class="search finance-search">${icon.search}<span class="visually-hidden">Find a customer</span><input type="search" id="customer-search" placeholder="Search by name or email"></label>
     <div class="table-scroll" tabindex="0" role="region" aria-label="Customer spending"><table class="finance-table">
       <thead><tr><th scope="col">Customer</th><th scope="col">Net spend</th><th scope="col">Completed stays</th><th scope="col">Nights stayed</th><th scope="col">Tier</th></tr></thead>
-      <tbody>${customers.map(customer=>`<tr data-customer-email="${esc(customer.email)}"><th scope="row"><a href="${esc(financeLink({customer:customer.id,from:start,to:end}))}">${esc(customer.email)}</a></th>
+      <tbody>${customers.map(customer=>`<tr data-customer-email="${esc([customer.email,customer.walk_in_name].filter(Boolean).join(' '))}"><th scope="row"><a href="${esc(financeLink({customer:customer.id,from:start,to:end}))}">${esc(customerName(customer))}</a></th>
         <td data-label="Net spend">${esc(naira(customer.net_kobo))}</td><td data-label="Stays">${customer.completed}</td><td data-label="Nights">${customer.nights}</td><td data-label="Tier">${tierBadge(customer.tier)}</td></tr>`).join('')}</tbody>
-    </table></div><p id="finance-search-empty" class="muted" hidden>No customers match this email.</p>`;
+    </table></div><p id="finance-search-empty" class="muted" hidden>No customers match.</p>`;
 }
 function stayHistory(bookings) {
   if (!bookings.length) return '<p class="muted">This customer has no bookings yet.</p>';
@@ -2299,7 +2677,7 @@ function stayHistory(bookings) {
     </li>`;
   }).join('')}</ul>`;
 }
-function transactionForm(bookings) {
+function transactionForm(bookings,hasEmail=true) {
   if (!bookings.length) return '<p class="muted">A booking is required to record a payment or refund.</p>';
   return form('stay-transaction',`<label>Booking<select name="booking" required>${bookings.map(booking=>`<option value="${esc(booking.id)}" data-status="${esc(booking.status)}" data-balance="${booking.priced_through===booking.departure ? Math.max(0,booking.quoted_kobo-booking.net_kobo) : ''}" ${params.get('booking')===booking.id?'selected':''}>${esc(booking.roomName ?? roomName(booking.room))} · ${esc(bookingReference(booking.id))}</option>`).join('')}</select></label>
     <div class="fields"><label>Transaction type<select name="kind"><option value="payment">Payment received</option><option value="refund">Refund sent</option></select></label>
@@ -2309,7 +2687,7 @@ function transactionForm(bookings) {
     ${input('Transaction reference','reference','text','maxlength="120"')}</div>
     <p class="muted" id="booking-balance" hidden></p>
     <label id="confirm-paid-field" class="payment-checkbox" hidden><input type="checkbox" name="completePayment" value="yes" disabled> This payment settles the booking in full and confirms the stay.</label>
-    <p class="muted receipt-hint" id="receipt-hint">The guest is emailed a receipt for every payment.</p>`,'Record transaction');
+    <p class="muted receipt-hint" id="receipt-hint">${hasEmail ? 'The guest is emailed a receipt for every payment.' : 'This guest gave no email. After you record the payment, send the receipt PDF on WhatsApp from the list below.'}</p>`,'Record transaction');
 }
 const paymentMethodLabels = {bank_transfer:'Bank transfer', pos:'POS', card:'Card', cash:'Cash', online:'Paid online'};
 function receiptPanel() {
@@ -2319,16 +2697,15 @@ function receiptPanel() {
       <label><span>Guest name <span class="muted">(optional)</span></span><input name="name" maxlength="80" placeholder="Sample Guest"></label>`,'Send sample receipt')}
   </section>`;
 }
-function customerLedger(transactions,bookings) {
+function customerLedger(transactions,bookings,hasEmail=true) {
   if (!transactions.length) return '<p class="muted">No transactions in this period.</p>';
   return `<ul class="list">${transactions.map(item=>{
     const booking = bookings.find(b=>b.id===item.booking);
     const payment = item.kind==='payment';
     return `<li><div class="reservation-row"><strong>${payment?'Payment received':'Refund sent'}</strong><strong>${esc(naira(item.amount_kobo))}</strong></div>
       <p>${dateLabel.format(new Date(item.paid_on))} · ${esc(booking?.roomName ?? roomName(booking?.room))}${payment && paymentMethodLabels[item.method] ? ' · '+paymentMethodLabels[item.method] : ''}</p><small>${esc(item.reference)}</small>
-      ${payment ? `<div class="receipt-row"><small>${item.receipt_sent ? `${icon.check} Receipt emailed ${dateLabel.format(new Date(item.receipt_sent))}` : 'No receipt sent yet'}</small>
-        <button type="button" class="outline small" data-receipt="${esc(item.id)}">${item.receipt_sent ? 'Send again' : 'Email receipt'}</button></div>
-      ${whatsappRow(item)}` : ''}</li>`;
+      ${payment && hasEmail ? `<div class="receipt-row"><small>${item.receipt_sent ? `${icon.check} Receipt emailed ${dateLabel.format(new Date(item.receipt_sent))}` : 'No receipt sent yet'}</small>
+        <button type="button" class="outline small" data-receipt="${esc(item.id)}">${item.receipt_sent ? 'Send again' : 'Email receipt'}</button></div>` : ''}${payment ? whatsappRow(item) : ''}</li>`;
   }).join('')}</ul>`;
 }
 // Receipts go to guests on WhatsApp as a PDF of the emailed receipt, from MA Luxury's own WhatsApp: the first tap
@@ -2401,17 +2778,17 @@ async function finance(feedback='') {
   const metrics = customer
     ? [['All-time net spend',naira(customer.net_kobo)],['Completed stays',customer.completed],['Nights stayed',customer.nights],['Loyalty tier',customer.tier]]
     : [['All-time net stay spend',naira(total)],['Net spend in period',naira(periodNet)],['Guest accounts',customers.length]];
-  main.innerHTML = ownerShell(customer?esc(customer.email):'Finances',`
+  main.innerHTML = ownerShell(customer?esc(customerName(customer)):'Finances',`
     ${customer ? `<a class="back" href="${esc(financeLink({from:start,to:end}))}">All customers</a>` : ''}
     ${financeMetrics(metrics)}
     ${customer ? `<div class="dashboard-grid finance-columns"><section class="panel">${panelHead('Stay history')}${stayHistory(stays)}</section>
-      <section class="panel">${panelHead('Record a stay payment or refund')}<p class="muted">Enter transactions that have already taken place.</p>${transactionForm(stays)}</section></div>`
+      <section class="panel">${panelHead('Record a stay payment or refund')}<p class="muted">Enter transactions that have already taken place.</p>${transactionForm(stays,Boolean(customer.email))}</section></div>`
       : `${whatsappQueue(data.toWhatsapp)}<section class="panel">${panelHead('Customer spending')}<p class="muted">Ranked by recorded stay payments less refunds. Caution fees are tracked separately.</p>${customerDirectory(customers,start,end)}</section>`}
     <section class="panel finance-period">${panelHead('Spending by day')}
       ${form('finance-period',`<div class="fields">${input('From','from','date',`max="${today}" value="${start}"`)}
         ${input('To','to','date',`max="${today}" value="${end}"`)}</div>`,'Apply dates')}
       ${dayTable(days)}</section>
-    ${customer ? `<section class="panel">${panelHead('Transactions in this period')}${customerLedger(transactions,stays)}</section>`
+    ${customer ? `<section class="panel">${panelHead('Transactions in this period')}${customerLedger(transactions,stays,Boolean(customer.email))}</section>`
       : `<section class="panel">${panelHead('Loyalty rules')}${loyaltyForm(rules)}</section>${receiptPanel()}`}`,{detail:customer?'Customer finances':'Stay payments, refunds and loyalty tiers.'});
   wireLogout();
   toast(feedback);
@@ -2546,7 +2923,7 @@ async function init() {
   ({user}=session);
   const accountLink=document.getElementById('account-link');
   if (path==='/stays' || path.startsWith('/apartment/')) document.getElementById('apartments-link')?.setAttribute('aria-current','page');
-  const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/finance':'Finances',
+  const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/new-booking':'New booking','/staff/new-booking':'New booking','/owner/log':'Log book','/staff/log':'Log book','/owner/finance':'Finances',
     '/owner/caution-fees':'Caution fees','/owner/rooms':'Rooms','/owner/partners':'Partners','/owner/staff':'Staff','/staff':'Staff portal'};
   const pageTitle = path==='/stays' ? 'Apartments' : consoleTitles[path] ?? (path==='/account' ? 'My stays' : roomFor(path.split('/')[2])?.name);
   if (pageTitle) document.title = pageTitle+' | MA Luxury';
@@ -2557,10 +2934,12 @@ async function init() {
   if (path==='/staff/activate') return activateStaff();
   if (path==='/forgot') return forgotPassword();
   if (path==='/reset') return resetPassword();
-  if (path==='/owner' || path.startsWith('/owner/') || path==='/staff') {
-    const role=path==='/staff' ? 'staff' : 'owner';
+  if (path==='/owner' || path.startsWith('/owner/') || path==='/staff' || path.startsWith('/staff/')) {
+    const role=path.startsWith('/staff') ? 'staff' : 'owner';
     if(!user) return auth(false,role==='owner'?'Owner dashboard':'Staff portal');
     if (user.role===role) {
+      if (path==='/owner/new-booking' || (path==='/staff/new-booking' && isManager())) return newBooking();
+      if (path==='/owner/log' || path==='/staff/log') return logBook();
       if (role==='staff') return staff();
       if (path==='/owner/partners') return partnerCatalog();
       if (path==='/owner/bookings') return ownerBookings();

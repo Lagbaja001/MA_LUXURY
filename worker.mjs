@@ -4,6 +4,7 @@ import { assets, houseRules, media, qrMatrix } from './assets.mjs';
 import { receiptFromLink, whatsappNumber, whatsappReceipt } from './whatsapp.mjs';
 import { bookingWhatsappNumber } from './booking-phone.js';
 import parsePhoneNumber from 'libphonenumber-js/min';
+import { canRunDesk, frontDesk, hasEmail, record, recordBooking, shownEmail } from './front-desk.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), {status}); };
@@ -83,7 +84,8 @@ const defaultLoyalty = {silver_stays:3,silver_kobo:25000000,gold_stays:8,gold_ko
 const transactionNet = "CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END";
 const loyaltyTier = (totals,rules) => totals.completed>=rules.gold_stays && totals.net_kobo>=rules.gold_kobo ? 'Gold'
   : totals.completed>=rules.silver_stays && totals.net_kobo>=rules.silver_kobo ? 'Silver' : 'Bronze';
-const guestSummary = (scoped=false) => `SELECT a.id,a.email,COALESCE(m.paid_kobo,0) AS paid_kobo,
+const guestSummary = (scoped=false) => `SELECT a.id,a.email,(SELECT w.guest_name FROM walk_in_bookings w JOIN bookings b ON b.id=w.booking WHERE b.account=a.id ORDER BY w.created DESC LIMIT 1) AS walk_in_name,
+  COALESCE(m.paid_kobo,0) AS paid_kobo,
   COALESCE(m.refunded_kobo,0) AS refunded_kobo,COALESCE(m.net_kobo,0) AS net_kobo,
   COALESCE(s.completed,0) AS completed,COALESCE(s.nights,0) AS nights
   FROM accounts a
@@ -145,14 +147,15 @@ async function expireHolds(stmt, env) {
 const ownerActions = {
   'check-in': {status:'checked_in', condition:"status='confirmed' AND arrival<=? AND departure>?"},
   'check-out': {status:'checked_out', condition:"status='checked_in' AND departure<=?"},
-  cancel: {status:'cancelled', condition:"status IN ('pending','confirmed')"},
+  // A walk-in typed in by mistake can be cancelled even when it was saved as already checked in.
+  cancel: {status:'cancelled', condition:"(status IN ('pending','confirmed') OR (status='checked_in' AND id IN (SELECT booking FROM walk_in_bookings)))"},
   'remove-block': {status:'cancelled', condition:"status='blocked'"}
 };
 
-function bookingInsert(stmt, id, account, room, arrival, departure, status, reason='') {
+function bookingInsert(stmt, id, account, room, arrival, departure, status, reason='', earliest=today()) {
   if (room.retired) fail('This apartment is no longer offered.',410);
   dates(arrival,departure);
-  if (arrival < today()) fail('The start date must be today or later.');
+  if (arrival < earliest) fail('The start date must be today or later.');
   const conflicts = conflictingRooms(room);
   const holdUntil = status==='pending' ? new Date(Date.now()+holdMs).toISOString() : null;
   return stmt(`INSERT INTO bookings (id,account,room,arrival,departure,status,reason,hold_until)
@@ -322,8 +325,9 @@ async function buildSheetPreview(settings, sheet, account, fileId, monthYear, al
   try { months = await sheet.googleBookingMonths(fileId,account,monthYear,current,rooms); }
   catch (error) { fail(error.message,422); }
   const end = dateShift(months.at(-1).coverage.dates.at(-1),1);
-  const reservations = await all(`SELECT r.id,r.room,r.arrival,r.departure,r.status,i.guest_name
-    FROM calendar_reservations r LEFT JOIN imported_booking_holds i ON i.id=r.id
+  const reservations = await all(`SELECT r.id,r.room,r.arrival,r.departure,r.status,
+      COALESCE(i.guest_name,w.guest_name) AS guest_name,w.booking IS NOT NULL AS walk_in
+    FROM calendar_reservations r LEFT JOIN imported_booking_holds i ON i.id=r.id LEFT JOIN walk_in_bookings w ON w.booking=r.id
     WHERE r.${occupying} AND r.departure>=? AND r.arrival<? ORDER BY r.room,r.arrival,r.id`,current,end);
   const roomsById = new Map(rooms.map(room=>[room.id,room]));
   const plan = sheet.planSheetUpdates(months,reservations,current,id=>conflictingRooms(roomsById.get(id)));
@@ -678,11 +682,11 @@ const bachsMethod = (charge, session) => {
   return /transfer|bank/i.test(value) ? 'bank_transfer' : /card/i.test(value) ? 'card' : 'online';
 };
 async function receiptFor(stmt, transactionId) {
-  const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,i.guest_name,i.whatsapp,p.total_kobo,p.priced_through,p.discount_kobo,
+  const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp,p.total_kobo,p.priced_through,p.discount_kobo,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,
       f.amount_kobo AS caution_kobo, f.payment AS caution_payment
     FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account
-    LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices p ON p.booking=b.id
+    LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN booking_prices p ON p.booking=b.id
     LEFT JOIN caution_fees f ON f.booking=b.id
     WHERE t.id=? AND t.kind='payment'`, transactionId).first();
   if (!t) return null;
@@ -698,7 +702,7 @@ async function receiptFor(stmt, transactionId) {
     : [{description:name, nights, rate:Math.round(subtotal/nights), total:subtotal}];
   const caution = t.caution_kobo ?? 0;
   return {number:receiptNumber(t.paid_on,t.id), paidOn:t.paid_on, method:paymentMethods[t.method] ?? 'Bank Transfer',
-    guestName:t.guest_name || t.email.split('@')[0], guestEmail:t.email, guestWhatsapp:t.whatsapp ?? null,
+    guestName:t.guest_name || t.email.split('@')[0], guestEmail:hasEmail(t.email) ? t.email : '', guestWhatsapp:t.whatsapp ?? null,
     amount:t.amount_kobo+(t.caution_payment===t.id ? caution : 0), room:name,
     arrival:t.arrival, departure:t.departure, nights, lines,
     subtotal, discount, tax:0, caution, total:stayTotal+caution, paid:t.paid_kobo+caution, balance:Math.max(0,stayTotal-t.paid_kobo)};
@@ -747,7 +751,7 @@ function receiptEmail(r, withHouseRules = false) {
     <td valign="top" width="50%" class="col" style="padding-right:12px">${label('From')}<div style="font:700 15px/1.4 ${sans};color:#111;padding:7px 0 8px">${BUSINESS.name}</div>
       ${small(BUSINESS.email)}${small(BUSINESS.phone)}${small(BUSINESS.address)}</td>
     <td valign="top" width="50%" class="col">${label('Bill to')}<div style="font:700 15px/1.4 ${sans};color:#111;padding:7px 0 8px">${e(r.guestName)}</div>
-      ${small(e(r.guestEmail))}</td>
+      ${small(e(r.guestEmail || (r.guestWhatsapp ? '+'+r.guestWhatsapp : 'Walk-in guest')))}</td>
   </tr></table>
   <div style="height:1px;background:#e2e0da;margin:38px 0 30px;font-size:0;line-height:0">&nbsp;</div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="stay"><tr>
@@ -779,7 +783,7 @@ ${withHouseRules ? '<tr><td align="center" style="padding:24px 28px 0;color:#555
 <tr><td align="center" style="padding:40px 24px 56px;font:700 13px/1.5 ${serif};color:#f4b11a">Thank you for choosing M.A Luxury Apartments.</td></tr>
 </table></td></tr></table></body></html>`;
   const text = [`M.A Luxury Apartments — Receipt #${r.number}`, paid ? 'PAID' : 'PART PAID', '',
-    `Date paid: ${receiptDay(r.paidOn)}`, `Payment method: ${r.method}`, '', `Bill to: ${r.guestName} (${r.guestEmail})`,
+    `Date paid: ${receiptDay(r.paidOn)}`, `Payment method: ${r.method}`, '', `Bill to: ${r.guestName}${r.guestEmail ? ` (${r.guestEmail})` : ''}`,
     `Check-in: ${receiptDay(r.arrival)}  Check-out: ${receiptDay(r.departure)}  Duration: ${r.nights} ${r.nights===1?'night':'nights'}`, '',
     ...r.lines.map(line => `${line.description}: ${line.nights} × ${receiptMoney(line.rate)} = ${receiptMoney(line.total)}`), '',
     `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount: ${receiptMoney(r.discount)}`, `Tax: ${receiptMoney(r.tax)}`, `Refundable caution deposit: ${receiptMoney(r.caution)}`,
@@ -791,6 +795,10 @@ async function emailReceipt(env, stmt, transactionId) {
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return null;
   const receipt = await receiptFor(stmt, transactionId);
   if (!receipt) return null;
+  if (!receipt.guestEmail) {   // A walk-in who gave no email: MA Luxury still gets its copy, and the guest's goes on WhatsApp.
+    await sendEmail(env, BUSINESS.email, ...receiptEmail(receipt), BUSINESS.email);
+    return null;
+  }
   // The guest gets the receipt; MA Luxury gets a hidden copy of every one.
   const copy = receipt.guestEmail.toLowerCase()===BUSINESS.email ? null : BUSINESS.email;
   await sendEmail(env, receipt.guestEmail, ...receiptEmail(receipt,true), BUSINESS.email, copy, [houseRules]);
@@ -869,7 +877,7 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|reports|rooms))?|staff(?:\/activate)?|services|forgot|reset|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
+      if (request.method === 'GET' && /^\/$|^\/(stays|account|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms))?|staff(?:\/(?:activate|new-booking|log))?|services|forgot|reset|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
         return new Response(assets['/index.html'][1], {headers:{
           'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':/^\/(staff\/activate|reset)/.test(url.pathname) ? 'no-referrer' : 'same-origin',
           ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
@@ -972,7 +980,7 @@ async function api(request, env, url) {
   const session = request.headers.get('Cookie')?.match(/(?:^|; )me_session=([a-f0-9]{64})(?:;|$)/)?.[1];
   const secure = url.protocol === 'https:' ? '; Secure' : '';
   const cookie = (value, age) => ({'Set-Cookie':`me_session=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`});
-  let user = session ? await stmt('SELECT a.id, a.email, a.role FROM accounts a JOIN sessions s ON s.account=a.id WHERE s.id=? AND s.expires>?', await digest(session), Date.now()).first() : null;
+  let user = session ? await stmt('SELECT a.id, a.email, a.role, a.staff_role FROM accounts a JOIN sessions s ON s.account=a.id WHERE s.id=? AND s.expires>? AND a.paused_at IS NULL', await digest(session), Date.now()).first() : null;
   if (get && path === '/api/session') return json({user});
   if (get && path === '/api/owner/payout-preview') {
     if (user?.role!=='owner') fail('Owner access required.',403);
@@ -1058,9 +1066,10 @@ async function api(request, env, url) {
     const email = emailAddress(data.email);
     if (!env.RESEND_API_KEY || !env.EMAIL_FROM) fail('Password reset by email isn’t available yet. Please contact MA Luxury.',503);
     // Guests and invited staff only: the owner's password (and the shared staff login) are set in Vercel.
-    const account = await stmt("SELECT id FROM accounts WHERE email=? AND role IN ('guest','staff') AND password<>'' AND password NOT LIKE 'invite:%'",email).first();
+    const account = await stmt("SELECT id,email FROM accounts WHERE email=? AND paused_at IS NULL AND (role='guest' OR (role='staff' AND password<>'' AND password NOT LIKE 'invite:%'))",email).first();
     const now = Date.now();
-    if (account && (await stmt('SELECT COUNT(*) AS n FROM password_resets WHERE account=? AND created>?',account.id,now-3600000).first()).n < 3) {
+    // A guest added at the front desk has no password yet; this is how they set their first one.
+    if (account && hasEmail(account.email) && (await stmt('SELECT COUNT(*) AS n FROM password_resets WHERE account=? AND created>?',account.id,now-3600000).first()).n < 3) {
       const secret = token();
       await stmt('DELETE FROM password_resets WHERE expires<=?',now).run();
       await stmt('INSERT INTO password_resets VALUES (?,?,?,?)',await digest(secret),account.id,now,now+3600000).run();
@@ -1130,7 +1139,7 @@ async function api(request, env, url) {
     const expired = 'This reset link has expired or was already used. Ask for a new one.';
     if (typeof data.token !== 'string' || !/^[a-f0-9]{64}$/.test(data.token)) fail(expired);
     const id = await digest(data.token);
-    const reset = await stmt("SELECT r.account, a.email, a.role FROM password_resets r JOIN accounts a ON a.id=r.account WHERE r.id=? AND r.expires>? AND a.role IN ('guest','staff')",id,Date.now()).first();
+    const reset = await stmt("SELECT r.account, a.email, a.role FROM password_resets r JOIN accounts a ON a.id=r.account WHERE r.id=? AND r.expires>? AND a.role IN ('guest','staff') AND a.paused_at IS NULL",id,Date.now()).first();
     if (!reset || !(await stmt('DELETE FROM password_resets WHERE id=?',id).run()).meta.changes) fail(expired);
     const salt = token();
     await stmt('UPDATE accounts SET password=? WHERE id=?',`${salt}:${await hash(password,salt)}`,reset.account).run();
@@ -1145,6 +1154,7 @@ async function api(request, env, url) {
     const password = passwordValue(data.password);
     const existing = await stmt('SELECT * FROM accounts WHERE email=?',email).first();
     if (path === '/api/signup') {
+      if (existing?.role==='guest' && !existing.password) fail('You already have a booking with this email. Use “Forgot password?” to set your password.',409);
       if (existing || [env.OWNER_EMAIL,env.STAFF_EMAIL].some(value => value?.toLowerCase() === email)) fail('This address is unavailable.',409);
       user = {id:crypto.randomUUID(),email,role:'guest'};
       const salt = token();
@@ -1159,6 +1169,7 @@ async function api(request, env, url) {
       } else {
         const [salt, expected] = (existing?.password || ':').split(':');
         if (!(await matches(await hash(password,salt),expected)) || !['guest','staff'].includes(existing?.role) || salt==='invite') fail('Email or password is incorrect.',401);
+        if (existing.paused_at) fail('Your access is paused. Please speak to your manager.',403);
         user = {id:existing.id,email,role:existing.role};
       }
     }
@@ -1168,6 +1179,15 @@ async function api(request, env, url) {
     return json({user},200,cookie(newToken,86400));
   }
   if (!user) fail('Sign in to continue.',401);
+  const desk = await frontDesk({path, get, data, user, env, stmt, all, json, fail, today, dates, requiredText, emailAddress, amountInKobo,
+    phoneNumber:value=>{ const number = whatsappNumber(value); return number && parsePhoneNumber('+'+number)?.isPossible() ? number : null; },
+    operationalRoom, operationalRooms, rooms, conflictingRooms, occupying, placeholders, bookingInsert, paymentMethods,
+    sendReceipts:async transaction=>{
+      let receipt = null;
+      try { receipt = await emailReceipt(env,stmt,transaction); } catch (error) { console.error('Receipt email failed',error); }
+      return {receipt, whatsapp:await whatsappReceiptFor(env,stmt,transaction)};
+    }});
+  if (desk) return desk;
   if (get && path==='/api/cleaning') {
     if (!['owner','staff'].includes(user.role)) fail('Housekeeping access required.',403);
     const isOwner = user.role==='owner';
@@ -1202,7 +1222,7 @@ async function api(request, env, url) {
     const id = crypto.randomUUID();
     const result = await stmt(`INSERT INTO cleaning_assignments
       (id,staff,room,work_date,start_time,end_time,instructions,created_by,created_at,turnover)
-      SELECT ?,a.id,?,?,?,?,?,?,?,? FROM accounts a WHERE a.id=? AND a.role='staff' AND a.password<>'' AND a.password NOT LIKE 'invite:%'
+      SELECT ?,a.id,?,?,?,?,?,?,?,? FROM accounts a WHERE a.id=? AND a.role='staff' AND a.password<>'' AND a.password NOT LIKE 'invite:%' AND a.paused_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM cleaning_assignments c WHERE c.staff=a.id AND c.work_date=?
         AND c.status IN ('scheduled','in_progress') AND c.start_time<? AND c.end_time>?)
       AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM cleaning_assignments WHERE turnover=? AND status<>'cancelled'))`,
@@ -1252,10 +1272,10 @@ async function api(request, env, url) {
   }
   if (get && path==='/api/staff-directory') {
     if (user.role !== 'owner') fail('Owner access required.',403);
-    const staff = await all("SELECT id,email,password,staff_role FROM accounts WHERE role='staff' AND password<>'' ORDER BY email");
-    return json({roles:staffRoles, staff:staff.map(({id,email,password,staff_role})=>({
+    const staff = await all("SELECT id,email,password,staff_role,paused_at FROM accounts WHERE role='staff' AND password<>'' ORDER BY email");
+    return json({roles:staffRoles, staff:staff.map(({id,email,password,staff_role,paused_at})=>({
       id,email,role:staffRoles[staff_role] ? staff_role : null,
-      status:password.startsWith('invite:') ? 'invited' : 'active',
+      status:password.startsWith('invite:') ? 'invited' : paused_at ? 'paused' : 'active',
       expires:password.startsWith('invite:') ? Number(password.split(':')[2]) : null
     }))});
   }
@@ -1270,7 +1290,7 @@ async function api(request, env, url) {
     const expires = Date.now()+48*60*60*1000;
     // New address, a pending invitation (sent again) or a removed staff member (invited back).
     const result = await stmt(`INSERT INTO accounts (id,email,password,role,staff_role) VALUES (?,?,?,'staff',?)
-      ON CONFLICT(email) DO UPDATE SET password=excluded.password, staff_role=COALESCE(excluded.staff_role,accounts.staff_role)
+      ON CONFLICT(email) DO UPDATE SET password=excluded.password, paused_at=NULL, staff_role=COALESCE(excluded.staff_role,accounts.staff_role)
       WHERE accounts.role='staff' AND (accounts.password LIKE 'invite:%' OR accounts.password='')`,
       crypto.randomUUID(),email,`invite:${await digest(inviteToken)}:${expires}`,role).run();
     const given = (await stmt('SELECT staff_role FROM accounts WHERE email=?',email).first())?.staff_role;
@@ -1278,6 +1298,7 @@ async function api(request, env, url) {
       const existing = await stmt('SELECT role FROM accounts WHERE email=?',email).first();
       fail(existing?.role==='staff' ? 'This staff member has already activated their account.' : 'A guest account already uses this email address. Ask them for a different email.',409);
     }
+    await record(stmt,user,`Invited ${email}${given ? ' as '+staffRoles[given] : ''}`);
     const link = new URL('/staff/activate',SITE);
     link.hash = new URLSearchParams({email,token:inviteToken}).toString();
     let emailed = false;
@@ -1292,7 +1313,19 @@ async function api(request, env, url) {
     if (!Object.hasOwn(staffRoles, data.role ?? '')) fail('Choose a role for this staff member.');
     const result = typeof data.id==='string' ? await stmt("UPDATE accounts SET staff_role=? WHERE id=? AND role='staff' AND password<>''",data.role,data.id).run() : null;
     if (!result?.meta.changes) fail('This staff member was removed.',404);
+    await record(stmt,user,`${(await stmt('SELECT email FROM accounts WHERE id=?',data.id).first()).email} is now ${staffRoles[data.role]}`);
     return json({role:data.role});
+  }
+  // Switches a staff account off and on again. Their cleanings and history stay as they are.
+  if (!get && path==='/api/staff-pause') {
+    if (user.role !== 'owner') fail('Owner access required.',403);
+    if (typeof data.id!=='string' || typeof data.paused!=='boolean') fail('Choose a staff member.');
+    const staff = await stmt("SELECT id,email FROM accounts WHERE id=? AND role='staff' AND password<>'' AND password NOT LIKE 'invite:%'",data.id).first();
+    if (!staff) fail('This staff member has no active account.',404);
+    await env.DB.batch([stmt('UPDATE accounts SET paused_at=? WHERE id=?',data.paused ? new Date().toISOString() : null,staff.id),
+      ...(data.paused ? [stmt('DELETE FROM sessions WHERE account=?',staff.id)] : [])]);
+    await record(stmt,user,`${data.paused ? 'Paused' : 'Restored'} access for ${staff.email}`);
+    return json({email:staff.email});
   }
   if (!get && path==='/api/staff-remove') {
     if (user.role !== 'owner') fail('Owner access required.',403);
@@ -1304,6 +1337,7 @@ async function api(request, env, url) {
       stmt('DELETE FROM password_resets WHERE account=?',staff.id),
       stmt("UPDATE cleaning_assignments SET status='cancelled' WHERE staff=? AND status='scheduled'",staff.id)
     ]);
+    await record(stmt,user,`Removed ${staff.email} from staff`);
     return json({email:staff.email});
   }
   if (get && path==='/api/my-spend') {
@@ -1322,7 +1356,7 @@ async function api(request, env, url) {
     const customers = customerId
       ? await all(guestSummary(true),customerId,customerId,customerId)
       : await all(guestSummary()+' ORDER BY net_kobo DESC, completed DESC, a.email');
-    const summaries = customers.map(customer=>({...customer,tier:loyaltyTier(customer,rules)}));
+    const summaries = customers.map(shownEmail).map(customer=>({...customer,tier:loyaltyTier(customer,rules)}));
     const customer = customerId ? summaries.find(entry=>entry.id===customerId) : null;
     if (customerId && !customer) fail('Customer not found.',404);
     const ledgerScope = customer ? ' AND b.account=?' : '';
@@ -1339,14 +1373,14 @@ async function api(request, env, url) {
       FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN booking_prices q ON q.booking=b.id
       WHERE b.account=? AND b.reason='' ORDER BY b.arrival DESC`,customer.id) : [];
     const transactions = customer ? await all(`SELECT t.id,t.booking,t.kind,t.amount_kobo,t.paid_on,t.reference,t.method,t.receipt_sent,t.whatsapp_sent,
-      (SELECT whatsapp FROM booking_identity WHERE booking=t.booking) AS whatsapp
+      COALESCE((SELECT whatsapp FROM booking_identity WHERE booking=t.booking),(SELECT phone FROM walk_in_bookings WHERE booking=t.booking)) AS whatsapp
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking
       WHERE b.account=? AND t.paid_on BETWEEN ? AND ? ORDER BY t.paid_on DESC,t.created DESC`,customer.id,start,end) : [];
     // Payments from the last 7 days whose receipt hasn't gone out on WhatsApp yet (online ones arrive unattended).
-    const toWhatsapp = customer ? [] : await all(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,a.email,a.id AS account,i.guest_name,i.whatsapp
-      FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id
+    const toWhatsapp = customer ? [] : await all(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,a.email,a.id AS account,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp
+      FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
       WHERE t.kind='payment' AND t.whatsapp_sent IS NULL AND t.created>? ORDER BY t.created DESC LIMIT 20`,new Date(Date.now()-7*86400000).toISOString());
-    return json({customers:customer?[]:summaries,customer,rules,days,bookings,transactions,toWhatsapp,start,end});
+    return json({customers:customer?[]:summaries,customer,rules,days,bookings,transactions,toWhatsapp:toWhatsapp.map(shownEmail),start,end});
   }
   if (!get && path==='/api/stay-transaction') {
     if (user.role!=='owner') fail('Owner access required.',403);
@@ -1383,6 +1417,7 @@ async function api(request, env, url) {
       confirmed = Boolean(booking.meta.changes);
     } else result = await insert.run();
     if (!result.meta.changes) fail(settlesBooking ? 'Check the full amount due and use a new payment reference.' : 'Check the booking, refund amount, or duplicate transaction reference.',409);
+    await recordBooking(stmt,user,`${data.kind==='payment' ? 'Payment' : 'Refund'} of ${receiptMoney(amount).replace('.00','')} recorded`,data.booking);
     let receipt = null, whatsapp = null;
     if (data.kind==='payment') {
       try { receipt = await emailReceipt(env, stmt, transaction); } catch (error) { console.error('Receipt email failed', error); }
@@ -1408,6 +1443,7 @@ async function api(request, env, url) {
   if (!get && path==='/api/receipt-send') {
     if (user.role!=='owner') fail('Owner access required.',403);
     if (!env.RESEND_API_KEY || !env.EMAIL_FROM) fail('Email isn’t set up yet.',503);
+    if (typeof data.transaction==='string' && (await receiptFor(stmt,data.transaction))?.guestEmail==='') fail('This guest gave no email address. Send the receipt on WhatsApp.',409);
     let email = null;
     try { email = typeof data.transaction==='string' ? await emailReceipt(env, stmt, data.transaction) : null; }
     catch (error) { console.error('Receipt email failed', error); fail('The email service refused this receipt: '+(error.reason ?? 'unknown reason'),502); }
@@ -1429,6 +1465,8 @@ async function api(request, env, url) {
         stmt(`DELETE FROM checkout_cleaning WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM additional_booking_guests WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM booking_identity WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM walk_in_bookings WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM log_book WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM booking_prices WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM bachs_checkouts WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM stay_extensions WHERE booking ${where}`, ...ids),
@@ -1467,18 +1505,19 @@ async function api(request, env, url) {
   }
   if (get && path==='/api/caution-fees') {
     if (user.role !== 'owner') fail('Owner access required.',403);
-    const fees = await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,a.email,p.name AS roomName,
+    const fees = await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,a.email,p.name AS roomName,COALESCE(i.guest_name,w.guest_name) AS guest_name,
         f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,f.refund_reference,f.collected_at,f.decided_at,f.refunded_at,
         t.booking AS turnover, c.status AS cleaning_status,c.outcome,r.details AS damageDetails,r.status AS damageStatus
       FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN partner_listings p ON p.id=b.room
       LEFT JOIN caution_fees f ON f.booking=b.id
+      LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
       LEFT JOIN checkout_cleaning t ON t.booking=b.id
       LEFT JOIN cleaning_assignments c ON c.turnover=t.booking AND c.status<>'cancelled'
       LEFT JOIN reports r ON r.id=c.damage_report
       WHERE f.booking IS NOT NULL OR b.status IN ('confirmed','checked_in','checked_out')
       ORDER BY CASE WHEN f.status='refund_due' THEN 0 WHEN f.status='held' AND b.status IN ('checked_out','cancelled') THEN 1 ELSE 2 END,
         b.departure DESC`);
-    return json({fees});
+    return json({fees:fees.map(shownEmail)});
   }
   if (!get && path==='/api/caution-fee-action') {
     if (user.role !== 'owner') fail('Owner access required.',403);
@@ -1501,6 +1540,7 @@ async function api(request, env, url) {
         WHERE booking=? AND status='refund_due'`,reference,user.id,now,data.id).run();
     } else fail('Choose a valid caution fee action.');
     if (!result.meta.changes) fail('This caution fee action is no longer available.',409);
+    await recordBooking(stmt,user,{'record-collection':'Caution deposit collected','approve-refund':'Caution refund approved',withhold:'Caution deposit withheld','record-refund':'Caution refund sent'}[data.action],data.id);
     return json({});
   }
   if (path.startsWith('/api/partner-')) {
@@ -1583,19 +1623,23 @@ async function api(request, env, url) {
   }
   if (get && path === '/api/dashboard') {
     if (user.role === 'owner') return json({
-      bookings:await all(`SELECT b.*,a.email,p.name AS roomName,i.guest_name,i.booked_for,i.id_type,i.guest_count,i.removed_at,q.total_kobo AS quoted_kobo,q.priced_through
+      bookings:(await all(`SELECT b.*,a.email,p.name AS roomName,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,i.id_type,COALESCE(i.guest_count,w.guest_count) AS guest_count,i.removed_at,
+        w.booking IS NOT NULL AS walk_in,w.phone,w.note,s.email AS recorded_by,
+        CASE WHEN w.booking IS NULL THEN NULL ELSE COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) END AS paid_kobo,q.total_kobo AS quoted_kobo,q.priced_through
         FROM bookings b JOIN accounts a ON b.account=a.id LEFT JOIN partner_listings p ON p.id=b.room
-        LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id ORDER BY b.arrival DESC`),
+        LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id
+        LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN accounts s ON s.id=w.recorded_by ORDER BY b.arrival DESC`)).map(shownEmail),
+      incidents:(await stmt("SELECT COUNT(*) AS n FROM log_book WHERE kind IN ('incident','emergency') AND created>?",new Date(Date.now()-86400000).toISOString()).first()).n,
       reports:await all('SELECT r.*,a.email,a.role,p.name AS roomName FROM reports r JOIN accounts a ON r.account=a.id LEFT JOIN partner_listings p ON p.id=r.room ORDER BY r.created DESC'),
       partnerRooms:await operationalRooms(),
       marketplaceBookings:await all("SELECT room,arrival,departure,state FROM marketplace_calendar WHERE departure>=? AND (state='confirmed' OR (state='held' AND julianday(expires_at)>julianday('now'))) ORDER BY arrival",today()),
       additionalGuests:await all('SELECT booking,person,guest_name,id_type FROM additional_booking_guests ORDER BY booking,person')
     });
     return json({
-      bookings:await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,b.hold_until,b.expired_at,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,i.guest_name,i.booked_for,i.guest_count,q.total_kobo AS quoted_kobo,q.priced_through,
+      bookings:await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,b.hold_until,b.expired_at,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,COALESCE(i.guest_count,w.guest_count) AS guest_count,q.total_kobo AS quoted_kobo,q.priced_through,
         q.caution_kobo AS quoted_caution_kobo,e.hold_until AS extension_hold,e.previous_departure AS extension_from,
         COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
-        FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id
+        FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id
         LEFT JOIN stay_extensions e ON e.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC`,user.id),
       reports:await all('SELECT r.id,r.room,r.category,r.details,r.status,r.created,p.name AS roomName FROM reports r LEFT JOIN partner_listings p ON p.id=r.room WHERE r.account=? ORDER BY r.created DESC',user.id),
       partnerRooms:user.role==='staff' ? await operationalRooms() : []
@@ -1616,10 +1660,12 @@ async function api(request, env, url) {
     const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
     if (!reason || reason.length > 300) fail('Enter a repair reason of up to 300 characters.');
     const id = await reserveDates(stmt,user.id,await operationalRoom(stmt,data.room),data.arrival,data.departure,'blocked',reason);
+    await recordBooking(stmt,user,'Dates blocked for repair',id);
     return json({id},201);
   }
   if (!get && path === '/api/booking-action') {
-    if (user.role !== 'owner') fail('Owner access required.',403);
+    // Managers look after the walk-ins; every other booking stays with the owner.
+    if (user.role !== 'owner' && !(canRunDesk(user) && typeof data.id==='string' && await stmt('SELECT 1 AS ok FROM walk_in_bookings WHERE booking=?',data.id).first())) fail('Owner access required.',403);
     if (typeof data.action !== 'string' || !Object.hasOwn(ownerActions,data.action) || typeof data.id !== 'string') fail('Invalid booking action.');
     const action = ownerActions[data.action];
     const current = today();
@@ -1633,6 +1679,7 @@ async function api(request, env, url) {
       result = updated;
     } else result = await update.run();
     if (!result.meta.changes) fail('This action is no longer available for the booking.',409);
+    await recordBooking(stmt,user,{'check-in':'Checked in','check-out':'Checked out',cancel:'Booking cancelled','remove-block':'Repair block removed'}[data.action],data.id);
     return json({status:action.status});
   }
   if (path === '/api/extend') {
@@ -1691,6 +1738,8 @@ async function api(request, env, url) {
     if (typeof data.id !== 'string') fail('Report not found.',404);
     const result = await stmt("UPDATE reports SET status='Resolved' WHERE id=?",data.id).run();
     if (!result.meta.changes) fail('Report not found.',404);
+    const report = await stmt('SELECT room,category FROM reports WHERE id=?',data.id).first();
+    await record(stmt,user,`${report.category} report resolved`,{room:report.room});
     return json({});
   }
   return json({error:'Page not found.'},404);
