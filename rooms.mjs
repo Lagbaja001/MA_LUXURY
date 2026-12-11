@@ -98,7 +98,6 @@ export const legacyRooms = [
 
 const picture = (file, label, text = '') => ({src:`/previews/${file}.webp`,label,text});
 const bathroom = picture('shared-bathroom-full','Bathroom','Marble-look tiling and a lit vanity mirror.');
-const darienKitchen = picture('darien-kitchen-full','Kitchen');
 const studioKitchen = picture('shared-studio-kitchen-full','Kitchenette','A fitted kitchenette with a sink, gas hob and microwave.');
 const layoutsForPhotos = (id, apartment, {
   photoPrefix = id, extras = [], apartmentBathroom = bathroom,
@@ -181,11 +180,14 @@ export const roomPhotography = {
   }),
   ...layoutsForPhotos('derry',[
     picture('darien-living-full','Living room'),
-    darienKitchen,
-    picture('darien-bedroom-one-full','First bedroom'),
-    picture('darien-bedroom-two-full','Second bedroom')
+    picture('darien-kitchen-full','Kitchen'),
+    picture('darien-bedroom-one-full','Bedroom','Both main bedrooms share this layout.'),
+    picture('darien-workstation-full','Bedroom workstation','Every bedroom has a workstation with an office chair.'),
+    picture('darien-hallway-full','Hallway'),
+    picture('darien-balcony-full','Balcony seating')
   ],{
     photoPrefix:'darien',
+    apartmentBathroom:picture('darien-bathroom-full','Bathroom','A glass-enclosed shower and a lit vanity mirror.'),
     extras:[
       picture('darien-bedroom-confirmed-full','Another view of a bedroom'),
       picture('darien-kitchen-alt-full','Kitchen from the entrance')
