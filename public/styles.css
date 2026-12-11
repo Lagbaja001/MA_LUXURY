@@ -1019,6 +1019,11 @@ button.danger { color: var(--danger); }
   .auth-photo { order: -1; }
   .auth-photo img { height: 200px; }
 }
+@media (max-width: 768px) {
+  /* Keep horizontal swipes inside scrollable controls instead of panning the page. */
+  html { overflow-x: hidden; overscroll-behavior-x: none; }
+  body { overflow-x: clip; }
+}
 @media (max-width: 560px) {
   :root { --header-h: 68px; }
   .frame, header nav, .site-footer, .narrow { width: calc(100% - 32px); }
@@ -1042,7 +1047,7 @@ button.danger { color: var(--danger); }
   .hero-property-title { font-size: .88rem; }
 
   .catalog, .section { padding-block: 36px 48px; }
-  .catalog-heading { display: grid; gap: 14px; }
+  .catalog-heading { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .category-nav { display: flex; width: 100%; }
   .category-nav a { flex: 1 0 auto; justify-content: center; min-height: 40px; padding: 7px 9px; font-size: .86rem; }
   .category-nav .count { display: none; }
@@ -1052,7 +1057,7 @@ button.danger { color: var(--danger); }
   /* Shelves: swipe each category sideways, like an app */
   .catalog:not(.filtered) .apartment-grid {
     display: grid; grid-auto-flow: column; grid-auto-columns: 78%; grid-template-columns: none; gap: 12px;
-    overflow-x: auto; margin-inline: -16px; padding-inline: 16px; scroll-padding-inline: 16px;
+    contain: paint; overflow-x: auto; margin-inline: -16px; padding-inline: 16px; scroll-padding-inline: 16px;
     scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none;
   }
   .catalog:not(.filtered) .apartment-grid::-webkit-scrollbar { display: none; }
