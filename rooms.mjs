@@ -100,15 +100,15 @@ const bathroom = picture('shared-bathroom-full','Bathroom','Marble-look tiling a
 const darienKitchen = picture('darien-kitchen-full','Kitchen');
 const studioKitchen = picture('shared-studio-kitchen-full','Kitchenette','A fitted kitchenette with a sink, gas hob and microwave.');
 const layoutsForPhotos = (id, apartment, {
-  photoPrefix = id, extras = [], apartmentBathroom = bathroom, maxBedroom, hasStudioBedroomPhoto = true,
+  photoPrefix = id, extras = [], apartmentBathroom = bathroom, maxBedroom,
   studioKitchenette = studioKitchen, studioBathroom = bathroom, studioExtras = []
 } = {}) => {
-  const studioBedroom = hasStudioBedroomPhoto ? [picture(`${photoPrefix}-studio-bedroom-full`,'Bedroom')] : [];
+  const studioBedroom = picture(`${photoPrefix}-studio-bedroom-full`,'Bedroom');
   const studioDesk = picture(`${photoPrefix}-studio-desk-full`,'TV and desk');
   const maxApartment = maxBedroom ? apartment.filter(scene => !/bedroom/i.test(scene.label)) : apartment;
-  const maxBedrooms = maxBedroom ? [maxBedroom] : studioBedroom.map(scene => ({...scene,label:'Studio bedroom'}));
+  const maxBedrooms = [...(maxBedroom ? [maxBedroom] : []),{...studioBedroom,label:'Studio bedroom'}];
   const maxStudioPhotos = [studioKitchenette,...studioExtras];
-  if (studioBathroom !== bathroom) maxStudioPhotos.push(studioBathroom);
+  if (studioBathroom && studioBathroom !== bathroom) maxStudioPhotos.push(studioBathroom);
   return {
     [id]: {scenes:[...apartment,apartmentBathroom],extras},
     [id+'-max']: {
@@ -119,7 +119,7 @@ const layoutsForPhotos = (id, apartment, {
       ]
     },
     [id+'-studio']: {
-      scenes:[...studioBedroom,studioDesk,studioKitchenette,studioBathroom],
+      scenes:[studioBedroom,studioDesk,studioKitchenette,...(studioBathroom ? [studioBathroom] : [])],
       ...(studioExtras.length ? {extras:studioExtras} : {})
     }
   };
@@ -161,7 +161,11 @@ export const roomPhotography = {
     picture('streamwood-kitchen-full','Kitchen'),
     picture('streamwood-bedroom-full','First bedroom'),
     picture('streamwood-bedroom-two-full','Second bedroom')
-  ],{maxBedroom:picture('streamwood-bedroom-full','Bedroom'),hasStudioBedroomPhoto:false}),
+  ],{
+    maxBedroom:picture('streamwood-bedroom-full','Bedroom'),
+    studioKitchenette:picture('streamwood-studio-kitchenette-full','Kitchenette','A fitted kitchenette with a sink, cooktop and microwave.'),
+    studioBathroom:null
+  }),
   ...layoutsForPhotos('derry',[
     picture('darien-living-full','Living room'),
     darienKitchen,
