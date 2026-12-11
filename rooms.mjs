@@ -98,17 +98,16 @@ const bathroom = picture('shared-bathroom-full','Bathroom','Marble-look tiling a
 const darienKitchen = picture('darien-kitchen-full','Kitchen');
 const studioKitchen = picture('shared-studio-kitchen-full','Kitchenette','A fitted kitchenette with a sink, gas hob and microwave.');
 const layoutsForPhotos = (id, apartment, {
-  photoPrefix = id, extras = [], maxKitchen, maxBedroom, hasStudioBedroomPhoto = true
+  photoPrefix = id, extras = [], apartmentBathroom = bathroom, maxBedroom, hasStudioBedroomPhoto = true
 } = {}) => {
   const studioBedroom = hasStudioBedroomPhoto ? [picture(`${photoPrefix}-studio-bedroom-full`,'Bedroom')] : [];
   const studioDesk = picture(`${photoPrefix}-studio-desk-full`,'TV and desk');
-  const maxApartment = (maxBedroom ? apartment.filter(scene => !/bedroom/i.test(scene.label)) : apartment)
-    .map(scene => maxKitchen && scene.label === 'Kitchen' ? maxKitchen : scene);
+  const maxApartment = maxBedroom ? apartment.filter(scene => !/bedroom/i.test(scene.label)) : apartment;
   const maxBedrooms = maxBedroom ? [maxBedroom] : studioBedroom.map(scene => ({...scene,label:'Studio bedroom'}));
   return {
-    [id]: {scenes:[...apartment,bathroom],extras},
+    [id]: {scenes:[...apartment,apartmentBathroom],extras},
     [id+'-max']: {
-      scenes:[...maxApartment,...maxBedrooms,bathroom],
+      scenes:[...maxApartment,...maxBedrooms,apartmentBathroom],
       extras:[...extras,{...studioDesk,label:'Studio TV and desk'},{...studioKitchen,label:'Studio kitchenette'}]
     },
     [id+'-studio']: {scenes:[...studioBedroom,studioDesk,studioKitchen,bathroom]}
@@ -138,7 +137,10 @@ export const roomPhotography = {
     picture('westmont-living-full','Living room'),
     picture('westmont-kitchen-full','Kitchen'),
     picture('westmont-bedroom-two-full','Bedroom')
-  ],{maxKitchen:darienKitchen,hasStudioBedroomPhoto:false}),
+  ],{
+    apartmentBathroom:picture('westmont-bathroom-full','Bathroom','A glass-enclosed shower and a lit vanity mirror.'),
+    hasStudioBedroomPhoto:false
+  }),
   ...layoutsForPhotos('streamwood',[
     picture('streamwood-living-full','Living room'),
     picture('streamwood-kitchen-full','Kitchen'),
