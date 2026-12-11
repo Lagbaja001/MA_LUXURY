@@ -1047,10 +1047,13 @@ async function api(request, env, url) {
     rooms:[...(await withPrices(stmt,rooms)).map(room => {
       const video = '/previews/'+room.id+'.mp4';
       const photography = roomPhotography[room.id] ?? {scenes:[]};
-      const scenes = photography.scenes.filter(({src})=>Object.hasOwn(media,src));
+      const hasPhoto = ({src}) => Object.hasOwn(media,src);
+      const scenes = photography.scenes.filter(hasPhoto).map(scene =>
+        scene.views ? {...scene,views:scene.views.filter(hasPhoto)} : scene
+      );
       const extras = (photography.extras ?? []).filter(({src})=>Object.hasOwn(media,src));
       const photo = scenes[0]?.src ?? null;
-      const gallery = [...new Set([...scenes.slice(1),...extras].map(({src})=>src))].filter(src=>src!==photo);
+      const gallery = [...new Set([...scenes,...extras].flatMap(({src,views})=>[src,...(views ?? []).map(view=>view.src)]))].filter(src=>src!==photo);
       return {...room,video:Object.hasOwn(media,video) ? video : null,photo,gallery,scenes};
     }), ...(await all(partnerSelect+' WHERE p.published=1 ORDER BY p.name')).map(partnerRoom)],
     legacyRooms,today:today(),demo:true

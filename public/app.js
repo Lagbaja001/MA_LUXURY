@@ -296,9 +296,9 @@ function catalog() {
 const words = text => `<span class="words">${String(text).split(' ').map((word,i)=>`<span class="word"><span style="--w:${i}">${esc(word)}</span></span>`).join(' ')}</span>`;
 const storyRooms = [
   {time:'15:00', label:'Living room', text:'A sectional sofa and a wall-mounted TV.', src:'/previews/countryside-living-full.webp'},
-  {time:'18:00', label:'Kitchen', text:'Gas hob, oven and microwave.', src:'/previews/darien-kitchen-alt-full.webp'},
-  {time:'22:00', label:'Bedrooms', text:'Three bedrooms with beds made and towels laid out.', src:'/previews/countryside-bedroom-one-full.webp'},
-  {time:'07:30', label:'Bathroom', text:'Marble-look tiling and a lit vanity mirror.', src:'/previews/shared-bathroom-full.webp'}
+  {time:'18:00', label:'Kitchen', text:'Gas hob, oven and microwave.', src:'/previews/countryside-kitchen-full.webp'},
+  {time:'22:00', label:'Bedrooms', text:'All three bedrooms share the same layout and each has a workstation.', src:'/previews/countryside-bedroom-one-full.webp'},
+  {time:'07:30', label:'Bathroom', text:'Marble-look tiling and a lit vanity mirror.', src:'/previews/countryside-bathroom-vanity-full.webp'}
 ];
 const bookingSteps = [
   ['Pick your dates','Choose check-in and checkout on the calendar.'],
@@ -512,14 +512,19 @@ function walkStory(room, scenes, book) {
     </nav>` : ''}
     <div class="story-steps">
       ${scenes.map((scene,i) => `<article class="story-step${i===0?' active':''}"${i===scenes.length-1 && i>0?' id="walk-last"':''}>
-        <figure class="story-figure"><img ${imageAttrs(scene.src,mobileSizes)} alt="${alt(scene)}" loading="lazy"></figure>
+        <figure class="story-figure"><img ${imageAttrs(scene.src,mobileSizes)} alt="${alt(scene.views?.[0] ?? scene)}" loading="lazy"></figure>
         <h2>${esc(scene.label)}</h2>
         ${scene.text ? `<p>${esc(scene.text)}</p>` : ''}
+        ${scene.views?.length>1 ? `<div class="walk-views" role="group" aria-label="${esc(scene.label)} photos">
+          ${scene.views.map((view,index) => `<button type="button" aria-pressed="${index===0}">
+            <img src="${esc(smallUrl(view.src))}" alt="" loading="lazy"><span>${esc(view.label)}</span>
+          </button>`).join('')}
+        </div>` : ''}
         ${i===scenes.length-1 && i>0 ? book('Book this apartment') : ''}
       </article>`).join('')}
     </div>
     <div class="story-stage">
-      ${scenes.map((scene,i) => `<img class="${i===0?'on':''}" ${imageAttrs(scene.src,stageSizes)} alt="${alt(scene)}" loading="lazy"${i>0?' aria-hidden="true"':''}>`).join('')}
+      ${scenes.map((scene,i) => `<img class="${i===0?'on':''}" ${imageAttrs(scene.src,stageSizes)} alt="${alt(scene.views?.[0] ?? scene)}" loading="lazy"${i>0?' aria-hidden="true"':''}>`).join('')}
       <div class="walk-photo-caption" aria-hidden="true">
         ${scenes.length>1 ? `<span id="walk-count" class="osd osd-top"><span>1</span> / ${scenes.length}</span>` : ''}
         <span class="osd osd-name">${esc(room.name)}</span>
@@ -575,7 +580,7 @@ function wireMediaDialogs(room) {
     tour.addEventListener('close',()=>video.pause());
   }
 }
-function wireWalk() {
+function wireWalk(room, scenes) {
   const walk = main.querySelector('.walk');
   const steps = [...walk.querySelectorAll('.story-step')];
   const photos = [...walk.querySelectorAll('.story-stage img')];
@@ -608,6 +613,22 @@ function wireWalk() {
   };
 
   stops.forEach((button,i) => { button.onclick = () => steps[i].scrollIntoView({block:'start'}); });
+  steps.forEach((step,i) => {
+    const buttons = [...step.querySelectorAll('.walk-views button')];
+    if (!buttons.length) return;
+    const images = [step.querySelector('.story-figure img'),photos[i]];
+    const sizes = images.map(img=>img.sizes);
+    buttons.forEach((button,index) => {
+      button.onclick = () => {
+        const view = scenes[i].views[index];
+        buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===button)));
+        images.forEach((img,j) => {
+          setImage(img,view.src,sizes[j]);
+          img.alt = room.name+' — '+view.label;
+        });
+      };
+    });
+  });
   const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
   addEventListener('scroll',schedule,{passive:true});
   addEventListener('resize',schedule);
@@ -1080,7 +1101,7 @@ function apartment(room) {
     </div>
   </section>
   ${bookable ? `<div class="mobile-book-bar book-bar" id="mobile-book-bar"><div class="book-bar-info"><strong>${esc(room.name)}</strong>${panelRate(room,true)}</div><a class="button big" href="#dates">Book now</a></div>` : ''}`;
-  if (scenes.length>1) wireWalk();
+  if (scenes.length>1 || scenes[0]?.views?.length>1) wireWalk(room,scenes);
   wireMediaDialogs(room);
   wireBookBar();
   if (bookable) return wireAvailability(room);

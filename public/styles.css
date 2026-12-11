@@ -1231,6 +1231,14 @@ button.danger { color: var(--danger); }
 .walk .story-step.active { opacity: 1; }
 .walk .story-step p { color: rgb(255 255 255 / .8); }
 .walk .story-step .button { align-self: flex-start; margin-top: 20px; }
+.walk-views { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+.walk-views button {
+  display: grid; justify-items: center; gap: 4px; min-width: 64px;
+  padding: 0; border: 0; background: transparent; color: var(--white); font: inherit; cursor: pointer;
+}
+.walk-views img { width: 60px; height: 60px; object-fit: cover; border: 2px solid transparent; border-radius: 50%; }
+.walk-views [aria-pressed="true"] img { border-color: #e7c98f; }
+.walk-views button:focus-visible { outline: 2px solid #e7c98f; outline-offset: 4px; }
 .walk-photo-caption { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to bottom, rgb(0 0 0 / .45), transparent 22%); }
 .walk-photo-caption .osd-name { max-width: 70%; text-align: right; }
 .walk-rail { display: none; }

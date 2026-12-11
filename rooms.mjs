@@ -128,10 +128,19 @@ export const roomPhotography = {
   'countryside-max': {
     scenes:[
       picture('countryside-living-full','Living room','A sectional sofa and a wall-mounted TV.'),
-      picture('darien-kitchen-alt-full','Kitchen','A fitted kitchen with a gas hob, an oven and a microwave.'),
-      picture('countryside-bedroom-one-full','Bedroom','Three bedrooms with air conditioning and soft lighting.'),
-      picture('countryside-lounge-full','Lounge','A lounge with a swing chair and seating.'),
-      bathroom
+      picture('countryside-kitchen-full','Kitchen','A fitted kitchen with a gas hob, an oven and a microwave.'),
+      picture('countryside-bedroom-one-full','Bedroom','All three bedrooms share the same layout.'),
+      picture('countryside-workstation-full','Bedroom workstation','Every bedroom has a workstation with an office chair.'),
+      {
+        ...picture('countryside-bathroom-shower-full','Bathroom'),
+        views:[
+          picture('countryside-bathroom-shower-full','Shower'),
+          picture('countryside-bathroom-vanity-full','Sink')
+        ]
+      },
+      picture('countryside-hallway-full','Hallway'),
+      picture('countryside-hallway-copy-full','Hallway'),
+      picture('countryside-lounge-full','Lounge','A lounge with a swing chair and seating.')
     ],
     extras:[
       picture('countryside-bedroom-confirmed-full','Another view of a bedroom'),
