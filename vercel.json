@@ -4,7 +4,7 @@
   "installCommand": "npm install",
   "buildCommand": "node build.mjs",
   "outputDirectory": "public",
-  "regions": ["fra1"],
+  "regions": ["iad1"],
   "functions": {
     "api/server.mjs": {"includeFiles": "drizzle/**", "maxDuration": 30}
   },
