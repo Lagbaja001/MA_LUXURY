@@ -142,6 +142,7 @@ export const roomPhotography = {
     picture('westmont-workstation-full','Workstation','Each bedroom has a desk and an office chair.')
   ],{
     apartmentBathroom:picture('westmont-bathroom-full','Bathroom','A glass-enclosed shower and a lit vanity mirror.'),
+    extras:[picture('westmont-hallway-full','Hallway')],
     hasStudioBedroomPhoto:false
   }),
   ...layoutsForPhotos('streamwood',[
