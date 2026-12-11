@@ -18,10 +18,12 @@ const studioFeatures = {
   Kitchenette: ['90-litre fridge','2-burner gas cooker',...kitchen],
   Also: ['Fire extinguisher','Dust bin']
 };
-function apartmentFeatures({seating='L-shaped sofa', extras=[], also=[]} = {}) {
+function apartmentFeatures({seating='L-shaped sofa', extras=[], also=[], workstationInEveryBedroom=false} = {}) {
   return {
     'Living room': ['65-inch smart TV','Home theatre',seating,'Marble stool',...extras],
-    Bedrooms: bedroom.map(item => item.replace('Queen-size bed','Queen-size beds').replace('55-inch smart TV','55-inch smart TV in every bedroom')),
+    Bedrooms: bedroom.map(item => workstationInEveryBedroom && item==='Reading table and office chair'
+      ? 'Workstation with an office chair in every bedroom'
+      : item.replace('Queen-size bed','Queen-size beds').replace('55-inch smart TV','55-inch smart TV in every bedroom')),
     Kitchen: ['350-litre fridge','4-burner gas cooker','Kitchen hood',...kitchen.slice(0,2),'Electric blender',...kitchen.slice(2)],
     Also: ['Wi‑Fi router','Personal service intercom','Fire extinguisher',...also]
   };
@@ -70,7 +72,7 @@ export const rooms = [
   {id:'countryside-max', name:'Countryside Max', type:'three-bedroom', resources:['countryside'],
     description:'A three-bedroom apartment with a living room and fireplace, a fitted kitchen and a lounge with a swing chair. Maximum 6 guests.',
     features:apartmentFeatures({seating:'Luxurious leather chairs', extras:['Fireplace'], also:['Lounge with a swing chair']})},
-  ...convertible('westmont','Westmont',{seating:'Luxurious leather chairs', extras:['Fireplace']}),
+  ...convertible('westmont','Westmont',{seating:'Luxurious leather chairs', extras:['Fireplace'], workstationInEveryBedroom:true}),
   ...convertible('derry','Darien'),
   ...convertible('streamwood','Streamwood'),
   {id:'plydon-hills', name:'Clarendon Hills Studio', type:'studio', resources:['plydon-hills'],
@@ -136,7 +138,8 @@ export const roomPhotography = {
   ...layoutsForPhotos('westmont',[
     picture('westmont-living-full','Living room'),
     picture('westmont-kitchen-full','Kitchen'),
-    picture('westmont-bedroom-two-full','Bedroom')
+    picture('westmont-bedroom-full','Bedroom','Both main bedrooms share this layout.'),
+    picture('westmont-workstation-full','Workstation','Each bedroom has a desk and an office chair.')
   ],{
     apartmentBathroom:picture('westmont-bathroom-full','Bathroom','A glass-enclosed shower and a lit vanity mirror.'),
     hasStudioBedroomPhoto:false
