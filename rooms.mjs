@@ -139,8 +139,7 @@ export const roomPhotography = {
         ]
       },
       picture('countryside-hallway-full','Hallway'),
-      picture('countryside-hallway-copy-full','Hallway'),
-      picture('countryside-lounge-full','Lounge','A lounge with a swing chair and seating.')
+      picture('countryside-lounge-alt-full','Lounge','A lounge with a swing chair and seating.')
     ],
     extras:[
       picture('countryside-bedroom-confirmed-full','Another view of a bedroom'),
@@ -148,8 +147,7 @@ export const roomPhotography = {
       picture('countryside-bedroom-three-full','Third bedroom'),
       picture('countryside-living-alt-full','Living room from the hallway'),
       picture('countryside-tv-full','Living room TV'),
-      picture('countryside-kitchen-alt-full','Kitchen from the far end'),
-      picture('countryside-lounge-alt-full','Another view of the lounge')
+      picture('countryside-kitchen-alt-full','Kitchen from the far end')
     ]
   },
   ...layoutsForPhotos('westmont',[
