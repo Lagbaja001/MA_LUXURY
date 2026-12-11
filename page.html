@@ -14,10 +14,28 @@
   <meta name="apple-mobile-web-app-title" content="MA Luxury">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="icon" type="image/png" sizes="64x64" href="/icons/favicon-64.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet">
+  <link rel="preload" as="font" type="font/woff2" href="/lib/fonts/manrope-latin-v23.woff2" crossorigin>
+  <link rel="preload" as="font" type="font/woff2" href="/lib/fonts/newsreader-latin-v26.woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
+  <script type="importmap">{"imports":{"/pricing.js":"/pricing.js","/booking-phone.js":"/booking-phone.js"}}</script>
+  <script>
+    // Ask for the page's data now, beside the scripts, instead of after them. api() in app.js picks the answers up.
+    (function () {
+      var early = window.early = {}, path = location.pathname.replace(/(.)\/$/, '$1');
+      function ask(name, url) { early[name] = fetch(url || '/api/' + name); early[name].catch(function () {}); }
+      ask('rooms'); ask('session'); ask('media', '/media.json');
+      // The owner's and staff's pages, only where one of them is signed in (app.js leaves the note).
+      var team = false;
+      try { team = localStorage.getItem('team') === '1'; } catch (error) { /* storage is off */ }
+      if (team) ({
+        '/owner': ['dashboard', 'cleaning', 'caution-fees'], '/owner/bookings': ['dashboard', 'booking-sheet-sync'], '/owner/rooms': ['dashboard', 'room-status'],
+        '/owner/housekeeping': ['cleaning', 'staff-directory'], '/owner/requests': ['guest-requests'], '/owner/reports': ['dashboard'], '/owner/log': ['log-book'],
+        '/owner/new-booking': ['walk-in'], '/owner/prices': ['prices'], '/owner/occupancy': ['occupancy'], '/owner/caution-fees': ['caution-fees'],
+        '/owner/staff': ['staff-directory', 'shifts'], '/owner/blocked': ['blocked-guests'], '/owner/partners': ['partner-catalog'],
+        '/staff': ['dashboard', 'cleaning', 'shifts', 'guest-requests']
+      }[path] || []).forEach(function (name) { ask(name); });
+    })();
+  </script>
   <script>
     // If app.js, or a file it needs, doesn't load or doesn't run, say so instead of leaving "Loading…" on the screen.
     // app.js marks the page data-started once it is running; from then on it shows its own messages.
@@ -34,6 +52,8 @@
       if (document.readyState === 'loading') addEventListener('DOMContentLoaded', show); else show();
     }, true);
   </script>
+  <link rel="modulepreload" href="/pricing.js">
+  <link rel="modulepreload" href="/booking-phone.js">
   <script type="module" src="/app.js"></script>
 </head>
 <body>

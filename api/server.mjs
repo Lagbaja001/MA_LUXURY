@@ -37,6 +37,10 @@ const IDENTITY_BUCKET = {
 };
 
 async function migrate() {
+  // Nearly always everything is in place already. Asked in one trip, so the first visitor after a quiet spell doesn't wait for each check in turn.
+  const checks = [...migrations.map(([,check]) => check), "SELECT name FROM sqlite_master WHERE name='identity_objects'"];
+  const found = await client.batch(checks, 'read').catch(() => []);
+  if (found.length === checks.length && found.every(result => result.rows.length > 0)) return;
   const applied = async check => (await client.execute(check)).rows.length > 0;
   for (const [file, check] of migrations) {
     if (await applied(check)) continue;

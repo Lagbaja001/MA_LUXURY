@@ -14,6 +14,8 @@
   ],
   "headers": [
     {"source": "/lib/(.*)", "headers": [{"key": "Cache-Control", "value": "public, max-age=31536000, immutable"}]},
+    {"source": "/:file(app\\.js|styles\\.css|pricing\\.js|booking-phone\\.js|media\\.json)", "has": [{"type": "query", "key": "v"}],
+     "headers": [{"key": "Cache-Control", "value": "public, max-age=86400"}]},
     {"source": "/previews/(.*)", "has": [{"type": "query", "key": "v"}],
      "headers": [{"key": "Cache-Control", "value": "public, max-age=31536000, immutable"}]},
     {"source": "/previews/(.*)", "missing": [{"type": "query", "key": "v"}],

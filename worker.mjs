@@ -5,8 +5,9 @@ import { business as BUSINESS, site as SITE } from './business.mjs';
 import { receiptFromLink, whatsappNumber, whatsappReceipt } from './whatsapp.mjs';
 import { bookingWhatsappNumber } from './booking-phone.js';
 import parsePhoneNumber from 'libphonenumber-js/min';
-import { canRunDesk, frontDesk, hasEmail, record, recordBooking, shownEmail } from './front-desk.mjs';
+import { canRunDesk, frontDesk, hasEmail, record, recordBooking, shownEmail, together } from './front-desk.mjs';
 import { findBlocked, flagBlocked, operations, withPrices } from './operations.mjs';
+import { historyNights, recordedStays, saveHistory } from './booking-history.mjs';
 import { bookingNumber, checkJoinable, failNotYours, memberKobo, memberRoutes, membership, membershipRules, numberInsert, pointsFor, saveProfile, stayByNumber, withNumbers } from './membership.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
@@ -124,6 +125,9 @@ const activeStay = "status IN ('confirmed','checked_in')";
 const holdMs = 2*60*60*1000;
 async function expireHolds(stmt, env) {
   const now = new Date().toISOString();
+  // Asked on every visit and almost always no, so it is one quick read.
+  if (!(await stmt(`SELECT EXISTS (SELECT 1 FROM bookings WHERE status='pending' AND hold_until IS NOT NULL AND hold_until<=?)
+    OR EXISTS (SELECT 1 FROM stay_extensions WHERE hold_until<=?) AS due`,now,now).first()).due) return;
   await stmt(`UPDATE bookings SET status='cancelled', expired_at=?
     WHERE status='pending' AND hold_until IS NOT NULL AND hold_until<=?`,now,now).run();
   // An extension still unpaid when its hold ends: the checkout and the price go back to what they were.
@@ -250,10 +254,10 @@ async function importBookings(request, env, stmt, all, url, user) {
   if (Number(request.headers.get('Content-Length'))>maxWorkbookBytes) fail('The workbook must be under 2 MB.',413);
   const bytes = await request.arrayBuffer();
   if (bytes.byteLength>maxWorkbookBytes) fail('The workbook must be under 2 MB.',413);
-  let parsed;
-  try { parsed = await readBookingWorkbook(bytes,month,rooms); }
-  catch (error) { fail(error.message); }
   const current = today();
+  let parsed, onRecord;
+  try { ({parsed,onRecord} = await readBookingWorkbook(bytes,month,rooms,current)); }
+  catch (error) { fail(error.message); }
   const relevant = parsed.bookings.filter(stay=>stay.departure>current);
   const first = relevant.reduce((first,stay)=>stay.arrival < first ? stay.arrival : first,current);
   const last = relevant.reduce((last,stay)=>stay.departure > last ? stay.departure : last,current);
@@ -284,17 +288,20 @@ async function importBookings(request, env, stmt, all, url, user) {
     }};
   });
   const ready = bookings.filter(stay=>stay.result==='ready');
+  const sameStay = (a,b) => a.room===b.room && a.arrival===b.arrival && a.guest===b.guest;
+  const history = historyNights(onRecord.filter(stay=>!ready.some(other=>sameStay(stay,other))),[...await recordedStays(all,current),...ready],current,id=>conflictingRooms(byId.get(id)));
+  for (const stay of bookings) if (stay.result==='past' && history.some(entry=>entry.room===stay.room && entry.night>=stay.arrival && entry.night<stay.departure)) stay.result = 'history';
   const snapshot = hex(await crypto.subtle.digest('SHA-256',bytes));
-  const token = await digest(JSON.stringify({owner:user.id,month,current,snapshot,bookings}));
+  const token = await digest(JSON.stringify({owner:user.id,month,current,snapshot,bookings,history}));
   const confirm = request.headers.get('X-Booking-Preview');
-  if (!confirm) return json({...parsed,bookings,token});
+  if (!confirm) return json({...parsed,bookings,token,pastNights:history.length});
   if (confirm!==token) fail('Availability or the file changed since preview. Preview again before publishing.',409);
-  if (!ready.length) fail('There are no new bookings to publish.',409);
+  if (!ready.length && !history.length) fail('There are no new bookings to add.',409);
 
   const importedAt = new Date().toISOString();
   // If any new conflict appears while publishing, abort the whole batch. No partial update.
   try {
-    await env.DB.batch(ready.map(stay=>{
+    await env.DB.batch([...ready.map(stay=>{
       const related = conflictingRooms(byId.get(stay.room));
       const arrival = stay.arrival < current ? current : stay.arrival;
       return stmt(`INSERT INTO imported_booking_holds(id,room,arrival,departure,guest_name,imported_at)
@@ -303,20 +310,20 @@ async function importBookings(request, env, stmt, all, url, user) {
           AND arrival<? AND (departure>? OR (departure=? AND status<>'blocked'))
         ) THEN ? END,?,?,?,?,?`,
         ...related,stay.departure,arrival,arrival,'import-'+crypto.randomUUID(),stay.room,stay.arrival,stay.departure,stay.guest,importedAt);
-    }));
+    }),...(history.length ? [saveHistory(stmt,history)] : [])]);
   } catch (error) {
     if (String(error.message).includes('imported_booking_holds.id')) fail('Availability changed while publishing. Preview again.',409);
     throw error;
   }
-  return json({published:ready.length});
+  return json({published:ready.length,pastNights:history.length});
 }
 
 const sheetSettings = stmt => stmt('SELECT * FROM booking_sheet_sync WHERE id=1').first();
 
 async function buildSheetPreview(settings, sheet, account, fileId, monthYear, all) {
   const current = today();
-  let months;
-  try { months = await sheet.googleBookingMonths(fileId,account,monthYear,current,rooms); }
+  let months, onRecord;
+  try { ({months,onRecord} = await sheet.googleBookingMonths(fileId,account,monthYear,current,rooms)); }
   catch (error) { fail(error.message,422); }
   const end = dateShift(months.at(-1).coverage.dates.at(-1),1);
   const reservations = await all(`SELECT r.id,r.room,r.arrival,r.departure,r.status,
@@ -325,6 +332,7 @@ async function buildSheetPreview(settings, sheet, account, fileId, monthYear, al
     WHERE r.${occupying} AND r.departure>=? AND r.arrival<? ORDER BY r.room,r.arrival,r.id`,current,end);
   const roomsById = new Map(rooms.map(room=>[room.id,room]));
   const plan = sheet.planSheetUpdates(months,reservations,current,id=>conflictingRooms(roomsById.get(id)));
+  plan.history = historyNights(onRecord,await recordedStays(all,current),current,id=>conflictingRooms(roomsById.get(id)));
   return {plan,months,previewData:{revision:settings.revision,fileId,monthYear,current,months,plan}};
 }
 
@@ -349,14 +357,15 @@ async function publishSheetPreview(env, stmt, settings, fileId, monthYear, plan)
         json_extract(n.value,'$.room'),json_extract(n.value,'$.night'),json_extract(n.value,'$.departure'),
         json_extract(n.value,'$.guest'),?
         FROM json_each(?) n WHERE (SELECT revision FROM booking_sheet_sync WHERE id=1)=?`,
-      now,JSON.stringify(plan.additions),revision)
+      now,JSON.stringify(plan.additions),revision),
+      ...(plan.history.length ? [saveHistory(stmt,plan.history,'(SELECT revision FROM booking_sheet_sync WHERE id=1)=?',revision)] : [])
     ]);
   } catch (error) {
     if (String(error.message).includes('imported_booking_holds.id')) fail('Availability changed while syncing. The previous calendar was kept. Preview again.',409);
     throw error;
   }
   if (!result.meta.changes) fail('The sheet connection changed at the same time. Preview again.',409);
-  return {added:plan.additions.length,removed:plan.removeIds.length,syncedAt:now};
+  return {added:plan.additions.length,removed:plan.removeIds.length,pastNights:plan.history.length,syncedAt:now};
 }
 
 async function syncConnectedSheet(request, env, stmt, all, sheet, settings) {
@@ -398,7 +407,7 @@ async function bookingSheet(request, env, stmt, all, user, data) {
   const monthYear = settings.file_id===fileId && settings.sheet_year ? settings.sheet_year : today().slice(0,4);
   const {plan,months,previewData} = await buildSheetPreview(settings,sheet,account,fileId,monthYear,all);
   const previewToken = await digest(JSON.stringify({owner:user.id,...previewData}));
-  if (data.action==='preview') return json({months,previewToken,added:plan.additions.length,removed:plan.removeIds.length,
+  if (data.action==='preview') return json({months,previewToken,added:plan.additions.length,removed:plan.removeIds.length,pastNights:plan.history.length,
     conflicts:plan.conflicts,issues:plan.issues,year:monthYear});
   if (!env.CRON_SECRET) fail('The nightly schedule needs to be configured before connecting the sheet.',503);
   if (data.previewToken!==previewToken) fail('The sheet or calendar changed since preview. Preview it again.',409);
@@ -978,6 +987,8 @@ export default {
         // A filtered list (/stays?type=studio, or chosen dates) starts from the plain page, so the full list doesn't flash first.
         const ready = ['type','arrival','departure'].some(name=>url.searchParams.has(name)) ? null : pages[url.pathname.replace(/(.)\/$/,'$1')];
         return new Response(ready ?? shell, {headers:{
+          // The page itself is the same for everyone (data comes from /api), so Vercel keeps a copy near the visitor until the next deploy.
+          'Cache-Control':'public, max-age=0, must-revalidate','Vercel-CDN-Cache-Control':'max-age=86400',
           'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':/^\/(staff\/activate|reset|confirm)/.test(url.pathname) ? 'no-referrer' : 'same-origin',
           ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
         }});
@@ -1043,9 +1054,11 @@ async function api(request, env, url) {
   }
   const operationalRooms = async () => (await all(partnerSelect+` WHERE p.published=1 OR EXISTS
     (SELECT 1 FROM bookings WHERE room=p.id) ORDER BY p.name`)).map(partnerRoom);
-  if (get && path === '/api/rooms') return json({
+  if (get && path === '/api/rooms') {
+    const [priced,partners] = await Promise.all([withPrices(stmt,rooms),all(partnerSelect+' WHERE p.published=1 ORDER BY p.name')]);
+    return json({
     apartmentTypes,
-    rooms:[...(await withPrices(stmt,rooms)).map(room => {
+    rooms:[...priced.map(room => {
       const video = '/previews/'+room.id+'.mp4';
       const photography = roomPhotography[room.id] ?? {scenes:[]};
       const hasPhoto = ({src}) => Object.hasOwn(media,src);
@@ -1056,12 +1069,19 @@ async function api(request, env, url) {
       const photo = scenes[0]?.src ?? null;
       const gallery = [...new Set([...scenes,...extras].flatMap(({src,views})=>[src,...(views ?? []).map(view=>view.src)]))].filter(src=>src!==photo);
       return {...room,video:Object.hasOwn(media,video) ? video : null,photo,gallery,scenes};
-    }), ...(await all(partnerSelect+' WHERE p.published=1 ORDER BY p.name')).map(partnerRoom)],
+    }), ...partners.map(partnerRoom)],
     legacyRooms,today:today(),demo:true
   });
-  if (path !== '/api/session') await expireHolds(stmt, env);
+  }
+  const session = request.headers.get('Cookie')?.match(/(?:^|; )me_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+  const secure = url.protocol === 'https:' ? '; Secure' : '';
+  const cookie = (value, age) => ({'Set-Cookie':`me_session=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`});
+  const sessionId = session && await digest(session);
+  let [user] = await Promise.all([session ? stmt('SELECT a.id, a.email, a.role, a.staff_role FROM accounts a JOIN sessions s ON s.account=a.id WHERE s.id=? AND s.expires>? AND a.paused_at IS NULL', sessionId, Date.now()).first() : null,
+    path==='/api/session' ? null : expireHolds(stmt,env)]);
   if (get && path === '/api/availability') {
-    const room = await roomFor(stmt,url.searchParams.get('room'),true);
+    const asked = url.searchParams.get('room');
+    const room = allRooms.find(room=>room.id===asked) ?? await roomFor(stmt,asked,true);
     if (room.retired) fail('This apartment is no longer offered.',410);
     const conflicts = conflictingRooms(room);
     const start = today();
@@ -1089,15 +1109,11 @@ async function api(request, env, url) {
     const arrival = url.searchParams.get('arrival') ?? '', departure = url.searchParams.get('departure') ?? '';
     const isDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
     if (!isDay(arrival) || !isDay(departure) || arrival<today() || departure<=arrival || departure>dateShift(arrival,90)) fail('Choose a check-in date from today and a checkout date after it, up to 90 nights.');
-    const taken = new Set((await all(`SELECT DISTINCT room FROM calendar_reservations
-      WHERE ${occupying} AND arrival<=? AND (departure>? OR (departure=? AND status<>'blocked'))`,departure,arrival,arrival)).map(row=>row.room));
-    const partners = (await all(partnerSelect+' WHERE p.published=1')).map(partnerRoom);
+    const [busy,partnerRows] = await Promise.all([all(`SELECT DISTINCT room FROM calendar_reservations
+      WHERE ${occupying} AND arrival<=? AND (departure>? OR (departure=? AND status<>'blocked'))`,departure,arrival,arrival),all(partnerSelect+' WHERE p.published=1')]);
+    const taken = new Set(busy.map(row=>row.room)), partners = partnerRows.map(partnerRoom);
     return json({free:[...rooms,...partners].filter(room=>!conflictingRooms(room).some(id=>taken.has(id))).map(room=>room.id)});
   }
-  const session = request.headers.get('Cookie')?.match(/(?:^|; )me_session=([a-f0-9]{64})(?:;|$)/)?.[1];
-  const secure = url.protocol === 'https:' ? '; Secure' : '';
-  const cookie = (value, age) => ({'Set-Cookie':`me_session=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`});
-  let user = session ? await stmt('SELECT a.id, a.email, a.role, a.staff_role FROM accounts a JOIN sessions s ON s.account=a.id WHERE s.id=? AND s.expires>? AND a.paused_at IS NULL', await digest(session), Date.now()).first() : null;
   if (get && path === '/api/session') return json({user});
   if (get && path === '/api/owner/payout-preview') {
     if (user?.role!=='owner') fail('Owner access required.',403);
@@ -1385,18 +1401,18 @@ async function api(request, env, url) {
   if (get && path==='/api/cleaning') {
     if (!['owner','staff'].includes(user.role)) fail('Housekeeping access required.',403);
     const isOwner = user.role==='owner';
-    const assignments = await all(`SELECT c.*,p.name AS roomName${isOwner?',a.email AS staffEmail':''}
+    const assignments = all(`SELECT c.*,p.name AS roomName${isOwner?',a.email AS staffEmail':''}
       FROM cleaning_assignments c LEFT JOIN partner_listings p ON p.id=c.room
       ${isOwner?'JOIN accounts a ON a.id=c.staff':"WHERE c.staff=? AND c.status<>'cancelled'"}
       ORDER BY c.work_date,c.start_time,c.id`,...(isOwner?[]:[user.id]));
-    const turnovers = isOwner ? await all(`SELECT t.booking,t.queued_at,b.room,b.departure,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,
+    const turnovers = isOwner ? all(`SELECT t.booking,t.queued_at,b.room,b.departure,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,
       p.name AS roomName,c.id AS assignment,c.status AS cleaning_status,c.outcome,r.status AS report_status
       FROM checkout_cleaning t JOIN bookings b ON b.id=t.booking LEFT JOIN partner_listings p ON p.id=b.room
       LEFT JOIN cleaning_assignments c ON c.turnover=t.booking AND c.status<>'cancelled'
       LEFT JOIN reports r ON r.id=c.damage_report
       WHERE t.ready_at IS NULL AND (c.id IS NULL OR c.status IN ('scheduled','in_progress') OR c.outcome='damage')
       ORDER BY t.queued_at DESC`) : [];
-    return json({assignments,turnovers,today:today(),partnerRooms:isOwner ? await operationalRooms() : []});
+    return json(await together({assignments,turnovers,today:today(),partnerRooms:isOwner ? operationalRooms() : []}));
   }
   if (!get && path==='/api/cleaning-assignment') {
     if (user.role!=='owner') fail('Owner access required.',403);
@@ -1539,44 +1555,43 @@ async function api(request, env, url) {
   }
   if (get && path==='/api/my-spend') {
     if (user.role!=='guest') fail('Guest account required.',403);
-    const summary = await stmt(guestSummary(true),user.id,user.id,user.id).first();
-    const byBooking = await all(`SELECT t.booking,SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END) AS net_kobo
+    const summary = stmt(guestSummary(true),user.id,user.id,user.id).first();
+    const byBooking = all(`SELECT t.booking,SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END) AS net_kobo
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE b.account=? GROUP BY t.booking`,user.id);
-    return json({summary,byBooking});
+    return json(await together({summary,byBooking}));
   }
   if (get && path==='/api/finance') {
     if (user.role!=='owner') fail('Owner access required.',403);
     const {start,end} = dayRange(url);
-    const rules = await membershipRules(stmt);
     const customerId = url.searchParams.get('customer');
-    const customers = customerId
-      ? await all(guestSummary(true),customerId,customerId,customerId)
-      : await all(guestSummary()+' ORDER BY net_kobo DESC, completed DESC, a.email');
-    const summaries = customers.map(shownEmail).map(customer=>({...customer,
-      tier:customer.joined_at ? membership(customer.member_kobo,rules).tier : null,points:customer.joined_at ? pointsFor(Math.max(0,customer.member_kobo),rules) : null}));
-    const customer = customerId ? summaries.find(entry=>entry.id===customerId) : null;
-    if (customerId && !customer) fail('Customer not found.',404);
-    const ledgerScope = customer ? ' AND b.account=?' : '';
-    const scopeArgs = customer ? [customer.id] : [];
-    const days = await all(`SELECT t.paid_on,
+    const ledgerScope = customerId ? ' AND b.account=?' : '';
+    const scopeArgs = customerId ? [customerId] : [];
+    const [rules,customers,days,bookings,transactions,toWhatsapp] = await Promise.all([membershipRules(stmt), customerId
+      ? all(guestSummary(true),customerId,customerId,customerId)
+      : all(guestSummary()+' ORDER BY net_kobo DESC, completed DESC, a.email'),
+    all(`SELECT t.paid_on,
       SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE 0 END) AS paid_kobo,
       SUM(CASE WHEN t.kind='refund' THEN t.amount_kobo ELSE 0 END) AS refunded_kobo,
       SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END) AS net_kobo
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE t.paid_on BETWEEN ? AND ?${ledgerScope}
-      GROUP BY t.paid_on ORDER BY t.paid_on DESC`,start,end,...scopeArgs);
-    const bookings = customer ? await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,
+      GROUP BY t.paid_on ORDER BY t.paid_on DESC`,start,end,...scopeArgs),
+    customerId ? all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS net_kobo,
       q.total_kobo AS quoted_kobo,q.priced_through
       FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN booking_prices q ON q.booking=b.id
-      WHERE b.account=? AND b.reason='' ORDER BY b.arrival DESC`,customer.id) : [];
-    const transactions = customer ? await all(`SELECT t.id,t.booking,t.kind,t.amount_kobo,t.paid_on,t.reference,t.method,t.receipt_sent,t.whatsapp_sent,
+      WHERE b.account=? AND b.reason='' ORDER BY b.arrival DESC`,customerId) : [],
+    customerId ? all(`SELECT t.id,t.booking,t.kind,t.amount_kobo,t.paid_on,t.reference,t.method,t.receipt_sent,t.whatsapp_sent,
       COALESCE((SELECT whatsapp FROM booking_identity WHERE booking=t.booking),(SELECT phone FROM walk_in_bookings WHERE booking=t.booking)) AS whatsapp
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking
-      WHERE b.account=? AND t.paid_on BETWEEN ? AND ? ORDER BY t.paid_on DESC,t.created DESC`,customer.id,start,end) : [];
+      WHERE b.account=? AND t.paid_on BETWEEN ? AND ? ORDER BY t.paid_on DESC,t.created DESC`,customerId,start,end) : [],
     // Payments from the last 7 days whose receipt hasn't gone out on WhatsApp yet (online ones arrive unattended).
-    const toWhatsapp = customer ? [] : await all(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,a.email,a.id AS account,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp
+    customerId ? [] : all(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,a.email,a.id AS account,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
-      WHERE t.kind='payment' AND t.whatsapp_sent IS NULL AND t.created>? ORDER BY t.created DESC LIMIT 20`,new Date(Date.now()-7*86400000).toISOString());
+      WHERE t.kind='payment' AND t.whatsapp_sent IS NULL AND t.created>? ORDER BY t.created DESC LIMIT 20`,new Date(Date.now()-7*86400000).toISOString())]);
+    const summaries = customers.map(shownEmail).map(customer=>({...customer,
+      tier:customer.joined_at ? membership(customer.member_kobo,rules).tier : null,points:customer.joined_at ? pointsFor(Math.max(0,customer.member_kobo),rules) : null}));
+    const customer = customerId ? summaries.find(entry=>entry.id===customerId) : null;
+    if (customerId && !customer) fail('Customer not found.',404);
     return json({customers:customer?[]:summaries,customer,rules,days,bookings,transactions,toWhatsapp:toWhatsapp.map(shownEmail),start,end});
   }
   if (!get && path==='/api/stay-transaction') {
@@ -1737,10 +1752,10 @@ async function api(request, env, url) {
   }
   if (path.startsWith('/api/partner-')) {
     if (user.role !== 'owner') fail('Owner access required.',403);
-    if (get && path==='/api/partner-catalog') return json({
-      businesses:await all('SELECT id,name FROM partner_businesses ORDER BY name'),
-      listings:await all(partnerSelect+' ORDER BY b.name,p.name')
-    });
+    if (get && path==='/api/partner-catalog') return json(await together({
+      businesses:all('SELECT id,name FROM partner_businesses ORDER BY name'),
+      listings:all(partnerSelect+' ORDER BY b.name,p.name')
+    }));
     if (!get && path==='/api/partner-business') {
       const name = requiredText(data.name,'a business name',100);
       const id = crypto.randomUUID();
@@ -1834,32 +1849,34 @@ async function api(request, env, url) {
     return json({});
   }
   if (get && path === '/api/dashboard') {
-    if (user.role!=='guest') await sendReminders(env,stmt,5);
-    if (user.role === 'owner') return json({
-      bookings:(await flagBlocked(stmt,await withNumbers(stmt,await all(`SELECT b.*,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,a.email,p.name AS roomName,i.whatsapp,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,i.id_type,COALESCE(i.guest_count,w.guest_count) AS guest_count,i.removed_at,
+    const reminders = user.role==='guest' ? null : sendReminders(env,stmt,5);
+    if (user.role === 'owner') return json(await together({
+      bookings:flagBlocked(stmt,all(`SELECT b.*,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,a.email,p.name AS roomName,i.whatsapp,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,i.id_type,COALESCE(i.guest_count,w.guest_count) AS guest_count,i.removed_at,
         w.booking IS NOT NULL AS walk_in,w.phone,w.note,s.email AS recorded_by,
         COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,q.total_kobo AS quoted_kobo,q.priced_through
         FROM bookings b JOIN accounts a ON b.account=a.id LEFT JOIN partner_listings p ON p.id=b.room
         LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id
-        LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN accounts s ON s.id=w.recorded_by ORDER BY b.arrival DESC`)))).map(shownEmail),
-      notes:await all("SELECT booking,kind,details,created FROM log_book WHERE kind<>'activity' AND booking IS NOT NULL ORDER BY created DESC"),
-      requests:(await stmt("SELECT COUNT(*) AS n FROM guest_requests WHERE status='open' AND staff IS NULL").first()).n,
-      incidents:(await stmt("SELECT COUNT(*) AS n FROM log_book WHERE kind IN ('incident','emergency') AND created>?",new Date(Date.now()-86400000).toISOString()).first()).n,
-      reports:await all('SELECT r.*,a.email,a.role,p.name AS roomName FROM reports r JOIN accounts a ON r.account=a.id LEFT JOIN partner_listings p ON p.id=r.room ORDER BY r.created DESC'),
-      partnerRooms:await operationalRooms(),
-      marketplaceBookings:await all("SELECT room,arrival,departure,state FROM marketplace_calendar WHERE departure>=? AND (state='confirmed' OR (state='held' AND julianday(expires_at)>julianday('now'))) ORDER BY arrival",today()),
-      additionalGuests:await all('SELECT booking,person,guest_name,id_type FROM additional_booking_guests ORDER BY booking,person')
-    });
-    return json({
-      bookings:await withNumbers(stmt,await all(`SELECT b.id,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,b.room,b.arrival,b.departure,b.status,b.hold_until,b.expired_at,b.no_show_at,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,COALESCE(i.guest_count,w.guest_count) AS guest_count,q.total_kobo AS quoted_kobo,q.priced_through,
+        LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN accounts s ON s.id=w.recorded_by ORDER BY b.arrival DESC`).then(list=>withNumbers(stmt,list))).then(list=>list.map(shownEmail)),
+      notes:all("SELECT booking,kind,details,created FROM log_book WHERE kind<>'activity' AND booking IS NOT NULL ORDER BY created DESC"),
+      requests:stmt("SELECT COUNT(*) AS n FROM guest_requests WHERE status='open' AND staff IS NULL").first().then(row=>row.n),
+      incidents:stmt("SELECT COUNT(*) AS n FROM log_book WHERE kind IN ('incident','emergency') AND created>?",new Date(Date.now()-86400000).toISOString()).first().then(row=>row.n),
+      reports:all('SELECT r.*,a.email,a.role,p.name AS roomName FROM reports r JOIN accounts a ON r.account=a.id LEFT JOIN partner_listings p ON p.id=r.room ORDER BY r.created DESC'),
+      partnerRooms:operationalRooms(),
+      marketplaceBookings:all("SELECT room,arrival,departure,state FROM marketplace_calendar WHERE departure>=? AND (state='confirmed' OR (state='held' AND julianday(expires_at)>julianday('now'))) ORDER BY arrival",today()),
+      additionalGuests:all('SELECT booking,person,guest_name,id_type FROM additional_booking_guests ORDER BY booking,person'),
+      reminders:reminders.then(()=>undefined)
+    }));
+    return json(await together({
+      bookings:all(`SELECT b.id,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,b.room,b.arrival,b.departure,b.status,b.hold_until,b.expired_at,b.no_show_at,p.name AS roomName,f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,COALESCE(i.guest_count,w.guest_count) AS guest_count,q.total_kobo AS quoted_kobo,q.priced_through,
         q.caution_kobo AS quoted_caution_kobo,e.hold_until AS extension_hold,e.previous_departure AS extension_from,
         COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
         FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN caution_fees f ON f.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id
-        LEFT JOIN stay_extensions e ON e.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC`,user.id)),
-      reports:await all('SELECT r.id,r.room,r.category,r.details,r.status,r.created,p.name AS roomName FROM reports r LEFT JOIN partner_listings p ON p.id=r.room WHERE r.account=? ORDER BY r.created DESC',user.id),
-      partnerRooms:user.role==='staff' ? await operationalRooms() : [],
-      confirmEmail:user.role==='guest' && Boolean(await stmt('SELECT 1 AS ok FROM email_confirmations WHERE account=? AND confirmed_at IS NULL',user.id).first())
-    });
+        LEFT JOIN stay_extensions e ON e.booking=b.id WHERE b.account=? ORDER BY b.arrival DESC`,user.id).then(list=>withNumbers(stmt,list)),
+      reports:all('SELECT r.id,r.room,r.category,r.details,r.status,r.created,p.name AS roomName FROM reports r LEFT JOIN partner_listings p ON p.id=r.room WHERE r.account=? ORDER BY r.created DESC',user.id),
+      partnerRooms:user.role==='staff' ? operationalRooms() : [],
+      confirmEmail:user.role==='guest' && stmt('SELECT 1 AS ok FROM email_confirmations WHERE account=? AND confirmed_at IS NULL',user.id).first().then(Boolean),
+      reminders:reminders?.then(()=>undefined)
+    }));
   }
   if (get && path === '/api/qr') {
     if (user.role !== 'owner') fail('Owner access required.',403);

@@ -33,8 +33,8 @@ prepare(sql) {
   const stmt = sqlite.prepare(sql);
   return {bind(...args) {
     return {
-      first:()=>stmt.get(...args) ?? null,
-      all:()=>({results:stmt.all(...args)}),
+      first:async()=>stmt.get(...args) ?? null,   // promises, as on the live database
+      all:async()=>({results:stmt.all(...args)}),
       run:()=>({meta:stmt.run(...args)})
     };
   }};
@@ -51,7 +51,7 @@ const environment = {...process.env,DB,IDENTITY_BUCKET};
 const handler = async (req,res) => {
   const url = new URL(req.url,'http://'+req.headers.host);
   if (/^\/lib\/[\w.-]+\/[\w.-]+$/.test(url.pathname) && !url.pathname.includes('..')) {   // on Vercel these come straight from public/
-    try { const file = readFileSync(new URL('./public'+url.pathname,import.meta.url)); res.writeHead(200,{'Content-Type':url.pathname.endsWith('.js') ? 'text/javascript' : 'application/gzip'}); return res.end(file); }
+    try { const file = readFileSync(new URL('./public'+url.pathname,import.meta.url)); res.writeHead(200,{'Content-Type':url.pathname.endsWith('.js') ? 'text/javascript' : url.pathname.endsWith('.woff2') ? 'font/woff2' : 'application/gzip'}); return res.end(file); }
     catch { return res.writeHead(404).end(); }
   }
   const init = {method:req.method,headers:req.headers};

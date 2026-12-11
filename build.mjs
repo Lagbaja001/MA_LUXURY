@@ -36,7 +36,12 @@ for (const file of mediaList.filter(file=>!file.includes('/'))) {
 }
 if (stale.length) throw new Error(`public/media.json is out of date for ${stale.join(', ')}. Run: python3 tools/media.py`);
 // Vercel serves these three straight from public/. They are made here, so edit page.html and pages.mjs instead.
-const {pages, shell, robots, sitemap} = buildPages(await readFile(new URL('./page.html',import.meta.url),'utf8'),manifest);
+// Each script and style is asked for under a fingerprint of its contents, so browsers can keep it until it changes.
+const fingerprints = {'/media.json':JSON.stringify(manifest)};
+for (const name of ['/app.js','/styles.css','/pricing.js','/booking-phone.js']) fingerprints[name] = assets[name][1];
+const template = (await readFile(new URL('./page.html',import.meta.url),'utf8')).replace(/(["'])(\/[\w.-]+\.(?:js|css|json))\1(?!:)/g,(match,quote,name)=>
+  Object.hasOwn(fingerprints,name) ? `${quote}${name}?v=${createHash('sha1').update(fingerprints[name]).digest('hex').slice(0,10)}${quote}` : match);
+const {pages, shell, robots, sitemap} = buildPages(template,manifest);
 for (const [file,type,text] of [['index.html','text/html',pages['/']],['robots.txt','text/plain',robots],['sitemap.xml','application/xml',sitemap]]) {
   await writeFile(new URL('./public/'+file,import.meta.url),text);
   if (file!=='index.html') assets['/'+file] = [type+'; charset=utf-8',text];
@@ -92,6 +97,7 @@ await copyFile(new URL('./whatsapp.mjs',import.meta.url),new URL('whatsapp.mjs',
 await copyFile(new URL('./public/pricing.js',import.meta.url),new URL('pricing.js',out));
 await copyFile(new URL('./public/booking-phone.js',import.meta.url),new URL('booking-phone.js',out));
 await copyFile(new URL('./booking-workbook.mjs',import.meta.url),new URL('booking-workbook.mjs',out));
+await copyFile(new URL('./booking-history.mjs',import.meta.url),new URL('booking-history.mjs',out));
 await copyFile(new URL('./google-booking-sheet.mjs',import.meta.url),new URL('google-booking-sheet.mjs',out));
 await copyFile(new URL('./bachs-payout-preview.mjs',import.meta.url),new URL('bachs-payout-preview.mjs',out));
 await copyFile(new URL('./bachs-payout-split.mjs',import.meta.url),new URL('bachs-payout-split.mjs',out));

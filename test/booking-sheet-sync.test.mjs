@@ -63,6 +63,14 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
     cell(1,null,'FFFF0000'); // Cleaning status only
     cell(6,null,'FFFFFF00');
     for (const values of workbookBookings) cell(...values);
+    // An earlier month: its stays go on record, and its unreadable cell doesn't stop the sync.
+    sheet.getCell('A6').value = 'MA Booking Management Sheet November 2026';
+    for (let day=1;day<=30;day++) sheet.getRow(7).getCell(day+3).value=day;
+    sheet.getCell('C8').value = room.name;
+    for (const [day,value] of [[10,'Fixture Past Guest'],[11,'Fixture Past Guest'],[12,null]]) {
+      sheet.getRow(8).getCell(day+3).value = value;
+      sheet.getRow(8).getCell(day+3).fill = {type:'pattern',pattern:'solid',fgColor:{argb:'FF00B050'}};
+    }
     return new Response(await workbook.xlsx.writeBuffer());
   });
   let cookie;
@@ -93,6 +101,7 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
   const preview = await read(endpoint,{action:'preview',link});
   assert.equal(preview.added,2);
   assert.equal(preview.conflicts.length,0);
+  assert.equal(preview.pastNights,2);
   assert.deepEqual((await read(availability)).blocked,[]);
   assert.equal((await send(endpoint,{action:'connect',link,previewToken:'old-preview'})).status,409);
   assert.equal((await read(endpoint,{action:'connect',link,previewToken:preview.previewToken})).added,2);
@@ -111,7 +120,9 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
   assert.equal(synced.added,1);
   assert.equal(synced.removed,2);
   assert.deepEqual((await read(availability)).blocked,[{arrival:next(5),departure:next(6)},{arrival:next(8),departure:next(10)}]);
-  assert.equal((await read(cron,undefined,cronHeaders)).added,0);
+  const rerun = await read(cron,undefined,cronHeaders);
+  assert.deepEqual([rerun.added,rerun.pastNights],[0,0]);
+  assert.deepEqual(sqlite.prepare("SELECT arrival FROM imported_booking_holds WHERE arrival<'2026-12-01' ORDER BY arrival").all().map(row=>row.arrival),['2026-11-10','2026-11-11']);
   await read(endpoint,{action:'pause'});
   assert.equal((await read(cron,undefined,cronHeaders)).status,'paused');
   assert.equal((await read(availability)).blocked.length,2);

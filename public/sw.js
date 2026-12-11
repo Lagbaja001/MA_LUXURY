@@ -1,10 +1,9 @@
 // MA Luxury service worker: makes the site installable and keeps it usable on a weak connection.
 // Pages, scripts and styles always come from the network first, so a deploy shows up straight away;
 // the saved copies are used only when the network fails. API calls and receipts are never stored.
-const SHELL = 'ma-shell-v2';
+const SHELL = 'ma-shell-v3';
 const PHOTOS = 'ma-photos-v1';
-const FONTS = 'ma-fonts-v1';
-const KEEP = [SHELL, PHOTOS, FONTS];
+const KEEP = [SHELL, PHOTOS];
 const PRECACHE = ['/offline.html', '/styles.css', '/app.js', '/pricing.js', '/booking-phone.js', '/media.json', '/icons/icon-192.png'];
 const MAX_PHOTOS = 150;
 
@@ -23,7 +22,10 @@ async function networkFirst(request) {
   const cache = await caches.open(SHELL);
   try {
     const response = await fetch(request);
-    if (response.ok && !response.redirected) cache.put(request, response.clone());
+    if (response.ok && !response.redirected) {
+      const copy = response.clone();
+      cache.delete(request, {ignoreSearch: true}).then(() => cache.put(request, copy));   // only the newest ?v= of a file
+    }
     return response;
   } catch (error) {
     const saved = await cache.match(request, {ignoreSearch: true});
@@ -51,10 +53,6 @@ self.addEventListener('fetch', event => {
   const {request} = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin === 'https://fonts.googleapis.com' || url.origin === 'https://fonts.gstatic.com') {
-    event.respondWith(cacheFirst(FONTS, request));
-    return;
-  }
   if (url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/r/') || url.pathname === '/sw.js') return;
   if (request.mode === 'navigate') {

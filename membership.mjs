@@ -80,16 +80,16 @@ export async function memberRoutes(ctx) {
   const {path, get, data, user, stmt, all, json, fail, requiredText, phoneNumber, amountInKobo, guestTotals} = ctx;
   if (get && path==='/api/membership') {
     if (user.role!=='guest') fail('Guest account required.',403);
-    const rules = await membershipRules(stmt), totals = await guestTotals(user.id);
-    const joined = await stmt('SELECT n.number,j.joined_at FROM members j LEFT JOIN booking_numbers n ON n.booking=j.booking WHERE j.account=?',user.id).first();
-    const history = !joined ? [] : await all(`SELECT t.id,t.kind,t.amount_kobo,t.paid_on,b.room,n.number,p.name AS roomName FROM stay_transactions t JOIN bookings b ON b.id=t.booking
-      JOIN members j ON j.account=b.account LEFT JOIN booking_numbers n ON n.booking=b.id LEFT JOIN partner_listings p ON p.id=b.room WHERE b.account=? AND ${countedStay} ORDER BY t.paid_on DESC,t.created DESC LIMIT 100`,user.id);
-    const stay = await stmt(`SELECT COALESCE(i.guest_name,w.guest_name) AS name FROM bookings b LEFT JOIN booking_identity i ON i.booking=b.id AND i.booked_for='self'
-      LEFT JOIN walk_in_bookings w ON w.booking=b.id WHERE b.account=? AND COALESCE(i.guest_name,w.guest_name) IS NOT NULL ORDER BY b.arrival DESC LIMIT 1`,user.id).first();
-    const profile = await stmt('SELECT name,phone FROM guest_profiles WHERE account=?',user.id).first();
+    const asked = [membershipRules(stmt),guestTotals(user.id),stmt('SELECT n.number,j.joined_at FROM members j LEFT JOIN booking_numbers n ON n.booking=j.booking WHERE j.account=?',user.id).first(),
+    all(`SELECT t.id,t.kind,t.amount_kobo,t.paid_on,b.room,n.number,p.name AS roomName FROM stay_transactions t JOIN bookings b ON b.id=t.booking
+      JOIN members j ON j.account=b.account LEFT JOIN booking_numbers n ON n.booking=b.id LEFT JOIN partner_listings p ON p.id=b.room WHERE b.account=? AND ${countedStay} ORDER BY t.paid_on DESC,t.created DESC LIMIT 100`,user.id),
+    stmt(`SELECT COALESCE(i.guest_name,w.guest_name) AS name FROM bookings b LEFT JOIN booking_identity i ON i.booking=b.id AND i.booked_for='self'
+      LEFT JOIN walk_in_bookings w ON w.booking=b.id WHERE b.account=? AND COALESCE(i.guest_name,w.guest_name) IS NOT NULL ORDER BY b.arrival DESC LIMIT 1`,user.id).first(),
+    stmt('SELECT name,phone FROM guest_profiles WHERE account=?',user.id).first(),
     // Not a member yet: the first booking in the account that lets them join, if there is one.
-    const first = joined ? null : await stmt(`SELECT n.number FROM bookings b JOIN booking_numbers n ON n.booking=b.id
-      WHERE b.account=? AND b.status IN ('confirmed','checked_in','checked_out') ORDER BY b.arrival LIMIT 1`,user.id).first();
+    stmt(`SELECT n.number FROM bookings b JOIN booking_numbers n ON n.booking=b.id
+      WHERE b.account=? AND b.status IN ('confirmed','checked_in','checked_out') ORDER BY b.arrival LIMIT 1`,user.id).first()];
+    const [rules,totals,joined,history,stay,profile,first] = await Promise.all(asked);
     return json({member:Boolean(joined), ...(joined ? {joined_at:joined.joined_at,joined_with:joined.number,...membership(totals.member_kobo,rules)} : {can_join_with:first?.number ?? null}),
       levels:memberLevels(rules), points_per_1000:rules.points_per_1000,
       profile:{name:profile?.name ?? stay?.name ?? '',phone:profile?.phone ?? null},

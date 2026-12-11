@@ -9,6 +9,8 @@ import {bookingNumber, numberInsert, withNumbers} from './membership.mjs';
 // address that can't exist (.invalid is reserved), which is never shown or written to.
 const noEmailDomain = '@walk-in.invalid';
 export const hasEmail = email => Boolean(email) && !email.endsWith(noEmailDomain);
+/** Runs these database reads side by side: each trip to the database takes time, so waiting in turn adds up. */
+export const together = async parts => Object.fromEntries(await Promise.all(Object.entries(parts).map(async ([key,part])=>[key,await part])));
 export const shownEmail = row => hasEmail(row.email) ? row : {...row, email:''};
 
 const earliestArrival = day => shiftDate(day,-14);   // a stay can be typed in up to two weeks late
@@ -59,17 +61,19 @@ export async function frontDesk(ctx) {
     if (!runsDesk(user)) fail('Owner or manager access required.',403);
     const day = today(), earliest = earliestArrival(day);
     if (get) {
-      const holds = await all(`SELECT r.id,r.room,r.arrival,r.departure,r.status,COALESCE(i.guest_name,w.guest_name,h.guest_name) AS guest
+      const held = all(`SELECT r.id,r.room,r.arrival,r.departure,r.status,COALESCE(i.guest_name,w.guest_name,h.guest_name) AS guest
         FROM calendar_reservations r LEFT JOIN booking_identity i ON i.booking=r.id LEFT JOIN walk_in_bookings w ON w.booking=r.id
         LEFT JOIN imported_booking_holds h ON h.id=r.id
         WHERE r.${occupying} AND r.departure>=? ORDER BY r.arrival`,earliest);
-      const apartments = [...rooms,...await operationalRooms()].filter(room=>!room.retired);
-      const recent = await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,w.guest_name,w.phone,w.guest_count,w.note,w.created,
+      const partnerRooms = operationalRooms();
+      const latest = all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,w.guest_name,w.phone,w.guest_count,w.note,w.created,
           a.email,s.email AS recorded_by,n.number,q.total_kobo AS quoted_kobo,q.priced_through,
           COALESCE((SELECT SUM(CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
         FROM walk_in_bookings w JOIN bookings b ON b.id=w.booking JOIN accounts a ON a.id=b.account JOIN accounts s ON s.id=w.recorded_by
         LEFT JOIN booking_prices q ON q.booking=b.id LEFT JOIN booking_numbers n ON n.booking=b.id
         WHERE b.status IN ('confirmed','checked_in') OR b.departure>=? ORDER BY w.created DESC LIMIT 60`,shiftDate(day,-7));
+      const [holds,partners,recent] = await Promise.all([held,partnerRooms,latest]);
+      const apartments = [...rooms,...partners].filter(room=>!room.retired);
       return json({today:day, earliest, recent:(await withNumbers(stmt,recent)).map(shownEmail), holds:apartments.flatMap(room=>{
         const ids = conflictingRooms(room);
         return holds.filter(hold=>ids.includes(hold.room)).map(hold=>({
@@ -201,13 +205,15 @@ export async function frontDesk(ctx) {
         FROM log_book l JOIN accounts a ON a.id=l.account LEFT JOIN partner_listings p ON p.id=l.room
         LEFT JOIN booking_identity i ON i.booking=l.booking LEFT JOIN walk_in_bookings w ON w.booking=l.booking`;
       // Read separately, so many automatic entries never push out what people wrote.
-      const written = await all(`${select} WHERE l.kind<>'activity'${everything ? '' : ' AND l.account=?'} ORDER BY l.created DESC LIMIT 300`,...(everything ? [] : [user.id]));
-      const actions = everything ? await all(`${select} WHERE l.kind='activity' ORDER BY l.created DESC LIMIT 400`) : [];
-      return json({entries:[...written,...actions].sort((a,b)=>a.created<b.created ? 1 : -1).map(shownEmail), everything, today:today(), partnerRooms:await operationalRooms(),
-        stays:everything ? (await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,COALESCE(i.guest_name,w.guest_name) AS guest FROM bookings b
+      const written = all(`${select} WHERE l.kind<>'activity'${everything ? '' : ' AND l.account=?'} ORDER BY l.created DESC LIMIT 300`,...(everything ? [] : [user.id]));
+      const actions = everything ? all(`${select} WHERE l.kind='activity' ORDER BY l.created DESC LIMIT 400`) : [];
+      const staying = everything ? all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,COALESCE(i.guest_name,w.guest_name) AS guest FROM bookings b
           LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
-          WHERE b.arrival<=? AND (b.status='checked_in' OR (b.status='checked_out' AND b.departure>=?)) ORDER BY b.arrival DESC`,today(),shiftDate(today(),-7)))
-          .map(stay=>({...stay,rooms:rooms.filter(room=>(rooms.find(r=>r.id===stay.room)?.resources ?? []).some(part=>room.resources.includes(part))).map(room=>room.id).concat(stay.room)})) : []});
+          WHERE b.arrival<=? AND (b.status='checked_in' OR (b.status='checked_out' AND b.departure>=?)) ORDER BY b.arrival DESC`,today(),shiftDate(today(),-7)) : [];
+      const read = await together({written,actions,staying,partnerRooms:operationalRooms()});
+      return json({entries:[...read.written,...read.actions].sort((a,b)=>a.created<b.created ? 1 : -1).map(shownEmail), everything, today:today(), partnerRooms:read.partnerRooms,
+        stays:read.staying
+          .map(stay=>({...stay,rooms:rooms.filter(room=>(rooms.find(r=>r.id===stay.room)?.resources ?? []).some(part=>room.resources.includes(part))).map(room=>room.id).concat(stay.room)}))});
     }
     if (!['note','incident','emergency'].includes(data.kind)) fail('Choose what kind of entry this is.');
     const details = requiredText(data.details,'what happened, in a note',2000);
@@ -228,15 +234,15 @@ export async function frontDesk(ctx) {
     if (!['owner','staff'].includes(user.role)) fail('Staff access required.',403);
     if (get && user.role==='owner') {
       const start = shiftDate(today(),-13);
-      return json({today:today(), times:await workTimes(stmt), shifts:await all(`SELECT s.id,s.started_at,s.ended_at,s.note,a.email,a.staff_role
-        FROM staff_shifts s JOIN accounts a ON a.id=s.staff WHERE s.ended_at IS NULL OR s.started_at>=? ORDER BY s.started_at DESC`,start)});
+      return json(await together({today:today(), times:workTimes(stmt), shifts:all(`SELECT s.id,s.started_at,s.ended_at,s.note,a.email,a.staff_role
+        FROM staff_shifts s JOIN accounts a ON a.id=s.staff WHERE s.ended_at IS NULL OR s.started_at>=? ORDER BY s.started_at DESC`,start)}));
     }
     if (user.role!=='staff') fail('Staff access required.',403);
-    if (get) return json({
-      times:await workTimes(stmt),
-      open:await stmt('SELECT id,started_at FROM staff_shifts WHERE staff=? AND ended_at IS NULL',user.id).first(),
-      shifts:await all('SELECT id,started_at,ended_at,note FROM staff_shifts WHERE staff=? AND ended_at IS NOT NULL ORDER BY started_at DESC LIMIT 14',user.id)
-    });
+    if (get) return json(await together({
+      times:workTimes(stmt),
+      open:stmt('SELECT id,started_at FROM staff_shifts WHERE staff=? AND ended_at IS NULL',user.id).first(),
+      shifts:all('SELECT id,started_at,ended_at,note FROM staff_shifts WHERE staff=? AND ended_at IS NOT NULL ORDER BY started_at DESC LIMIT 14',user.id)
+    }));
     if (data.action==='start') {
       const result = await stmt(`INSERT INTO staff_shifts (id,staff,started_at) SELECT ?,?,?
         WHERE NOT EXISTS (SELECT 1 FROM staff_shifts WHERE staff=? AND ended_at IS NULL)`,crypto.randomUUID(),user.id,now(),user.id).run();

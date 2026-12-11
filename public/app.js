@@ -11,7 +11,11 @@ const roomFor = id => rooms.find(room => room.id === id) ?? legacyRooms.find(roo
 const roomName = id => id==='property-surroundings' ? 'Property surroundings' : roomFor(id)?.name ?? id;
 const typeLabel = id => apartmentTypes.find(type => type.id === id)?.label ?? id;
 async function api(path,data) {
-  const result = await fetch('/api/'+path, data === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  // page.html may have asked for this already. Each early answer is used once, so a refresh always asks again.
+  const early = data===undefined && window.early?.[path];
+  if (early) delete window.early[path];
+  else if (data!==undefined) window.early = {};
+  const result = await (early || fetch('/api/'+path, data === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}));
   const body = await result.json();
   if (!result.ok) throw Object.assign(new Error(body.error),{blocked:body.blocked});
   return body;
@@ -2568,28 +2572,30 @@ async function occupancyReport() {
     <tbody>${body.map(row=>tableRow(heads,row)).join('')}</tbody><tfoot>${tableRow(heads,total)}</tfoot></table></div>`;
   const tableRow = (heads,[name,...cells]) => `<tr><th scope="row">${name}</th>${cells.map((cell,index)=>`<td data-label="${heads[index+1]}">${esc(cell)}</td>`).join('')}</tr>`;
   let picked = data.months.some(entry=>entry.month===params.get('month')) ? params.get('month') : '';
-  const monthRow = entry => ({bookings:sum(Object.values(entry.starts)),nights:sum(Object.values(entry.rooms)),money:sum(Object.values(entry.money)),
-    share:entry.capacity ? Math.round(entry.used/entry.capacity*100) : 0});
-  const months = data.months.map(entry=>({...monthRow(entry),month:entry.month}));
+  const percent = (nights,outOf) => `${outOf ? Math.round(nights/outOf*100) : 0}%`;
+  const thisMonth = today.slice(0,7);
+  const months = data.months.map(entry=>({...entry,nights:sum(Object.values(entry.rooms)),earned:sum(Object.values(entry.money))}));
+  const overall = entries => percent(sum(entries.map(entry=>entry.used)),sum(entries.map(entry=>entry.capacity)));
   main.innerHTML = ownerShell('Occupancy',`
     <section class="panel">${panelHead('By apartment',`<label class="month-pick"><span class="visually-hidden">Show</span><select id="occupancy-month"><option value="">${since}</option>${
-      [...data.months].reverse().map(({month})=>`<option value="${month}" ${month===picked?'selected':''}>${monthOf(month)}</option>`).join('')}</select></label>`)}
-      <div id="by-apartment"></div></section>
+      [...months].reverse().map(({month})=>`<option value="${month}" ${month===picked?'selected':''}>${monthOf(month)}</option>`).join('')}</select></label>`)}
+      <div id="by-apartment" class="by-apartment"></div></section>
     <section class="panel">${panelHead('By month')}
-      ${table('Bookings and money by month',['Month','Bookings','Nights','How full','Money received'],
-        months.map(row=>[monthOf(row.month)+(row.month>=today.slice(0,7) ? ' <small class="muted">so far</small>' : ''),row.bookings,row.nights,row.share+'%',naira(row.money)]),
-        ['All months',sum(months.map(row=>row.bookings)),sum(months.map(row=>row.nights)),'–',naira(sum(months.map(row=>row.money)))])}</section>
+      ${table('Nights and money by month',['Month','Days','Nights','Percentage','Money'],
+        months.map(entry=>[monthOf(entry.month)+(entry.month===thisMonth ? ' <small class="muted">so far</small>' : ''),entry.days,entry.nights,overall([entry]),naira(entry.earned)]),
+        ['All months',sum(months.map(entry=>entry.days)),sum(months.map(entry=>entry.nights)),overall(months),naira(sum(months.map(entry=>entry.earned)))])}</section>
     <section class="panel">${panelHead('Where bookings come from')}<div id="by-source"></div></section>
-    <p class="muted occupancy-note">Money counts in the month it was paid, less refunds. Caution fees are not included. Bookings from the booking sheet show no money unless the payment is recorded here.${data.partners ? ' Partner apartments are not included.' : ''}</p>`,
-    {detail:'What each apartment has brought in, and how many nights were booked.'});
+    <p class="muted occupancy-note">Money is the fee for a night × the nights stayed. If a guest agreed another price, that price is used. Percentage is the nights stayed out of all the days in the month. The percentage for all apartments counts a Max as two, because it uses the two-bedroom apartment and the studio. Caution fees are not included.${data.partners ? ' Partner apartments are not included.' : ''}</p>`,
+    {detail:'What each apartment has brought in, and how many nights guests stayed.'});
   wireLogout();
   const draw = () => {
     const entries = data.months.filter(entry=>!picked || entry.month===picked);
     const [bookings,nights,money] = ['starts','rooms','money'].map(field=>add(entries,field));
     const all = count => sum(list.map(room=>count(room.id)));
-    document.getElementById('by-apartment').innerHTML = table('Bookings and money by apartment',['Apartment','Bookings','Nights','Money received'],
-      [...list].sort((a,b)=>money(b.id)-money(a.id) || nights(b.id)-nights(a.id)).map(room=>[esc(room.name),bookings(room.id),nights(room.id),naira(money(room.id))]),
-      ['All apartments',all(bookings),all(nights),naira(all(money))]);
+    const days = sum(entries.map(entry=>entry.days));
+    document.getElementById('by-apartment').innerHTML = table('Nights and money by apartment',['Apartment','Bookings','Nights','Percentage','Money'],
+      [...list].sort((a,b)=>money(b.id)-money(a.id) || nights(b.id)-nights(a.id)).map(room=>[esc(room.name),bookings(room.id),nights(room.id),percent(nights(room.id),days),naira(money(room.id))]),
+      ['All apartments',all(bookings),all(nights),overall(entries),naira(all(money))]);
     const source = (key,field) => sum(entries.map(entry=>entry.sources[key]?.[field] ?? 0));
     const keys = Object.keys(bookingSources);
     document.getElementById('by-source').innerHTML = table('Bookings by source',['Source','Bookings','Nights'],
@@ -2759,7 +2765,7 @@ function workbookImportPanel() {
 }
 
 const workbookStatus = {occupied:'Occupied',paid:'Paid future booking',clean:'Clean and ready',unclean:'Unclean'};
-const workbookResult = {ready:'Ready to publish',conflict:'Conflict',past:'Past stay','already added':'Already imported'};
+const workbookResult = {ready:'Ready to publish',conflict:'Conflict',past:'Past stay',history:'Past stay, ready to add','already added':'Already imported'};
 const workbookDates = (arrival,departure) => `${dateLabel.format(new Date(arrival))} to ${dateLabel.format(new Date(departure))}`;
 
 function bookingSheetPanel(settings) {
@@ -2798,7 +2804,7 @@ function wireBookingSheet() {
     if (attempt!==revision) return;
     const blocked = result.conflicts.length || result.issues.length;
     preview.innerHTML = `<h3>Calendar preview</h3>
-      <p class="muted">${plural(result.added,'night')} to block · ${plural(result.removed,'sheet-managed night')} to reopen</p>
+      <p class="muted">${plural(result.added,'night')} to block · ${plural(result.removed,'sheet-managed night')} to reopen${result.pastNights ? ` · ${plural(result.pastNights,'past night')} to add to Occupancy` : ''}</p>
       ${result.months.map(month=>`<details class="workbook-notes"><summary>${esc(month.month)} · ${plural(month.bookings.length,'booking')}</summary>
         <ul>${month.bookings.map(stay=>`<li>${esc(stay.name)} · ${esc(stay.guest)} · ${esc(workbookDates(stay.arrival,stay.departure))}</li>`).join('')}</ul>
         ${month.missingDays.length ? `<p class="muted">Dates outside the sheet stay as they are. Missing day columns: ${month.missingDays.join(', ')}.</p>` : ''}
@@ -2835,7 +2841,7 @@ function wireBookingSheet() {
       try {
         const result = await api('booking-sheet-sync',{action});
         await ownerBookings(action==='sync' && result.status!=='paused'
-          ? `Sheet synced. ${plural(result.added,'night')} blocked and ${plural(result.removed,'night')} released.`
+          ? `Sheet synced. ${plural(result.added,'night')} blocked and ${plural(result.removed,'night')} released.${result.pastNights ? ` ${plural(result.pastNights,'past night')} added to Occupancy.` : ''}`
           : 'Nightly sync is paused. Published calendar dates are still in place.');
       } catch (error) {
         status.setAttribute('data-error','');
@@ -2852,7 +2858,8 @@ function renderWorkbookPreview(data) {
   const ready = count('ready');
   const conflicts = count('conflict');
   return `<h3>Import preview</h3>
-    <p class="muted">${plural(ready,'booking')} ready to publish · ${plural(conflicts,'conflict')} · ${count('already added')} already imported · ${plural(count('past'),'past booking')}</p>
+    <p class="muted">${plural(ready,'booking')} ready to publish · ${plural(conflicts,'conflict')} · ${count('already added')} already imported · ${plural(count('past')+count('history'),'past booking')}</p>
+    ${data.pastNights ? `<p class="muted">${plural(data.pastNights,'past night')} since 1 November 2026 will be added to Occupancy.</p>` : ''}
     ${missingDays.length ? `<p class="workbook-warning">Missing day columns: ${missingDays.join(', ')}. This upload won’t change those dates.</p>` : ''}
     ${issues.length ? `<details class="workbook-notes"><summary>${plural(issues.length,'cell')} to review</summary>
       <p class="muted">These cells need a guest name and a recognised booking colour before they can be imported.</p>
@@ -2872,8 +2879,8 @@ function renderWorkbookPreview(data) {
       <p class="muted">Cleaning colours are shown here for reference. They do not change guest availability.</p>
       <ul>${readiness.map(item=>`<li>${esc(item.room)} · ${esc(rateDay(item.night))} · <span class="workbook-status" data-color="${esc(item.status)}">${esc(workbookStatus[item.status])}</span></li>`).join('')}</ul>
     </details>` : ''}
-    ${ready ? `<p class="muted">Publishing adds the ready bookings only. Existing bookings and calendar blocks stay in place.</p>
-      <button type="button" id="publish-workbook">Publish ${plural(ready,'booking')}</button>` : ''}
+    ${ready || data.pastNights ? `<p class="muted">Publishing adds the ready bookings only. Existing bookings and calendar blocks stay in place.</p>
+      <button type="button" id="publish-workbook">${ready ? `Publish ${plural(ready,'booking')}` : `Add ${plural(data.pastNights,'past night')}`}</button>` : ''}
     <p class="notice" id="workbook-result" role="status" aria-live="polite"></p>`;
 }
 
@@ -2915,7 +2922,7 @@ function wireWorkbookImport() {
       notice.textContent = 'Publishing bookings…';
       try {
         const result = await upload(workbook,month,data.token);
-        await ownerBookings(`${plural(result.published,'booking')} published to the guest calendar.`);
+        await ownerBookings([result.published || !result.pastNights ? `${plural(result.published,'booking')} published to the guest calendar.` : '',result.pastNights ? `${plural(result.pastNights,'past night')} added to Occupancy.` : ''].filter(Boolean).join(' '));
       } catch (error) {
         notice.setAttribute('data-error','');
         notice.textContent = error.message;
@@ -3580,10 +3587,12 @@ async function finance(feedback='') {
 
 async function init() {
   const [catalogData,session,media] = await Promise.all([api('rooms'),api('session'),
-    fetch('/media.json').then(response=>response.ok ? response.json() : {}).catch(()=>({}))]);
+    (window.early?.media ?? fetch('/media.json')).then(response=>response.ok ? response.json() : {}).catch(()=>({}))]);
   mediaInfo = media;
   ({apartmentTypes,rooms,legacyRooms,today}=catalogData);
   ({user}=session);
+  try { if (user && user.role!=='guest') localStorage.setItem('team','1'); else localStorage.removeItem('team'); } catch { /* storage is off */ }
+  if (!user) for (const name of Object.keys(window.early ?? {})) api(name).catch(()=>{});   // signed out since: close what page.html asked for
   const accountLink=document.getElementById('account-link');
   if (path==='/stays' || path.startsWith('/apartment/')) document.getElementById('apartments-link')?.setAttribute('aria-current','page');
   const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/new-booking':'New booking','/staff/new-booking':'New booking','/owner/log':'Log book','/staff/log':'Log book','/owner/prices':'Prices','/owner/occupancy':'Occupancy','/owner/requests':'Requests','/staff/requests':'Requests','/staff/rooms':'Rooms','/owner/blocked':'Blocked guests','/confirm':'Confirm your email','/owner/finance':'Finances',

@@ -1,6 +1,7 @@
 // Running the property: prices and offers, blocked guests, guest requests, room status, work times and occupancy.
-import {shiftDate} from './pricing.js';
-import {canRunDesk, record, recordBooking} from './front-desk.mjs';
+import {nightlyRate, shiftDate} from './pricing.js';
+import {recordsFrom} from './booking-history.mjs';
+import {canRunDesk, record, recordBooking, together} from './front-desk.mjs';
 
 const rows = async statement => (await statement.all()).results;
 const clean = value => String(value ?? '').trim().replace(/\s+/g,' ').toLowerCase();
@@ -35,31 +36,40 @@ const matchBlocked = (list,{name,phone,email}) => {
 };
 export const findBlocked = async (stmt,guest) => matchBlocked(await blockedList(stmt),guest);
 export async function flagBlocked(stmt, bookings) {
-  const list = await blockedList(stmt);
-  return list.length ? bookings.map(b=>b.status==='blocked' ? b : {...b,blocked:matchBlocked(list,{name:b.guest_name,phone:b.phone ?? b.whatsapp,email:b.email})}) : bookings;
+  const [list,found] = await Promise.all([blockedList(stmt),bookings]);
+  return list.length ? found.map(b=>b.status==='blocked' ? b : {...b,blocked:matchBlocked(list,{name:b.guest_name,phone:b.phone ?? b.whatsapp,email:b.email})}) : found;
 }
 
 /* ── Occupancy ── */
-/** The owner's records on the site start here. Nothing earlier is counted. */
-export const recordsFrom = '2026-11-01';
+/** What each night of a stay brings in: the price agreed for the booking shared over its nights, or the website's price for that night. */
+export function nightFees(stay, room) {
+  const fees = new Map();
+  for (let night = stay.arrival; night<stay.departure; night = shiftDate(night,1)) fees.set(night,nightlyRate(room,night)?.rateKobo ?? 0);
+  const usual = [...fees.values()].reduce((sum,fee)=>sum+fee,0);
+  if (stay.total_kobo && usual) for (const [night,fee] of fees) fees.set(night,stay.total_kobo*fee/usual);
+  return fees;
+}
 /** Nights used in each month. A Max apartment uses two units, its two-bedroom apartment and its studio. */
 export function occupancy(stays, rooms, from, to) {
+  const roomOf = new Map(rooms.map(room=>[room.id,room]));
   const unitsOf = new Map(rooms.map(room=>[room.id,room.resources]));
   const units = new Set(rooms.flatMap(room=>room.resources)).size;
   const months = new Map();
   const month = key => {
-    if (!months.has(key)) months.set(key,{month:key,used:new Set(),rooms:{},starts:{},sources:{}});
+    if (!months.has(key)) months.set(key,{month:key,used:new Set(),rooms:{},starts:{},money:{},sources:{}});
     return months.get(key);
   };
   for (let day = from; day<to; day = shiftDate(day,1)) month(day.slice(0,7));
   const sheet = new Map();   // the booking sheet saves one row for each night: join them back into stays
   for (const stay of stays) {
     if (!unitsOf.has(stay.room)) continue;
+    const fees = nightFees(stay,roomOf.get(stay.room));
     for (let night = stay.arrival<from ? from : stay.arrival; night<stay.departure && night<to; night = shiftDate(night,1)) {
       const entry = month(night.slice(0,7));
       if (unitsOf.get(stay.room).some(unit=>entry.used.has(unit+night))) continue;
       for (const unit of unitsOf.get(stay.room)) entry.used.add(unit+night);
       entry.rooms[stay.room] = (entry.rooms[stay.room] ?? 0)+1;
+      entry.money[stay.room] = (entry.money[stay.room] ?? 0)+fees.get(night);
       const source = entry.sources[stay.source] ??= {bookings:0,nights:0};
       source.nights++;
     }
@@ -72,7 +82,7 @@ export function occupancy(stays, rooms, from, to) {
   }
   return [...months.values()].map(({used,...entry})=>{
     const days = new Date(Date.UTC(Number(entry.month.slice(0,4)),Number(entry.month.slice(5)),0)).getUTCDate();
-    return {...entry,days,used:used.size,capacity:units*days};
+    return {...entry,money:Object.fromEntries(Object.entries(entry.money).map(([room,kobo])=>[room,Math.round(kobo)])),days,used:used.size,capacity:units*days};
   });
 }
 
@@ -96,9 +106,9 @@ export async function operations(ctx) {
   if (path==='/api/prices') {
     ownerOnly();
     const day = today();
-    if (get) return json({today:day,
-      scheduled:await all("SELECT room,season,from_date,rate FROM room_prices WHERE season='standard' AND from_date>? ORDER BY from_date,room",day),
-      offers:await all('SELECT id,name,percent,room,from_date,to_date FROM room_offers WHERE ended_at IS NULL AND to_date>=? ORDER BY from_date',day)});
+    if (get) return json(await together({today:day,
+      scheduled:all("SELECT room,season,from_date,rate FROM room_prices WHERE season='standard' AND from_date>? ORDER BY from_date,room",day),
+      offers:all('SELECT id,name,percent,room,from_date,to_date FROM room_offers WHERE ended_at IS NULL AND to_date>=? ORDER BY from_date',day)}));
     date(data.from);
     if (data.from<day || data.from>shiftDate(day,400)) fail('Choose a start date from today to about a year ahead.');
     if (!Array.isArray(data.changes) || !data.changes.length || data.changes.length>40) fail('Change at least one price.');
@@ -177,37 +187,32 @@ export async function operations(ctx) {
   if (path==='/api/occupancy') {
     ownerOnly();
     const day = today(), shown = rooms.filter(room=>!room.unlisted);
-    const ahead = new Date(day.slice(0,7)+'-01'); ahead.setUTCMonth(ahead.getUTCMonth()+3);
-    const to = ahead.toISOString().slice(0,10);
-    // Marketplace stays are paid for elsewhere, so the owner keeps them off this page.
-    const stays = await all(`SELECT r.room,r.arrival,r.departure,h.guest_name,
+    // Only nights already stayed. Marketplace stays are paid for elsewhere, so the owner keeps them off this page.
+    const stayed = all(`SELECT r.room,r.arrival,r.departure,h.guest_name,q.total_kobo,
         CASE WHEN h.id IS NOT NULL THEN 'sheet' WHEN w.booking IS NOT NULL THEN 'walk-in' ELSE 'website' END AS source
       FROM calendar_reservations r LEFT JOIN imported_booking_holds h ON h.id=r.id LEFT JOIN walk_in_bookings w ON w.booking=r.id
+      LEFT JOIN booking_prices q ON q.booking=r.id
       WHERE (r.status IN ('confirmed','checked_in','checked_out') OR h.id IS NOT NULL) AND r.id NOT LIKE 'marketplace-%' AND r.departure>? AND r.arrival<?
-      ORDER BY r.room,r.arrival`,recordsFrom,to);
-    // Money counts in the month it was paid, the same as on Finances. Caution fees are kept in their own table.
-    const paid = await all(`SELECT b.room,substr(t.paid_on,1,7) AS month,SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END) AS kobo
-      FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE t.paid_on>=? GROUP BY b.room,month`,recordsFrom);
-    const ids = new Set(shown.map(room=>room.id));
-    const months = occupancy(stays,shown,recordsFrom,to).map(entry=>({...entry,
-      money:Object.fromEntries(paid.filter(row=>row.month===entry.month && ids.has(row.room)).map(row=>[row.room,row.kobo]))}));
-    return json({today:day,from:recordsFrom,months,partners:(await operationalRooms()).length>0});
+      ORDER BY r.room,r.arrival`,recordsFrom,day);
+    const [stays,priced,partners] = await Promise.all([stayed,withPrices(stmt,shown),operationalRooms()]);
+    return json({today:day,from:recordsFrom,months:occupancy(stays,priced,recordsFrom,day),partners:partners.length>0});
   }
 
   if (get && path==='/api/room-status') {
     deskOnly();
     const day = today();
-    const calendar = await all(`SELECT r.id,r.room,r.arrival,r.departure,r.status,h.id IS NOT NULL AS sheet,b.reason,COALESCE(i.guest_name,w.guest_name,h.guest_name) AS guest
+    const read = [all(`SELECT r.id,r.room,r.arrival,r.departure,r.status,h.id IS NOT NULL AS sheet,b.reason,COALESCE(i.guest_name,w.guest_name,h.guest_name) AS guest
       FROM calendar_reservations r LEFT JOIN bookings b ON b.id=r.id LEFT JOIN booking_identity i ON i.booking=r.id
       LEFT JOIN walk_in_bookings w ON w.booking=r.id LEFT JOIN imported_booking_holds h ON h.id=r.id
-      WHERE r.${occupying} AND (r.departure>=? OR r.status='checked_in') ORDER BY r.arrival`,day);
+      WHERE r.${occupying} AND (r.departure>=? OR r.status='checked_in') ORDER BY r.arrival`,day),
     // The last checkout in each apartment still needs a clean, unless someone has stayed there since.
-    const cleaning = await all(`SELECT t.booking,b.room,b.departure,c.id AS assignment,c.status,c.outcome,a.email AS staff,d.status AS report
+    all(`SELECT t.booking,b.room,b.departure,c.id AS assignment,c.status,c.outcome,a.email AS staff,d.status AS report
       FROM checkout_cleaning t JOIN bookings b ON b.id=t.booking LEFT JOIN cleaning_assignments c ON c.turnover=t.booking AND c.status<>'cancelled'
       LEFT JOIN accounts a ON a.id=c.staff LEFT JOIN reports d ON d.id=c.damage_report
-      WHERE t.ready_at IS NULL AND COALESCE(c.outcome,'')<>'ready' ORDER BY b.departure DESC`);
-    const later = await all("SELECT room,arrival FROM bookings WHERE status IN ('checked_in','checked_out')");
-    const list = [...rooms.filter(room=>!room.unlisted),...await operationalRooms()];
+      WHERE t.ready_at IS NULL AND COALESCE(c.outcome,'')<>'ready' ORDER BY b.departure DESC`),
+    all("SELECT room,arrival FROM bookings WHERE status IN ('checked_in','checked_out')"),operationalRooms()];
+    const [calendar,cleaning,later,partners] = await Promise.all(read);
+    const list = [...rooms.filter(room=>!room.unlisted),...partners];
     return json({today:day,rooms:list.map(room=>{
       const linked = conflictingRooms(room);
       const rowsHere = calendar.filter(row=>linked.includes(row.room));
@@ -247,12 +252,12 @@ export async function operations(ctx) {
     if (get && user.role==='guest') return json({kinds:requestKinds,requests:(await all(select+" WHERE b.account=? ORDER BY q.created DESC LIMIT 30",user.id))
       .map(({staffEmail,staff,...row})=>({...row,given:Boolean(staff)}))});
     if (get && !canRunDesk(user)) return json({requests:await all(select+" WHERE q.staff=? AND q.status='open' ORDER BY q.created",user.id)});
-    if (get) return json({kinds:requestKinds,
-      requests:[...await all(select+" WHERE q.status='open' ORDER BY q.created"),...await all(select+" WHERE q.status<>'open' ORDER BY q.closed_at DESC LIMIT 60")],
-      staff:await all("SELECT id,email,staff_role AS role FROM accounts WHERE role='staff' AND password<>'' AND password NOT LIKE 'invite:%' AND paused_at IS NULL ORDER BY email"),
-      stays:await all(`SELECT b.id,b.room,p.name AS roomName,COALESCE(i.guest_name,w.guest_name) AS guest FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room
+    if (get) return json(await together({kinds:requestKinds,
+      requests:Promise.all([all(select+" WHERE q.status='open' ORDER BY q.created"),all(select+" WHERE q.status<>'open' ORDER BY q.closed_at DESC LIMIT 60")]).then(lists=>lists.flat()),
+      staff:all("SELECT id,email,staff_role AS role FROM accounts WHERE role='staff' AND password<>'' AND password NOT LIKE 'invite:%' AND paused_at IS NULL ORDER BY email"),
+      stays:all(`SELECT b.id,b.room,p.name AS roomName,COALESCE(i.guest_name,w.guest_name) AS guest FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room
         LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
-        WHERE b.status IN ('confirmed','checked_in') AND b.arrival<=? AND b.departure>=? ORDER BY b.arrival`,today(),today())});
+        WHERE b.status IN ('confirmed','checked_in') AND b.arrival<=? AND b.departure>=? ORDER BY b.arrival`,today(),today())}));
     if (user.role!=='guest') deskOnly();
     if (!requestKinds.includes(data.kind)) fail('Choose what is needed.');
     const details = String(data.details ?? '').trim();

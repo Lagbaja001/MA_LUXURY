@@ -1,4 +1,4 @@
-import {maxWorkbookBytes,readLinkedBookingWorkbook} from './booking-workbook.mjs';
+import {maxWorkbookBytes} from './booking-history.mjs';
 import {shiftDate} from './pricing.js';
 
 const excelFormat = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -86,6 +86,7 @@ export async function googleBookingMonths(id, account, year, current, rooms) {
     if (['AbortError','TimeoutError','TypeError'].includes(error.name)) throw new Error('Google Sheets could not be read. Try again shortly.');
     throw error;
   }
+  const {readLinkedBookingWorkbook} = await import('./booking-workbook.mjs');   // slow to load, so only when a sheet is read
   return readLinkedBookingWorkbook(bytes,year,current,rooms);
 }
 

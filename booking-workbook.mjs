@@ -1,8 +1,10 @@
 import ExcelJS from 'exceljs';
 import yauzl from 'yauzl';
 import {shiftDate} from './pricing.js';
+import {maxWorkbookBytes, recordMonths} from './booking-history.mjs';
 
-export const maxWorkbookBytes = 2 * 1024 * 1024;
+export {maxWorkbookBytes};
+
 const maxExpandedBytes = 12 * 1024 * 1024;
 const monthNames = ['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'];
 const colorCodes = {
@@ -67,10 +69,18 @@ async function openBookingWorkbook(bytes) {
   return {sheet,theme};
 }
 
-export async function readBookingWorkbook(bytes, month, rooms) {
+// Stays in the months since the records began. An old month that can't be read is left out: it must not stop today's bookings.
+function staysOnRecord(sheet, theme, year, current, rooms) {
+  return recordMonths(current).flatMap(month=>{
+    try { return parseBookingMonth(sheet,theme,month,rooms,month.slice(0,4)===year).bookings; }
+    catch { return []; }
+  });
+}
+
+export async function readBookingWorkbook(bytes, month, rooms, current) {
   const {sheet,theme} = await openBookingWorkbook(bytes);
   const {coverage,...parsed} = parseBookingMonth(sheet,theme,month,rooms,true);
-  return parsed;
+  return {parsed,onRecord:staysOnRecord(sheet,theme,month.slice(0,4),current,rooms)};
 }
 
 export async function readLinkedBookingWorkbook(bytes, year, current, rooms) {
@@ -84,10 +94,10 @@ export async function readLinkedBookingWorkbook(bytes, year, current, rooms) {
     if (name>=current.slice(0,7)) months.add(name);
   });
   if (!months.size) throw new Error('No current or upcoming month was found. Add its month and year to the Booking Record heading.');
-  return [...months].sort().map(month=>({
+  return {onRecord:staysOnRecord(sheet,theme,year,current,rooms), months:[...months].sort().map(month=>({
     month,
     ...parseBookingMonth(sheet,theme,month,rooms,month.slice(0,4)===year)
-  }));
+  }))};
 }
 
 function parseBookingMonth(sheet, theme, month, rooms, includeUndated) {
