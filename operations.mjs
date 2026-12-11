@@ -40,13 +40,15 @@ export async function flagBlocked(stmt, bookings) {
 }
 
 /* ── Occupancy ── */
+/** The owner's records on the site start here. Nothing earlier is counted. */
+export const recordsFrom = '2026-11-01';
 /** Nights used in each month. A Max apartment uses two units, its two-bedroom apartment and its studio. */
 export function occupancy(stays, rooms, from, to) {
   const unitsOf = new Map(rooms.map(room=>[room.id,room.resources]));
   const units = new Set(rooms.flatMap(room=>room.resources)).size;
   const months = new Map();
   const month = key => {
-    if (!months.has(key)) months.set(key,{month:key,used:new Set(),rooms:{},sources:{}});
+    if (!months.has(key)) months.set(key,{month:key,used:new Set(),rooms:{},starts:{},sources:{}});
     return months.get(key);
   };
   for (let day = from; day<to; day = shiftDate(day,1)) month(day.slice(0,7));
@@ -63,7 +65,10 @@ export function occupancy(stays, rooms, from, to) {
     }
     const joined = stay.source==='sheet' && sheet.get(stay.room+'|'+clean(stay.guest_name))===stay.arrival;
     if (stay.source==='sheet') sheet.set(stay.room+'|'+clean(stay.guest_name),stay.departure);
-    if (!joined && stay.arrival>=from && stay.arrival<to) (month(stay.arrival.slice(0,7)).sources[stay.source] ??= {bookings:0,nights:0}).bookings++;
+    if (joined || stay.arrival<from || stay.arrival>=to) continue;
+    const entry = month(stay.arrival.slice(0,7));
+    (entry.sources[stay.source] ??= {bookings:0,nights:0}).bookings++;
+    entry.starts[stay.room] = (entry.starts[stay.room] ?? 0)+1;
   }
   return [...months.values()].map(({used,...entry})=>{
     const days = new Date(Date.UTC(Number(entry.month.slice(0,4)),Number(entry.month.slice(5)),0)).getUTCDate();
@@ -172,17 +177,21 @@ export async function operations(ctx) {
   if (path==='/api/occupancy') {
     ownerOnly();
     const day = today(), shown = rooms.filter(room=>!room.unlisted);
-    const firstOf = (value,offset) => { const d = new Date(value.slice(0,7)+'-01'); d.setUTCMonth(d.getUTCMonth()+offset); return d.toISOString().slice(0,10); };
-    const earliest = firstOf(day,-11), to = firstOf(day,3);
+    const ahead = new Date(day.slice(0,7)+'-01'); ahead.setUTCMonth(ahead.getUTCMonth()+3);
+    const to = ahead.toISOString().slice(0,10);
+    // Marketplace stays are paid for elsewhere, so the owner keeps them off this page.
     const stays = await all(`SELECT r.room,r.arrival,r.departure,h.guest_name,
-        CASE WHEN h.id IS NOT NULL THEN 'sheet' WHEN r.id LIKE 'marketplace-%' THEN 'make-it-sell' WHEN w.booking IS NOT NULL THEN 'walk-in' ELSE 'website' END AS source
+        CASE WHEN h.id IS NOT NULL THEN 'sheet' WHEN w.booking IS NOT NULL THEN 'walk-in' ELSE 'website' END AS source
       FROM calendar_reservations r LEFT JOIN imported_booking_holds h ON h.id=r.id LEFT JOIN walk_in_bookings w ON w.booking=r.id
-      WHERE (r.status IN ('confirmed','checked_in','checked_out') OR h.id IS NOT NULL) AND r.departure>? AND r.arrival<?
-      ORDER BY r.room,r.arrival`,earliest,to);
+      WHERE (r.status IN ('confirmed','checked_in','checked_out') OR h.id IS NOT NULL) AND r.id NOT LIKE 'marketplace-%' AND r.departure>? AND r.arrival<?
+      ORDER BY r.room,r.arrival`,recordsFrom,to);
+    // Money counts in the month it was paid, the same as on Finances. Caution fees are kept in their own table.
+    const paid = await all(`SELECT b.room,substr(t.paid_on,1,7) AS month,SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END) AS kobo
+      FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE t.paid_on>=? GROUP BY b.room,month`,recordsFrom);
     const ids = new Set(shown.map(room=>room.id));
-    const first = stays.filter(stay=>ids.has(stay.room)).reduce((min,stay)=>stay.arrival<min ? stay.arrival : min,day);
-    const from = first<earliest ? earliest : firstOf(first,0);
-    return json({today:day,months:occupancy(stays,shown,from,to),partners:(await operationalRooms()).length>0});
+    const months = occupancy(stays,shown,recordsFrom,to).map(entry=>({...entry,
+      money:Object.fromEntries(paid.filter(row=>row.month===entry.month && ids.has(row.room)).map(row=>[row.room,row.kobo]))}));
+    return json({today:day,from:recordsFrom,months,partners:(await operationalRooms()).length>0});
   }
 
   if (get && path==='/api/room-status') {

@@ -1835,28 +1835,25 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .offer-side { display: grid; justify-items: end; gap: 8px; flex: none; }
 
 /* ── Occupancy ──────────────────────────────────────────────── */
-.month-chart { position: relative; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); padding: 22px 0 0 40px; max-width: calc(40px + var(--n) * 104px); }
-.month-grid { position: absolute; inset: 22px 0 auto 0; height: 180px; pointer-events: none; }
-.month-grid span { position: absolute; left: 40px; right: 0; bottom: calc(var(--at) * 1%); border-top: 1px solid var(--line); }
-.month-grid small { position: absolute; left: -40px; top: -.75em; width: 32px; text-align: right; font-size: .74rem; font-variant-numeric: tabular-nums; }
-button.month-bar { display: grid; justify-items: center; align-content: start; gap: 8px; min-height: 0; padding: 0 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); }
-button.month-bar:active:not(:disabled) { transform: none; }
-.month-slot { position: relative; display: flex; align-items: flex-end; justify-content: center; width: 100%; height: 180px; }
-.month-fill { position: relative; width: 24px; height: max(2px, calc(var(--v) * 1%)); border-radius: 4px 4px 0 0; background: var(--accent-tint); transition: background-color 150ms ease; }
-.month-fill b { position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -3px); color: var(--ink); font-size: .84rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-.month-bar[aria-pressed="true"] .month-fill { background: var(--accent); }
-.month-name { display: grid; color: var(--muted); font-size: .84rem; font-weight: 600; line-height: 1.25; }
-.month-name small { font-size: .74rem; font-weight: 500; }
-.month-bar[aria-pressed="true"] .month-name { color: var(--ink); font-weight: 750; }
-.month-title { margin: 26px 0 12px; font: 500 1.5rem/1.1 var(--serif); letter-spacing: -.02em; }
-.month-split { margin-top: 16px; }
-.hbars { display: grid; gap: 11px; margin: 0; padding: 0; list-style: none; }
-.hbars li { display: grid; grid-template-columns: 132px minmax(0, 1fr) auto; align-items: center; gap: 12px; font-size: .9rem; }
-.hbar-label { font-weight: 600; }
-.hbar-track { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.hbar-fill { flex: 0 1 calc(var(--v) * 1%); min-width: 0; height: 14px; border-radius: 0 4px 4px 0; background: var(--accent); }
-.hbar-track b { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
-.hbars small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.totals-table :is(th, td):not(:first-child) { text-align: end; }
+.totals-table tfoot :is(th, td) { border-top: 1px solid var(--line-strong); border-bottom: 0; background: var(--canvas); font-weight: 750; }
+.totals-table th small { font-weight: 500; }
+/* These stay real tables on a phone: short numbers that are read down the column. */
+@media (max-width: 560px) {
+  .finance-table.totals-table { display: table; font-size: .86rem; }
+  .totals-table thead { display: table-header-group; }
+  .totals-table tbody { display: table-row-group; }
+  .totals-table tfoot { display: table-footer-group; }
+  .totals-table tr { display: table-row; }
+  .finance-table.totals-table :is(th, td) { padding: 11px 0 11px 8px; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+  .finance-table.totals-table :is(th, td):first-child { padding-left: 0; }
+  .finance-table.totals-table thead th { background: none; font-size: .76rem; vertical-align: bottom; }
+  .finance-table.totals-table tfoot :is(th, td) { border-bottom: 0; background: none; }
+  .totals-table td { white-space: nowrap; }
+  .totals-table td::before { display: none; }
+  .totals-table th small { display: block; }
+}
+.month-pick select { min-height: 40px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--white); color: var(--ink); }
 .occupancy-note { margin: 14px 0 0; font-size: .86rem; }
 
 /* ── Room status ────────────────────────────────────────────── */
@@ -1895,10 +1892,6 @@ button.month-bar:active:not(:disabled) { transform: none; }
 .banner-ask { background: var(--warning-soft); color: var(--warning); }
 .banner-ask button.text-button { min-height: 32px; padding-left: 0; }
 
-@media (hover: hover) and (pointer: fine) {
-  button.month-bar:hover:not(:disabled) { background: var(--canvas); }
-  button.month-bar:hover:not([aria-pressed="true"]) .month-fill { background: #d3b3bf; }
-}
 @container (max-width: 620px) {
   .request-rows > .row { grid-template-columns: minmax(0, 1fr); }
   .request-rows .row-dates, .request-rows .row-actions { grid-column: 1; }
@@ -1914,10 +1907,6 @@ button.month-bar:active:not(:disabled) { transform: none; }
   .price-name { grid-column: 1 / -1; }
   .price-cell-label { display: block; color: var(--muted); font-size: .8rem; font-weight: 600; }
   .price-from { flex-wrap: wrap; }
-  .month-chart { padding-left: 34px; }
-  .month-grid span { left: 34px; }
-  .month-grid small { left: -34px; width: 28px; }
-  .hbars li { grid-template-columns: 112px minmax(0, 1fr) auto; gap: 8px; }
 }
 #guest-requests button.text-button { width: auto; min-height: 34px; padding-left: 0; }
 

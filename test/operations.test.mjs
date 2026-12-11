@@ -260,6 +260,26 @@ test('occupancy counts units once, splits months and joins sheet nights into sta
   assert.deepEqual(months.map(m=>[m.month,m.used,m.capacity]),[['2030-01',4,62],['2030-02',4,56]]);
   assert.deepEqual(months[0].sources,{website:{bookings:1,nights:2},'walk-in':{bookings:1,nights:0}});
   assert.deepEqual(months[1].sources,{website:{bookings:0,nights:1},sheet:{bookings:1,nights:2}});
+  assert.deepEqual(months.map(m=>m.starts),[{max:1,two:1},{studio:1}]);
   assert.equal((await manager('occupancy')).code,403);
   assert.ok((await owner('occupancy')).months.some(m=>m.month===today.slice(0,7) && m.used>0));
+});
+
+test('the occupancy page counts money by apartment from 1 November 2026, without marketplace stays or caution fees',async()=>{
+  const totals = async () => { const {from,months} = await owner('occupancy'); assert.equal(from,'2026-11-01'); assert.equal(months[0].month,'2026-11'); return months; };
+  const sumOf = (months,field,room) => months.reduce((sum,m)=>sum+(m[field][room] ?? 0),0);
+  const before = await totals();
+  const stay = await owner('walk-in',{guestName:'Money Guest',room:'plydon-hills',arrival:day(40),departure:day(42),total:'100000',paid:'100000',method:'cash',caution:'yes'});
+  assert.equal(stay.code,201,JSON.stringify(stay));
+  const id = db.prepare("SELECT booking FROM walk_in_bookings WHERE guest_name='Money Guest'").get().booking;
+  const who = db.prepare('SELECT account FROM bookings WHERE id=?').get(id).account;
+  const pay = db.prepare('INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created) VALUES (?,?,?,?,?,?,?,?)');
+  pay.run('occ-refund',id,'refund',2500000,'2026-11-01','OCC-REFUND',who,'2026-11-01');
+  pay.run('occ-old',id,'payment',900000,'2026-10-31','OCC-OLD',who,'2026-10-31');
+  db.prepare("INSERT INTO marketplace_calendar (id,room,arrival,departure,state) VALUES (?,'plydon-hills',?,?,'confirmed')").run('a'.repeat(24),day(50),day(53));
+  const after = await totals();
+  assert.equal(sumOf(after,'money','plydon-hills')-sumOf(before,'money','plydon-hills'),7500000);
+  assert.equal((after[0].money['plydon-hills'] ?? 0)-(before[0].money['plydon-hills'] ?? 0),-2500000);
+  assert.equal(sumOf(after,'rooms','plydon-hills')-sumOf(before,'rooms','plydon-hills'),2);
+  assert.ok(after.every(m=>!m.sources['make-it-sell']));
 });

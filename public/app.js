@@ -2554,47 +2554,53 @@ async function priceList(feedback='') {
 }
 
 /* ── Occupancy ── */
-const bookingSources = {website:'Website','walk-in':'Walk-in','make-it-sell':'Make It Sell',sheet:'Booking sheet'};
+const bookingSources = {website:'Website','walk-in':'Walk-in',sheet:'Booking sheet'};
 async function occupancyReport() {
   const data = await api('occupancy');
   today = data.today;
-  const monthOf = (key,style='long') => new Intl.DateTimeFormat('en-GB',{month:style,year:style==='long'?'numeric':undefined,timeZone:'UTC'}).format(new Date(key+'-01'));
-  const share = entry => entry.capacity ? Math.round(entry.used/entry.capacity*100) : 0;
-  const thisMonth = today.slice(0,7);
-  let picked = data.months.some(entry=>entry.month===params.get('month')) ? params.get('month') : thisMonth;
+  const monthOf = key => new Intl.DateTimeFormat('en-GB',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(key+'-01'));
+  const since = `Since ${dateLabel.format(new Date(data.from))}`;
+  const sum = values => values.reduce((total,value)=>total+value,0);
+  const add = (entries,field) => id => sum(entries.map(entry=>entry[field][id] ?? 0));
+  const list = rooms.filter(room=>!room.partner && !room.unlisted);
+  const table = (label,heads,body,total) => `<div class="table-scroll" tabindex="0" role="region" aria-label="${esc(label)}"><table class="finance-table totals-table">
+    <thead><tr>${heads.map(head=>`<th scope="col">${head}</th>`).join('')}</tr></thead>
+    <tbody>${body.map(row=>tableRow(heads,row)).join('')}</tbody><tfoot>${tableRow(heads,total)}</tfoot></table></div>`;
+  const tableRow = (heads,[name,...cells]) => `<tr><th scope="row">${name}</th>${cells.map((cell,index)=>`<td data-label="${heads[index+1]}">${esc(cell)}</td>`).join('')}</tr>`;
+  let picked = data.months.some(entry=>entry.month===params.get('month')) ? params.get('month') : '';
+  const monthRow = entry => ({bookings:sum(Object.values(entry.starts)),nights:sum(Object.values(entry.rooms)),money:sum(Object.values(entry.money)),
+    share:entry.capacity ? Math.round(entry.used/entry.capacity*100) : 0});
+  const months = data.months.map(entry=>({...monthRow(entry),month:entry.month}));
   main.innerHTML = ownerShell('Occupancy',`
-    <section class="panel">${panelHead('Share of nights booked, by month')}
-      <div class="month-chart" role="group" aria-label="Choose a month" style="--n:${data.months.length}">
-        <div class="month-grid" aria-hidden="true">${[100,50,0].map(tick=>`<span style="--at:${tick}"><small>${tick}%</small></span>`).join('')}</div>
-        ${data.months.map(entry=>`<button type="button" class="month-bar" data-month="${entry.month}" aria-label="${monthOf(entry.month)}: ${share(entry)}% of nights booked" title="${monthOf(entry.month)}: ${entry.used} of ${entry.capacity} nights">
-          <span class="month-slot"><span class="month-fill" style="--v:${share(entry)}"><b>${share(entry)}%</b></span></span><span class="month-name">${monthOf(entry.month,'short')}${entry.month>=thisMonth ? '<small>so far</small>' : ''}</span></button>`).join('')}
-      </div></section>
-    <div id="month-detail"></div>
-    <p class="muted occupancy-note">Repairs are not counted as booked. A Max apartment counts as two, because it uses the two-bedroom apartment and the studio.${data.partners ? ' Partner apartments are not included.' : ''}</p>`,
-    {detail:'How full the apartments are, and where the bookings come from.'});
+    <section class="panel">${panelHead('By apartment',`<label class="month-pick"><span class="visually-hidden">Show</span><select id="occupancy-month"><option value="">${since}</option>${
+      [...data.months].reverse().map(({month})=>`<option value="${month}" ${month===picked?'selected':''}>${monthOf(month)}</option>`).join('')}</select></label>`)}
+      <div id="by-apartment"></div></section>
+    <section class="panel">${panelHead('By month')}
+      ${table('Bookings and money by month',['Month','Bookings','Nights','How full','Money received'],
+        months.map(row=>[monthOf(row.month)+(row.month>=today.slice(0,7) ? ' <small class="muted">so far</small>' : ''),row.bookings,row.nights,row.share+'%',naira(row.money)]),
+        ['All months',sum(months.map(row=>row.bookings)),sum(months.map(row=>row.nights)),'–',naira(sum(months.map(row=>row.money)))])}</section>
+    <section class="panel">${panelHead('Where bookings come from')}<div id="by-source"></div></section>
+    <p class="muted occupancy-note">Money counts in the month it was paid, less refunds. Caution fees are not included. Bookings from the booking sheet show no money unless the payment is recorded here.${data.partners ? ' Partner apartments are not included.' : ''}</p>`,
+    {detail:'What each apartment has brought in, and how many nights were booked.'});
   wireLogout();
-  const bars = (rows,unit) => {
-    const most = Math.max(1,...rows.map(([,value])=>value));
-    return `<ul class="hbars">${rows.map(([label,value,extra])=>`<li title="${esc(`${label}: ${unit(value)}`)}"><span class="hbar-label">${esc(label)}</span><span class="hbar-track"><span class="hbar-fill" style="--v:${value/most*100}"></span><b>${value}</b></span>${extra ? `<small>${esc(extra)}</small>` : ''}</li>`).join('')}</ul>`;
-  };
   const draw = () => {
-    for (const bar of main.querySelectorAll('.month-bar')) bar.setAttribute('aria-pressed',String(bar.dataset.month===picked));
-    const entry = data.months.find(item=>item.month===picked);
-    const bookings = Object.values(entry.sources).reduce((sum,item)=>sum+item.bookings,0);
-    document.getElementById('month-detail').innerHTML = `
-      <h2 class="month-title">${monthOf(picked)}</h2>
-      ${statStrip([['Nights booked',`${share(entry)}%`,`${entry.used} of ${entry.capacity}`],['Bookings starting',bookings],['Empty nights',entry.capacity-entry.used]])}
-      <div class="split month-split"><section class="panel">${panelHead('Bookings by source')}
-        ${bookings ? bars(Object.entries(bookingSources).map(([key,label])=>[label,entry.sources[key]?.bookings ?? 0,plural(entry.sources[key]?.nights ?? 0,'night')]),value=>plural(value,'booking')) : emptyState('No bookings start this month.')}
-        ${entry.sources.sheet ? '<p class="muted occupancy-note">Booking sheet means bookings brought in from Excel or Google Sheets.</p>' : ''}</section>
-      <section class="panel">${panelHead('Nights booked by apartment')}
-        ${bars(rooms.filter(room=>!room.partner && !room.unlisted).map(room=>[room.name,entry.rooms[room.id] ?? 0]).sort((a,b)=>b[1]-a[1]),value=>plural(value,'night'))}</section></div>`;
+    const entries = data.months.filter(entry=>!picked || entry.month===picked);
+    const [bookings,nights,money] = ['starts','rooms','money'].map(field=>add(entries,field));
+    const all = count => sum(list.map(room=>count(room.id)));
+    document.getElementById('by-apartment').innerHTML = table('Bookings and money by apartment',['Apartment','Bookings','Nights','Money received'],
+      [...list].sort((a,b)=>money(b.id)-money(a.id) || nights(b.id)-nights(a.id)).map(room=>[esc(room.name),bookings(room.id),nights(room.id),naira(money(room.id))]),
+      ['All apartments',all(bookings),all(nights),naira(all(money))]);
+    const source = (key,field) => sum(entries.map(entry=>entry.sources[key]?.[field] ?? 0));
+    const keys = Object.keys(bookingSources);
+    document.getElementById('by-source').innerHTML = table('Bookings by source',['Source','Bookings','Nights'],
+      keys.map(key=>[bookingSources[key],source(key,'bookings'),source(key,'nights')]),
+      ['All bookings',sum(keys.map(key=>source(key,'bookings'))),sum(keys.map(key=>source(key,'nights')))]);
   };
-  main.querySelector('.month-chart').addEventListener('click',event=>{
-    const bar = event.target.closest('.month-bar');
-    if (!bar) return;
-    picked = bar.dataset.month;
-    const url = new URL(location.href); url.searchParams.set('month',picked); history.replaceState(null,'',url);
+  document.getElementById('occupancy-month').addEventListener('change',event=>{
+    picked = event.target.value;
+    const url = new URL(location.href);
+    if (picked) url.searchParams.set('month',picked); else url.searchParams.delete('month');
+    history.replaceState(null,'',url);
     draw();
   });
   draw();
