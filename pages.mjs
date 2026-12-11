@@ -35,6 +35,10 @@ export function buildPages(template, media) {
     </div>
     <a class="hero-property" href="/apartment/countryside-max"><span class="hero-property-title">Countryside Max<small>Three-Bedroom · Maximum 6 guests</small></span><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></a>
   </section>`;
+  // Same form as dateSearch() in app.js, which fills in today's date.
+  const dateSearch = `<form class="find-dates" id="find-dates" action="/stays" aria-label="Find free apartments">
+      <label>Check-in<input type="date" name="arrival" required></label><label>Checkout<input type="date" name="departure" required></label><button type="submit">Check availability</button>
+    </form>`;
   const card = (room, eager, heading) => {
     const photo = cover(room);
     return `<article class="apartment-card"><a class="listing-link" href="/apartment/${room.id}">
@@ -48,6 +52,7 @@ export function buildPages(template, media) {
     return `<section id="apartments" class="frame catalog">
     <div class="catalog-heading"><${title}>Apartments</${title}>
     <nav class="category-nav" aria-label="Apartment types">${[{id:'',label:'All'},...apartmentTypes].map(type=>`<a href="/stays${type.id ? '?type='+type.id : ''}"${type.id ? '' : ' aria-current="true"'}>${type.label}<span class="count">${count(type.id)}</span></a>`).join('')}</nav></div>
+    ${dateSearch}
     ${apartmentTypes.map((type,index)=>`<section class="apartment-category"><${category}>${type.label}</${category}>
       <div class="apartment-grid">${ordered.filter(room=>room.type===type.id).map((room,i)=>card(room,!home && index===0 && i<2,name)).join('')}</div></section>`).join('')}
   </section>`;
@@ -55,7 +60,8 @@ export function buildPages(template, media) {
 
   const jsonLd = JSON.stringify({
     '@context':'https://schema.org', '@type':'LodgingBusiness', '@id':site+'/#business',
-    name:'MA Luxury Apartments', url:site+'/', telephone:'+'+digits, email:business.email,
+    name:'MA Luxury Apartments', url:site+'/', telephone:'+'+digits, email:business.infoEmail,
+    contactPoint:{'@type':'ContactPoint', contactType:'reservations', telephone:'+'+digits, email:business.bookingEmail},
     image:site+exterior, logo:site+'/icons/icon-512.png',
     address:{'@type':'PostalAddress', streetAddress:'11 Asenuga Street, Opebi', addressLocality:'Ikeja', addressRegion:'Lagos', addressCountry:'NG'},
     checkinTime:'14:00', checkoutTime:'11:00'
@@ -66,7 +72,7 @@ export function buildPages(template, media) {
     return values[key];
   });
   const mapLink = 'https://www.google.com/maps/search/?api=1&amp;query='+encodeURIComponent('MA Luxury Apartments, 11 Asenuga Street, Opebi, Ikeja, Lagos');
-  const shared = {phone:localPhone, phoneDigits:digits, email:business.email, mapLink};
+  const shared = {phone:localPhone, phoneDigits:digits, bookingEmail:business.bookingEmail, infoEmail:business.infoEmail, mapLink};
   const page = ({path, title, description, photo=exterior, index=true, main='<p class="frame page-loading" role="status">Loading…</p>', mainClass=''}) => fill({
     ...shared, title:esc(title), description:esc(description), main, mainClass,
     head:(index ? `<link rel="canonical" href="${site}${path}">

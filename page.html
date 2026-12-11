@@ -41,7 +41,7 @@
   <header class="site-header">
     <nav aria-label="Main navigation">
       <a class="brand" href="/" aria-label="MA Luxury home"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></a>
-      <div class="navlinks"><a href="/stays" id="apartments-link">Apartments</a><a id="account-link" class="account-link" href="/account">Sign in</a></div>
+      <div class="navlinks"><a href="/stays" id="apartments-link">Apartments</a><a href="/stays#find-dates" id="check-dates">Check availability</a><a id="account-link" class="account-link" href="/account">Sign in</a></div>
     </nav>
   </header>
   <div id="load-failed" class="frame load-failed" role="alert" hidden>
@@ -57,7 +57,8 @@
       <a href="{{mapLink}}" target="_blank" rel="noopener" aria-label="11 Asenuga Street, Opebi, Ikeja, Lagos. Open in Google Maps">11 Asenuga Street, Opebi, Ikeja, Lagos</a>
       <a href="tel:+{{phoneDigits}}" aria-label="Call {{phone}}">{{phone}}</a>
       <a href="https://wa.me/{{phoneDigits}}" target="_blank" rel="noopener">WhatsApp</a>
-      <a href="mailto:{{email}}">{{email}}</a>
+      <span>Bookings: <a href="mailto:{{bookingEmail}}">{{bookingEmail}}</a></span>
+      <span>Other enquiries: <a href="mailto:{{infoEmail}}">{{infoEmail}}</a></span>
     </address>
   </footer>
 </body>

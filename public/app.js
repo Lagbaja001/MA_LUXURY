@@ -262,18 +262,26 @@ function bookedQuote(booking) {
   return `<p>${fullStay?'Stay total':'Priced nights through '+dateLabel.format(new Date(booking.priced_through))} <strong>${esc(naira(booking.quoted_kobo))}</strong></p>
     ${fullStay?'':'<p class="muted">Additional nights need a quote.</p>'}`;
 }
-const listing = (room, eager, heading, order=0) => `<article class="apartment-card" data-reveal style="--d:${order%4}">
-  <a class="listing-link" href="/apartment/${room.id}">
-    <div class="card-image">${photo(room,eager?'':'loading="lazy"') || '<span class="photo-pending">Photo coming soon</span>'}${priceFlag(room)}</div>
+// The price of the whole stay, on the cards shown for chosen dates.
+function stayRate(room, stay) {
+  const quote = quoteBooking(room,stay.arrival,stay.departure);
+  if (!quote) return '<div class="listing-rate"><span>Rates on request</span></div>';
+  return `<div class="listing-rate"><p class="rate-now"><strong>${esc(naira(quote.totalKobo))}</strong> <span>for ${nightLabel(stay.nights)}</span></p>
+    ${quote.discountKobo ? `<small class="rate-note">${quote.discountPercent}% long-stay discount included</small>` : ''}</div>`;
+}
+const listing = (room, eager, heading, order=0, stay=null) => `<article class="apartment-card" data-reveal style="--d:${order%4}">
+  <a class="listing-link" href="/apartment/${room.id}${stay ? `?arrival=${stay.arrival}&amp;departure=${stay.departure}` : ''}">
+    <div class="card-image">${photo(room,eager?'':'loading="lazy"') || '<span class="photo-pending">Photo coming soon</span>'}${stay ? '' : priceFlag(room)}</div>
     <div class="listing-caption">
       <${heading}>${esc(room.name)}</${heading}>
       <p>${room.partner ? esc(room.location) : room.capacity ? 'Maximum '+guestLabel(room.capacity) : ''}</p>
-      ${listingRate(room,false)}
+      ${stay ? stayRate(room,stay) : listingRate(room,false)}
     </div>
   </a>
 </article>`;
-function catalog() {
+async function catalog() {
   const home = path === '/';
+  const stay = home ? null : await chosenStay();
   const featured = roomFor('countryside-max');
   const exterior = '/previews/ma-luxury-exterior.webp';
   main.classList.toggle('home',home);
@@ -290,7 +298,7 @@ function catalog() {
       <a class="button" href="/stays">Browse apartments</a>
     </div>
     ${featured ? `<a class="hero-property" href="/apartment/countryside-max"><span class="hero-property-title">Countryside Max<small>Three-Bedroom · Maximum ${guestLabel(featured.capacity ?? 6)}</small></span>${chevron('right')}</a>` : ''}
-  </section>` : '') + renderCatalog(home) + (home ? howSection() + storySection(featured) + readySection() + stayRail() : '');
+  </section>` : '') + renderCatalog(home,stay) + (home ? howSection() + storySection(featured) + readySection() + stayRail() : '');
   if (shownHero) main.querySelector('.home-intro').replaceWith(shownHero);
   if (shownPhotos.size) {
     for (const link of main.querySelectorAll('.listing-link')) {
@@ -299,6 +307,7 @@ function catalog() {
     }
     main.querySelectorAll('.catalog [data-reveal]').forEach(item=>item.removeAttribute('data-reveal'));   // already on screen: no entrance
   }
+  wireDateSearch();
   wireReveals(main);
   if (home) wireStayScroll();
 }
@@ -489,24 +498,74 @@ function wireStayScroll() {
   addEventListener('resize',schedule);
   update();
 }
-function renderCatalog(home) {
+/* ── Find free apartments: /stays?arrival=…&departure=… shows only what can be booked for those dates ── */
+async function chosenStay() {
+  if (!params.has('arrival') && !params.has('departure')) return null;
+  const arrival = params.get('arrival') ?? '', departure = params.get('departure') ?? '';
+  try {
+    const {free} = await api('free-rooms?'+new URLSearchParams({arrival,departure}));
+    return {arrival, departure, nights:(Date.parse(departure)-Date.parse(arrival))/dayMs, free:new Set(free)};
+  } catch (error) {
+    return {problem:error instanceof TypeError ? 'We couldn’t check these dates. Check your connection and try again.' : error.message};
+  }
+}
+// Same form as dateSearch in pages.mjs.
+function dateSearch(stay, type) {
+  const usable = value => validDate(value) && value>=today;
+  const arrival = stay?.arrival ?? (usable(params.get('arrival')) ? params.get('arrival') : today);
+  const departure = stay?.departure ?? addDays(arrival,1);
+  return `<form class="find-dates" id="find-dates" action="/stays" aria-label="Find free apartments">
+      <label>Check-in<input type="date" name="arrival" required min="${today}" value="${arrival}"></label><label>Checkout<input type="date" name="departure" required min="${addDays(arrival,1)}" max="${addDays(arrival,90)}" value="${departure}"></label>${type ? `<input type="hidden" name="type" value="${type}">` : ''}<button type="submit">Check availability</button>
+    </form>`;
+}
+function wireDateSearch() {
+  const form = document.getElementById('find-dates');
+  if (!form) return;
+  const {arrival, departure} = form.elements;
+  // Checkout is always after check-in, so moving check-in moves checkout with it when needed.
+  arrival.addEventListener('change',()=>{
+    if (!validDate(arrival.value)) return;
+    departure.min = addDays(arrival.value,1);
+    departure.max = addDays(arrival.value,90);
+    if (!validDate(departure.value) || departure.value<departure.min || departure.value>departure.max) departure.value = departure.min;
+  });
+  if (location.hash==='#find-dates') arrival.focus();
+}
+function searchResult(stay, rooms, type) {
+  if (!stay) return '';
+  const everything = `<a href="/stays${type ? '?type='+type : ''}">Clear dates</a>`;
+  if (stay.problem) return `<p class="notice" role="alert" data-error>${esc(stay.problem)}</p>`;
+  const when = `${esc(dateLabel.format(new Date(stay.arrival)))} – ${esc(dateLabel.format(new Date(stay.departure)))}`;
+  const kind = type ? typeLabel(type).toLowerCase()+(type==='studio' ? '' : ' apartment') : 'apartment';
+  if (!rooms.length) {
+    const call = document.querySelector('.footer-contact a[href^="tel:"]');
+    return `<div class="search-result" role="status"><p><strong>No ${kind}s are free for ${when}.</strong> Try other dates${type ? `, <a href="/stays?arrival=${stay.arrival}&amp;departure=${stay.departure}">see all apartments</a>` : ''}${call ? ` or call <a href="${esc(call.href)}">${esc(call.textContent)}</a>` : ''}.</p>${everything}</div>`;
+  }
+  const deposits = new Set(rooms.map(room=>room.cautionFeeKobo ?? 0));
+  const deposit = deposits.size===1 && [...deposits][0] ? ` Prices don’t include the ${esc(naira([...deposits][0]))} refundable deposit.` : '';
+  return `<div class="search-result" role="status"><p><strong>${rooms.length} ${kind}${rooms.length===1 ? '' : 's'} free</strong> for ${when} (${nightLabel(stay.nights)}).${deposit}</p>${everything}</div>`;
+}
+function renderCatalog(home, search=null) {
+  const stay = search?.free ? search : null;
   const selected = apartmentTypes.some(type => type.id === params.get('type')) ? params.get('type') : '';
   const tabs = [{id:'',label:'All'},...apartmentTypes];
-  const filter = type => `/stays${type ? '?type='+type : ''}`;
+  const filter = type => { const query = new URLSearchParams({...(type ? {type} : {}),...(stay ? {arrival:stay.arrival,departure:stay.departure} : {})}).toString(); return '/stays'+(query ? '?'+esc(query) : ''); };
   const heading = home ? 'h2' : 'h1';
   const categoryHeading = home ? 'h3' : 'h2';
   const listingHeading = selected ? 'h2' : home ? 'h4' : 'h3';
   const selectedLabel = selected ? typeLabel(selected) : 'Apartments';
   const standardRate = room => room.rates?.standard?.at(-1)?.rate ?? Infinity;
-  const listed = rooms.filter(room=>!room.unlisted).sort((left,right)=>
+  const listed = rooms.filter(room=>!room.unlisted && (!stay || stay.free.has(room.id))).sort((left,right)=>
     standardRate(left)-standardRate(right) || left.name.localeCompare(right.name));
   const count = type => listed.filter(room => !type || room.type === type).length;
   return `<section id="apartments" class="frame catalog${selected ? ' filtered' : ''}" data-chapter="Apartments" data-time="14:10">
     <div class="catalog-heading"><${heading} data-reveal="words">${words(selectedLabel)}</${heading}>
     <nav class="category-nav" aria-label="Apartment types">${tabs.map(type=>`<a href="${filter(type.id)}" ${selected===type.id?'aria-current="true"':''}>${esc(type.label)}<span class="count">${count(type.id)}</span></a>`).join('')}</nav></div>
-    ${apartmentTypes.filter(type => !selected || type.id === selected).map((type,index) => `<section class="apartment-category" ${selected ? `aria-label="${esc(type.label)}"` : `aria-labelledby="category-${type.id}"`}>
+    ${dateSearch(stay,selected)}
+    ${searchResult(search,listed.filter(room => !selected || room.type === selected),selected)}
+    ${apartmentTypes.filter(type => (!selected || type.id === selected) && (!stay || count(type.id))).map((type,index) => `<section class="apartment-category" ${selected ? `aria-label="${esc(type.label)}"` : `aria-labelledby="category-${type.id}"`}>
       ${selected ? '' : `<${categoryHeading} id="category-${type.id}" data-reveal>${esc(type.label)}</${categoryHeading}>`}
-      <div class="apartment-grid">${listed.filter(room => room.type === type.id).map((room,i)=>listing(room,!home && index===0 && i<2,listingHeading,i)).join('')}</div>
+      <div class="apartment-grid">${listed.filter(room => room.type === type.id).map((room,i)=>listing(room,!home && index===0 && i<2,listingHeading,i,stay)).join('')}</div>
     </section>`).join('')}
   </section>`;
 }
@@ -1113,6 +1172,7 @@ function apartment(room) {
     </div>
   </section>
   ${bookable ? `<div class="mobile-book-bar book-bar" id="mobile-book-bar"><div class="book-bar-info"><strong>${esc(room.name)}</strong>${panelRate(room,true)}</div><a class="button big" href="#dates">Book now</a></div>` : ''}`;
+  if (bookable) document.getElementById('check-dates')?.setAttribute('href','#dates');   // this apartment's own calendar
   if (scenes.length>1 || scenes[0]?.views?.length>1) wireWalk(room,scenes);
   wireMediaDialogs(room);
   wireBookBar();

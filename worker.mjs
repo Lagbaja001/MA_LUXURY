@@ -751,7 +751,7 @@ function receiptEmail(r, withHouseRules = false) {
   </tr></table>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:42px"><tr>
     <td valign="top" width="50%" class="col" style="padding-right:12px">${label('From')}<div style="font:700 15px/1.4 ${sans};color:#111;padding:7px 0 8px">${BUSINESS.name}</div>
-      ${small(BUSINESS.email)}${small(BUSINESS.phone)}${small(BUSINESS.address)}</td>
+      ${small(BUSINESS.email)}${small(BUSINESS.bookingEmail)}${small(BUSINESS.infoEmail)}${small(BUSINESS.phone)}${small(BUSINESS.address)}</td>
     <td valign="top" width="50%" class="col">${label('Bill to')}<div style="font:700 15px/1.4 ${sans};color:#111;padding:7px 0 8px">${e(r.guestName)}</div>
       ${small(e(r.guestEmail || (r.guestWhatsapp ? '+'+r.guestWhatsapp : 'Walk-in guest')))}</td>
   </tr></table>
@@ -790,7 +790,7 @@ ${withHouseRules ? '<tr><td align="center" style="padding:24px 28px 0;color:#555
     ...r.lines.map(line => `${line.description}: ${line.nights} × ${receiptMoney(line.rate)} = ${receiptMoney(line.total)}`), '',
     `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount: ${receiptMoney(r.discount)}`, `Tax: ${receiptMoney(r.tax)}`, `Refundable caution deposit: ${receiptMoney(r.caution)}`,
     `TOTAL: ${receiptMoney(r.total)}`, `Deposit Paid: ${receiptMoney(r.paid)}`, `BALANCE DUE: ${receiptMoney(r.balance)}`, '',
-    `${BUSINESS.name} · ${BUSINESS.email} · ${BUSINESS.phone}`, BUSINESS.address, '', ...(withHouseRules ? ['Please read the attached guest house rules before your stay.', ''] : []), 'Thank you for choosing M.A Luxury Apartments.'].join('\n');
+    `${BUSINESS.name} · ${BUSINESS.email} · ${BUSINESS.phone}`, `Bookings: ${BUSINESS.bookingEmail}`, `Other enquiries: ${BUSINESS.infoEmail}`, BUSINESS.address, '', ...(withHouseRules ? ['Please read the attached guest house rules before your stay.', ''] : []), 'Thank you for choosing M.A Luxury Apartments.'].join('\n');
   return [`Your M.A Luxury receipt #${r.number}`, text, html];
 }
 async function emailReceipt(env, stmt, transactionId) {
@@ -975,8 +975,8 @@ export default {
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
       if (request.method === 'GET' && /^\/$|^\/(stays|join|signup|account(?:\/(?:stays|membership|profile))?|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms|prices|occupancy|requests|blocked))?|staff(?:\/(?:activate|new-booking|log|requests|rooms))?|services|forgot|reset|confirm|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
-        // A filtered list (/stays?type=studio) starts from the plain page, so the full list doesn't flash first.
-        const ready = url.searchParams.has('type') ? null : pages[url.pathname.replace(/(.)\/$/,'$1')];
+        // A filtered list (/stays?type=studio, or chosen dates) starts from the plain page, so the full list doesn't flash first.
+        const ready = ['type','arrival','departure'].some(name=>url.searchParams.has(name)) ? null : pages[url.pathname.replace(/(.)\/$/,'$1')];
         return new Response(ready ?? shell, {headers:{
           'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':/^\/(staff\/activate|reset|confirm)/.test(url.pathname) ? 'no-referrer' : 'same-origin',
           ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
@@ -1083,6 +1083,16 @@ async function api(request, env, url) {
       }
     }
     return json({today:start, blocked});
+  }
+  // The apartments free for a whole stay. Same rule as the booking itself: a night is kept between two guests.
+  if (get && path === '/api/free-rooms') {
+    const arrival = url.searchParams.get('arrival') ?? '', departure = url.searchParams.get('departure') ?? '';
+    const isDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
+    if (!isDay(arrival) || !isDay(departure) || arrival<today() || departure<=arrival || departure>dateShift(arrival,90)) fail('Choose a check-in date from today and a checkout date after it, up to 90 nights.');
+    const taken = new Set((await all(`SELECT DISTINCT room FROM calendar_reservations
+      WHERE ${occupying} AND arrival<=? AND (departure>? OR (departure=? AND status<>'blocked'))`,departure,arrival,arrival)).map(row=>row.room));
+    const partners = (await all(partnerSelect+' WHERE p.published=1')).map(partnerRoom);
+    return json({free:[...rooms,...partners].filter(room=>!conflictingRooms(room).some(id=>taken.has(id))).map(room=>room.id)});
   }
   const session = request.headers.get('Cookie')?.match(/(?:^|; )me_session=([a-f0-9]{64})(?:;|$)/)?.[1];
   const secure = url.protocol === 'https:' ? '; Secure' : '';

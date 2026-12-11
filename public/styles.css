@@ -236,6 +236,20 @@ button.glass {
 .category-nav a[aria-current="true"] { background: var(--white); color: var(--ink); box-shadow: 0 1px 2px rgb(28 20 24 / .08), 0 0 0 1px rgb(28 20 24 / .05); }
 .category-nav a[aria-current="true"] .count { color: var(--muted); }
 
+.find-dates { display: grid; grid-template-columns: minmax(0, 190px) minmax(0, 190px) auto; justify-content: start; align-items: end; gap: 10px; margin-top: 24px; scroll-margin-top: calc(var(--header-h) + 16px); }
+.find-dates label { display: grid; gap: 5px; min-width: 0; font-size: .875rem; font-weight: 650; }
+.find-dates input {
+  width: 100%; min-width: 0; height: 48px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 10px;
+  background: var(--white); color: var(--ink); font: inherit; font-size: 16px; font-weight: 500; -webkit-appearance: none; appearance: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.find-dates input::-webkit-date-and-time-value { text-align: start; }
+.find-dates input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.find-dates button { min-height: 48px; }
+.search-result { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 24px; margin-top: 20px; }
+.search-result p { margin: 0; color: var(--ink-2); }
+.search-result strong { color: var(--ink); }
+.catalog > .notice { margin-top: 16px; }
 .apartment-category { padding-top: 36px; }
 .apartment-category > :is(h2, h3) { margin-bottom: 16px; font-size: 1.15rem; letter-spacing: -.015em; }
 .apartment-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px clamp(14px, 2vw, 24px); }
@@ -2057,4 +2071,7 @@ button.month-bar:active:not(:disabled) { transform: none; }
   .rate-calendar .rate-foot, .long-stay-rates, .join-help, .member-note { font-size: 1rem; }
   .footer-contact { gap: 0 24px; }
   .footer-contact a { display: inline-flex; align-items: center; min-height: 44px; }
+  #check-dates { display: none; }                 /* the dates form sits just below on / and /stays */
+  .find-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .find-dates button { grid-column: 1 / -1; }
 }
