@@ -4,6 +4,8 @@ const dayMs = 86400000;
 export const shiftDate = (date, days) => new Date(Date.parse(date)+days*dayMs).toISOString().slice(0,10);
 const isDecemberPeak = date => date.slice(5) >= '12-16';
 
+export const blackFridayPromoName = 'Black Friday Promo';
+export const normalDecemberRateName = 'Normal December Rate';
 const promoStarts = '2026-12-07';
 const promoEnds = '2026-12-16';
 const inDecemberOffer = date => date >= promoStarts && date < promoEnds;
@@ -12,7 +14,7 @@ export function decemberOffer(room, date) {
   if (!inDecemberOffer(date)) return null;
   const current = regularRate(room,date);
   const regular = regularRate(room,promoEnds);
-  return current && regular?.rateKobo > current.rateKobo ? {regular, ends:promoEnds, lastNight:shiftDate(promoEnds,-1)} : null;
+  return current && regular?.rateKobo > current.rateKobo ? {regular, starts:promoStarts, ends:promoEnds, lastNight:shiftDate(promoEnds,-1)} : null;
 }
 
 // The offer on show for `date`: one the owner added in the admin, or the December offer.
@@ -20,7 +22,7 @@ export function currentOffer(room, date) {
   const rate = nightlyRate(room,date);
   if (rate?.regularKobo) return {name:rate.label, regular:{rateKobo:rate.regularKobo}, lastNight:rate.offerEnds};
   const december = decemberOffer(room,date);
-  return december ? {...december, name:'December offer', december:true} : null;
+  return december ? {...december, name:blackFridayPromoName, december:true} : null;
 }
 
 // The price of one night, after the best offer the owner has added for it.
@@ -35,10 +37,10 @@ export function nightlyRate(room, date) {
 function regularRate(room, date) {
   const rates = room.rates;
   if (!rates) return null;
-  if (isDecemberPeak(date) && rates.december) return {label:'December rate', rateKobo:rates.december*100};
+  if (isDecemberPeak(date) && rates.december) return {label:normalDecemberRateName, rateKobo:rates.december*100};
   const standard = rates.standard?.filter(entry=>entry.from<=date).at(-1)?.rate;
   if (!standard) return null;
-  const label = inDecemberOffer(date) && rates.december > standard ? 'December offer' : 'Standard rate';
+  const label = inDecemberOffer(date) && rates.december > standard ? blackFridayPromoName : 'Standard rate';
   return {label, rateKobo:standard*100};
 }
 

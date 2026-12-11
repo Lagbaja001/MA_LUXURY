@@ -1,4 +1,4 @@
-import {currentOffer, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
+import {blackFridayPromoName, currentOffer, normalDecemberRateName, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
 import {bookingWhatsappNumber} from '/booking-phone.js';
 
 const main = document.querySelector('main');
@@ -213,7 +213,7 @@ function listingRate(room, showNext=true) {
   const {current, comparison, previous, next, offer} = displayRate(room);
   if (!current) return '<div class="listing-rate"><span>Rates on request</span></div>';
   return `<div class="listing-rate">
-    <p class="rate-now">${priceNow(current,comparison,offer ? offer.december ? 'Regular December rate from 16 December' : 'Price without the offer' : undefined)}</p>
+    <p class="rate-now">${priceNow(current,comparison,offer ? offer.december ? normalDecemberRateName+' from 16 December' : 'Price without the offer' : undefined)}</p>
     ${offer ? promoNote(offer) : previous ? `<small class="rate-note">${esc(current.label)} since ${esc(rateDay(previous.since))}</small>` : ''}
     ${showNext && !offer ? upcomingChip(next) : ''}</div>`;
 }
@@ -227,13 +227,18 @@ function priceFlag(room) {
 function rateCalendar(room) {
   const periods = ratePeriods(room,today,400).slice(0,3);
   if (periods.length<2) return '';
-  const when = (period,i) => i===0 ? `Now – ${rateDay(period.to)}`
-    : i===periods.length-1 && period.to!==period.from ? `From ${dateLabel.format(new Date(period.from))}` : rateRange(period.from,period.to);
+  const offer = currentOffer(room,today);
+  const when = (period,i) => {
+    if (i===0 && offer?.december) return rateRange(offer.starts,period.to);
+    if (i===0 && period.label!==normalDecemberRateName) return `Now – ${rateDay(period.to)}`;
+    if (i===periods.length-1 && period.to!==period.from) return `From ${dateLabel.format(new Date(period.from))}`;
+    return rateRange(period.from,period.to);
+  };
   return `<section class="rate-calendar" aria-labelledby="rates-heading"><h3 id="rates-heading">Prices by date</h3>
     <ol>${periods.map((period,i)=>`<li${i===0?' data-now':''}>
       <span class="rate-when">${esc(when(period,i))}</span>
       <strong>${esc(naira(period.rateKobo))}</strong>
-      <span class="rate-kind">${period.label==='December offer' || period.regularKobo ? esc(period.label) : period.label==='December rate' ? 'Regular December rate' : i===0 ? 'Today’s price' : 'per night'}</span></li>`).join('')}</ol>
+      <span class="rate-kind">${period.label===blackFridayPromoName || period.label===normalDecemberRateName || period.regularKobo ? esc(period.label) : i===0 ? 'Today’s price' : 'per night'}</span></li>`).join('')}</ol>
     <p class="rate-foot">Prices are per night. A stay across dates is priced night by night.</p></section>`;
 }
 function stayQuote(room,arrival,departure) {
@@ -1113,7 +1118,7 @@ function panelRate(room, compact=false) {
   if (room.retired) return '';
   const {current, comparison, next, offer} = displayRate(room);
   if (!current) return '';
-  return `<div class="panel-rate"><p>${priceNow(current,comparison,offer ? offer.december ? 'Regular December rate from 16 December' : 'Price without the offer' : undefined)}</p>${compact ? '' : offer ? promoNote(offer) : upcomingChip(next)}</div>`;
+  return `<div class="panel-rate"><p>${priceNow(current,comparison,offer ? offer.december ? normalDecemberRateName+' from 16 December' : 'Price without the offer' : undefined)}</p>${compact ? '' : offer ? promoNote(offer) : upcomingChip(next)}</div>`;
 }
 function wireBookBar() {
   const bar = document.getElementById('mobile-book-bar');
