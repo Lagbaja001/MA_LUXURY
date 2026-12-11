@@ -277,6 +277,9 @@ function catalog() {
   const featured = roomFor('countryside-max');
   const exterior = '/previews/ma-luxury-exterior.webp';
   main.classList.toggle('home',home);
+  // The first HTML already shows this page (pages.mjs). Keep what is on screen, so nothing blinks when prices arrive.
+  const shownHero = main.querySelector('.home-intro');
+  const shownPhotos = new Map([...main.querySelectorAll('.listing-link')].map(link=>[link.getAttribute('href'),link.querySelector('img')]));
   main.innerHTML = (home ? `<section class="frame home-intro" data-chapter="Arrive" data-time="14:00">
     <div class="home-photos">
       <div class="hero-cover"><img ${imageAttrs(exterior,heroSizes)} alt="MA Luxury Apartments exterior at night" fetchpriority="high"></div>
@@ -288,6 +291,14 @@ function catalog() {
     </div>
     ${featured ? `<a class="hero-property" href="/apartment/countryside-max"><span class="hero-property-title">Countryside Max<small>Three-Bedroom · Maximum ${guestLabel(featured.capacity ?? 6)}</small></span>${chevron('right')}</a>` : ''}
   </section>` : '') + renderCatalog(home) + (home ? howSection() + storySection(featured) + readySection() + stayRail() : '');
+  if (shownHero) main.querySelector('.home-intro').replaceWith(shownHero);
+  if (shownPhotos.size) {
+    for (const link of main.querySelectorAll('.listing-link')) {
+      const shown = shownPhotos.get(link.getAttribute('href'));
+      if (shown) link.querySelector('img')?.replaceWith(shown);
+    }
+    main.querySelectorAll('.catalog [data-reveal]').forEach(item=>item.removeAttribute('data-reveal'));   // already on screen: no entrance
+  }
   wireReveals(main);
   if (home) wireStayScroll();
 }
@@ -685,9 +696,9 @@ function ninNumbersIn(text) {
 }
 async function idImage(file) {
   if (file.type==='application/pdf') {
-    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
-    window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-    const doc = await window.pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+    await loadScript('/lib/pdfjs-3.11.174/pdf.min.js');
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/lib/pdfjs-3.11.174/pdf.worker.min.js';
+    const doc = await window.pdfjsLib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false}).promise;
     const page = await doc.getPage(1);
     // A downloaded NIN slip usually has its text built in: no need to read the picture.
     const text = (await page.getTextContent()).items.map(item=>item.str).join(' ');
@@ -709,8 +720,9 @@ function readNin(file) {
   if (!ninReads.has(file)) ninReads.set(file,(async()=>{
     const source = await idImage(file);
     if (source.text) return ninNumbersIn(source.text);
-    await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
-    const worker = await window.Tesseract.createWorker('eng');
+    const library = location.origin+'/lib/tesseract-5.1.1';   // everything it needs comes from this site
+    await loadScript('/lib/tesseract-5.1.1/tesseract.min.js');
+    const worker = await window.Tesseract.createWorker('eng',1,{workerPath:library+'/worker.min.js',corePath:library,langPath:library,workerBlobURL:false});
     try { return ninNumbersIn((await worker.recognize(source.image)).data.text); }
     finally { worker.terminate(); }
   })().catch(()=>[]));
@@ -3297,8 +3309,8 @@ const loadScript = src => new Promise((resolve,reject)=>{
 });
 // The emailed receipt, drawn exactly as guests see it, as a one-page PDF.
 async function receiptPdf(transaction) {
-  await Promise.all([loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'),
-    loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')]);
+  await Promise.all([loadScript('/lib/html2canvas-1.4.1/html2canvas.min.js'),
+    loadScript('/lib/jspdf-2.5.1/jspdf.umd.min.js')]);
   const {html, number, whatsapp, guestName, room, arrival, departure, booking, member} = await api('receipt-document?transaction='+encodeURIComponent(transaction));
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden','true');
@@ -3598,6 +3610,7 @@ document.addEventListener('click', async event => {
 offerInstall();
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(()=>{}));
 
+document.documentElement.dataset.started = '';   // page.html shows its own message if we never get here
 init().catch(error=>{
   const offline = !navigator.onLine || error instanceof TypeError;   // fetch() rejects with a TypeError when there is no connection
   main.innerHTML = offline

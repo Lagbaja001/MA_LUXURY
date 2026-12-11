@@ -1,11 +1,11 @@
 // MA Luxury service worker: makes the site installable and keeps it usable on a weak connection.
 // Pages, scripts and styles always come from the network first, so a deploy shows up straight away;
 // the saved copies are used only when the network fails. API calls and receipts are never stored.
-const SHELL = 'ma-shell-v1';
+const SHELL = 'ma-shell-v2';
 const PHOTOS = 'ma-photos-v1';
 const FONTS = 'ma-fonts-v1';
 const KEEP = [SHELL, PHOTOS, FONTS];
-const PRECACHE = ['/', '/styles.css', '/app.js', '/pricing.js', '/booking-phone.js', '/media.json', '/icons/icon-192.png'];
+const PRECACHE = ['/offline.html', '/styles.css', '/app.js', '/pricing.js', '/booking-phone.js', '/media.json', '/icons/icon-192.png'];
 const MAX_PHOTOS = 150;
 
 self.addEventListener('install', event => {
@@ -19,14 +19,14 @@ self.addEventListener('activate', event => {
   })());
 });
 
-async function networkFirst(request, fallbackUrl) {
+async function networkFirst(request) {
   const cache = await caches.open(SHELL);
   try {
     const response = await fetch(request);
-    if (response.ok && !response.redirected) cache.put(fallbackUrl ?? request, response.clone());
+    if (response.ok && !response.redirected) cache.put(request, response.clone());
     return response;
   } catch (error) {
-    const saved = await cache.match(fallbackUrl ?? request, {ignoreSearch: true});
+    const saved = await cache.match(request, {ignoreSearch: true});
     if (saved) return saved;
     throw error;
   }
@@ -58,8 +58,12 @@ self.addEventListener('fetch', event => {
   if (url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/r/') || url.pathname === '/sw.js') return;
   if (request.mode === 'navigate') {
-    // Every page is the same app shell; store one copy of it under "/".
-    event.respondWith(networkFirst(request, '/'));
+    // Without a connection every page starts from the same plain page, saved when this worker was installed.
+    event.respondWith(fetch(request).catch(async error => {
+      const saved = await caches.match('/offline.html');
+      if (saved) return saved;
+      throw error;
+    }));
     return;
   }
   if (url.pathname.startsWith('/previews/')) {

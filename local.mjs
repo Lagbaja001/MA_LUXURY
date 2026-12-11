@@ -50,6 +50,10 @@ const IDENTITY_BUCKET = {
 const environment = {...process.env,DB,IDENTITY_BUCKET};
 const handler = async (req,res) => {
   const url = new URL(req.url,'http://'+req.headers.host);
+  if (/^\/lib\/[\w.-]+\/[\w.-]+$/.test(url.pathname) && !url.pathname.includes('..')) {   // on Vercel these come straight from public/
+    try { const file = readFileSync(new URL('./public'+url.pathname,import.meta.url)); res.writeHead(200,{'Content-Type':url.pathname.endsWith('.js') ? 'text/javascript' : 'application/gzip'}); return res.end(file); }
+    catch { return res.writeHead(404).end(); }
+  }
   const init = {method:req.method,headers:req.headers};
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     const limit = ['/api/bookings','/api/member-join'].includes(url.pathname) ? 4*1024*1024+16000

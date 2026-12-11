@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="{{description}}">
+  <meta name="theme-color" content="#ffffff">
+  <title>{{title}}</title>
+  {{head}}
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="MA Luxury">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="icon" type="image/png" sizes="64x64" href="/icons/favicon-64.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <script>
+    // If app.js, or a file it needs, doesn't load or doesn't run, say so instead of leaving "Loading…" on the screen.
+    // app.js marks the page data-started once it is running; from then on it shows its own messages.
+    addEventListener('error', function (event) {
+      var root = document.documentElement, target = event.target;
+      var source = target && target.tagName ? (target.tagName === 'SCRIPT' ? target.src : '') : event.filename || '';   // a photo that fails is not this
+      if (root.hasAttribute('data-started') || root.hasAttribute('data-failed') || source.indexOf(location.origin) !== 0) return;
+      root.setAttribute('data-failed', '');
+      function show() {
+        var loading = document.querySelector('.page-loading');
+        if (loading) loading.remove();
+        document.getElementById('load-failed').hidden = false;
+      }
+      if (document.readyState === 'loading') addEventListener('DOMContentLoaded', show); else show();
+    }, true);
+  </script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="site-header">
+    <nav aria-label="Main navigation">
+      <a class="brand" href="/" aria-label="MA Luxury home"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></a>
+      <div class="navlinks"><a href="/stays" id="apartments-link">Apartments</a><a id="account-link" class="account-link" href="/account">Sign in</a></div>
+    </nav>
+  </header>
+  <div id="load-failed" class="frame load-failed" role="alert" hidden>
+    <p><strong>This page didn’t load fully.</strong> Try again, or call <a href="tel:+{{phoneDigits}}">{{phone}}</a>.</p>
+    <button type="button" onclick="location.reload()">Try again</button>
+  </div>
+  <noscript><div class="frame load-failed"><p><strong>Turn on JavaScript to book here.</strong> You can also call <a href="tel:+{{phoneDigits}}">{{phone}}</a>.</p></div></noscript>
+  <main id="main" class="{{mainClass}}" tabindex="-1">{{main}}</main>
+  <footer class="site-footer">
+    <div class="footer-brand"><a class="brand" href="/" aria-label="MA Luxury home"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></a><p>Serviced apartments</p></div>
+    <div class="footer-links"><a href="/stays">Apartments</a><a href="/account">My account</a><a href="/join" id="join-link">Become a member</a><button type="button" class="link-button" data-get-app>Get the app</button></div>
+    <address class="footer-contact">
+      <a href="{{mapLink}}" target="_blank" rel="noopener" aria-label="11 Asenuga Street, Opebi, Ikeja, Lagos. Open in Google Maps">11 Asenuga Street, Opebi, Ikeja, Lagos</a>
+      <a href="tel:+{{phoneDigits}}" aria-label="Call {{phone}}">{{phone}}</a>
+      <a href="https://wa.me/{{phoneDigits}}" target="_blank" rel="noopener">WhatsApp</a>
+      <a href="mailto:{{email}}">{{email}}</a>
+    </address>
+  </footer>
+</body>
+</html>

@@ -2,3 +2,8 @@ node_modules/
 dist/
 *.sqlite*
 .env
+
+# Made by build.mjs from page.html and pages.mjs
+public/index.html
+public/robots.txt
+public/sitemap.xml

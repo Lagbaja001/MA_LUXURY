@@ -141,6 +141,13 @@ header nav { display: flex; align-items: center; justify-content: space-between;
 .footer-brand .brand-name { font-size: 1.2rem; }
 .footer-links { display: flex; gap: 24px; }
 .footer-links a { text-decoration: none; font-weight: 600; font-size: .92rem; transition: color 150ms ease; }
+.footer-contact { display: flex; flex-wrap: wrap; gap: 8px 24px; flex-basis: 100%; font-style: normal; font-size: .92rem; }
+.footer-contact a { text-decoration: none; transition: color 150ms ease; }
+
+/* Shown by page.html when the site's script can't load */
+.load-failed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-block: 16px; padding: 16px 18px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--canvas); }
+.load-failed[hidden] { display: none; }
+.load-failed p { margin: 0; }
 
 /* ── Buttons ────────────────────────────────────────────────── */
 .button, button {
@@ -915,7 +922,7 @@ button.danger { color: var(--danger); }
 @media (hover: hover) and (pointer: fine) {
   .navlinks a:hover { color: var(--accent); background: var(--accent-soft); }
   .navlinks .account-link:hover { background: var(--white); border-color: var(--ink-2); }
-  .footer-links a:hover { color: var(--accent); }
+  :is(.footer-links, .footer-contact) a:hover { color: var(--accent); }
   /* :where keeps this weak, so a button with its own background never turns into a burgundy block. */
   .button:hover, button:where(:hover:not(:disabled)) { background: var(--accent-hover); border-color: var(--accent-hover); }
   :is(.button.outline, button.outline, .list .form button):hover:not(:disabled) { background: var(--canvas); border-color: var(--muted); color: var(--ink); }
@@ -2040,3 +2047,14 @@ button.month-bar:active:not(:disabled) { transform: none; }
 @media (hover: hover) and (pointer: fine) { .join-invite .button:hover { background: #ecca78; border-color: #ecca78; } }
 .tag { white-space: nowrap; }
 .app .dashboard-grid > .panel + .panel { margin-top: 0; }
+
+/* ── Phones: on guest pages, reading text is at least 16px and labels at least 14px ── */
+@media (max-width: 700px) {
+  .hero-property-title small, .category-nav a, .how-num, .listing-rate .rate-note, .panel-rate .rate-note,
+  .apartment-facts dt, .amenities li small, .room-features h4, .calendar-grid .weekday, .booking-steps li,
+  .reservation-dates :is(.date-name, small), .rate-calendar :is(.rate-when, .rate-kind), :is(.mobile-book-bar, .book-bar) .rate-was { font-size: .875rem; }
+  .room-features h4 { letter-spacing: .03em; }
+  .rate-calendar .rate-foot, .long-stay-rates, .join-help, .member-note { font-size: 1rem; }
+  .footer-contact { gap: 0 24px; }
+  .footer-contact a { display: inline-flex; align-items: center; min-height: 44px; }
+}

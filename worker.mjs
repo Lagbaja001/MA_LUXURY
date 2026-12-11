@@ -1,6 +1,7 @@
 import {quoteBooking, quoteStay, shiftDate} from './pricing.js';
 import { apartmentTypes, legacyRooms, roomPhotography, rooms } from './rooms.mjs';
-import { assets, houseRules, media, qrMatrix } from './assets.mjs';
+import { assets, houseRules, media, pages, qrMatrix, shell } from './assets.mjs';
+import { business as BUSINESS, site as SITE } from './business.mjs';
 import { receiptFromLink, whatsappNumber, whatsappReceipt } from './whatsapp.mjs';
 import { bookingWhatsappNumber } from './booking-phone.js';
 import parsePhoneNumber from 'libphonenumber-js/min';
@@ -543,7 +544,6 @@ function serveMedia(request, [type, encoded]) {
   return new Response(bytes.subarray(start,end+1),{status:206,headers});
 }
 // Public address printed on QR codes, whichever address the owner opened the dashboard from.
-const SITE = 'https://www.maluxuryapartments.com';
 
 // Emails go out through Resend (resend.com) when RESEND_API_KEY and EMAIL_FROM are set in Vercel.
 async function sendEmail(env, to, subject, text, html, replyTo, bcc, attachments) {
@@ -675,7 +675,6 @@ async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
   return {paid:true, confirmed:booking?.status==='confirmed', booking:row.booking, departure:booking?.departure};
 }
 /* ── Payment receipts: emailed to the guest whenever a stay payment is recorded (online or by the owner) ── */
-const BUSINESS = {name:'M.A Luxury Apartments', email:'maluxuryapartment@gmail.com', phone:'+234 816 129 8750', address:'11, Asenuga Street Opebi Ikeja, Lagos, Nigeria.'};
 const paymentMethods = {bank_transfer:'Bank Transfer', card:'Card', pos:'POS', cash:'Cash', online:'Online payment'};
 const receiptMoney = kobo => '₦'+(kobo/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const receiptDay = iso => new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(iso));
@@ -976,7 +975,9 @@ export default {
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
       if (request.method === 'GET' && /^\/$|^\/(stays|join|signup|account(?:\/(?:stays|membership|profile))?|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms|prices|occupancy|requests|blocked))?|staff(?:\/(?:activate|new-booking|log|requests|rooms))?|services|forgot|reset|confirm|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
-        return new Response(assets['/index.html'][1], {headers:{
+        // A filtered list (/stays?type=studio) starts from the plain page, so the full list doesn't flash first.
+        const ready = url.searchParams.has('type') ? null : pages[url.pathname.replace(/(.)\/$/,'$1')];
+        return new Response(ready ?? shell, {headers:{
           'Content-Type':'text/html; charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':/^\/(staff\/activate|reset|confirm)/.test(url.pathname) ? 'no-referrer' : 'same-origin',
           ...( /^\/(owner|staff)(?:\/|$)/.test(url.pathname) ? {'X-Robots-Tag':'noindex, nofollow'} : {} )
         }});

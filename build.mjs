@@ -1,11 +1,23 @@
-import {copyFile, mkdir, readdir, readFile, rename, writeFile} from 'node:fs/promises';
+import {access, copyFile, mkdir, readdir, readFile, rename, writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {buildPages} from './pages.mjs';
 
 const out = new URL('./dist/server/',import.meta.url);
-const assetFiles = {'index.html':'text/html; charset=utf-8','styles.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8','pricing.js':'text/javascript; charset=utf-8','booking-phone.js':'text/javascript; charset=utf-8','sw.js':'text/javascript; charset=utf-8','manifest.webmanifest':'application/manifest+json; charset=utf-8'};
+const assetFiles = {'styles.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8','pricing.js':'text/javascript; charset=utf-8','booking-phone.js':'text/javascript; charset=utf-8','sw.js':'text/javascript; charset=utf-8','manifest.webmanifest':'application/manifest+json; charset=utf-8'};
 const assets = Object.fromEntries(await Promise.all(Object.entries(assetFiles).map(async ([file,type])=>['/'+file,[type,await readFile(new URL('./public/'+file,import.meta.url),'utf8')]])));
 assets['/phone-parser.js'] = ['text/javascript; charset=utf-8',
   await readFile(new URL('./node_modules/libphonenumber-js/bundle/libphonenumber-min.js',import.meta.url),'utf8')];
+// Stop the deploy if a browser script has a syntax error or imports a file that isn't served.
+for (const file of Object.keys(assetFiles).filter(file=>file.endsWith('.js'))) {
+  execFileSync(process.execPath,['--check',fileURLToPath(new URL('./public/'+file,import.meta.url))],{stdio:'inherit'});
+  for (const [,name] of assets['/'+file][1].matchAll(/(?:^import[^;]*?from\s*|\bimport\(|\bloadScript\(|\bimport\s+)['"]([^'"]+)['"]/gm)) {
+    if (name.startsWith('/') && Object.hasOwn(assets,name)) continue;
+    if (!name.startsWith('/')) throw new Error(`public/${file} loads ${name}. Scripts must come from this site: put the file in public/lib.`);
+    await access(new URL('./public'+name,import.meta.url)).catch(()=>{ throw new Error(`public/${file} loads ${name}, but that file doesn’t exist.`); });
+  }
+}
 const previews = new URL('./public/previews/',import.meta.url);
 const mediaTypes = {mp4:'video/mp4',jpg:'image/jpeg',webp:'image/webp',png:'image/png'};
 const mediaFiles = [];
@@ -23,6 +35,13 @@ for (const file of mediaList.filter(file=>!file.includes('/'))) {
   if (manifest['/previews/'+file]?.v !== fingerprint) stale.push(file);
 }
 if (stale.length) throw new Error(`public/media.json is out of date for ${stale.join(', ')}. Run: python3 tools/media.py`);
+// Vercel serves these three straight from public/. They are made here, so edit page.html and pages.mjs instead.
+const {pages, shell, robots, sitemap} = buildPages(await readFile(new URL('./page.html',import.meta.url),'utf8'),manifest);
+for (const [file,type,text] of [['index.html','text/html',pages['/']],['robots.txt','text/plain',robots],['sitemap.xml','application/xml',sitemap]]) {
+  await writeFile(new URL('./public/'+file,import.meta.url),text);
+  if (file!=='index.html') assets['/'+file] = [type+'; charset=utf-8',text];
+}
+assets['/offline.html'] = ['text/html; charset=utf-8',shell];
 assets['/media.json'] = ['application/json; charset=utf-8', JSON.stringify(manifest)];
 // Only the list of media goes in the server bundle; the bytes (needed only where the server itself serves
 // media, e.g. local development) live in media-data.mjs, which is loaded on first use.
@@ -39,6 +58,8 @@ const houseRulesFile = 'MA_Luxury_Guest_House_Rules.pdf';
 const houseRules = {filename:houseRulesFile, content:(await readFile(new URL('./email/'+houseRulesFile,import.meta.url))).toString('base64')};
 const code = `export const houseRules = ${JSON.stringify(houseRules)};
 export const assets = ${JSON.stringify(assets)};
+export const pages = ${JSON.stringify(pages)};
+export const shell = ${JSON.stringify(shell)};
 export const media = ${JSON.stringify(mediaIndex)};
 const modules = {${modules.join(',\n')}};
 const cache = {};
@@ -66,6 +87,7 @@ await writeFile(stagedMedia,`export const mediaData = ${JSON.stringify(mediaData
 await rename(stagedMedia,new URL('media-data.mjs',out));
 await copyFile(new URL('./worker.mjs',import.meta.url),new URL('index.js',out));
 await copyFile(new URL('./rooms.mjs',import.meta.url),new URL('rooms.mjs',out));
+await copyFile(new URL('./business.mjs',import.meta.url),new URL('business.mjs',out));
 await copyFile(new URL('./whatsapp.mjs',import.meta.url),new URL('whatsapp.mjs',out));
 await copyFile(new URL('./public/pricing.js',import.meta.url),new URL('pricing.js',out));
 await copyFile(new URL('./public/booking-phone.js',import.meta.url),new URL('booking-phone.js',out));
