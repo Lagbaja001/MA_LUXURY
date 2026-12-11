@@ -100,19 +100,17 @@ const bathroom = picture('shared-bathroom-full','Bathroom','Marble-look tiling a
 const darienKitchen = picture('darien-kitchen-full','Kitchen');
 const studioKitchen = picture('shared-studio-kitchen-full','Kitchenette','A fitted kitchenette with a sink, gas hob and microwave.');
 const layoutsForPhotos = (id, apartment, {
-  photoPrefix = id, extras = [], apartmentBathroom = bathroom, maxBedroom,
+  photoPrefix = id, extras = [], apartmentBathroom = bathroom,
   studioKitchenette = studioKitchen, studioBathroom = bathroom, studioExtras = []
 } = {}) => {
   const studioBedroom = picture(`${photoPrefix}-studio-bedroom-full`,'Bedroom');
   const studioDesk = picture(`${photoPrefix}-studio-desk-full`,'TV and desk');
-  const maxApartment = maxBedroom ? apartment.filter(scene => !/bedroom/i.test(scene.label)) : apartment;
-  const maxBedrooms = [...(maxBedroom ? [maxBedroom] : []),{...studioBedroom,label:'Studio bedroom'}];
   const maxStudioPhotos = [studioKitchenette,...studioExtras];
   if (studioBathroom && studioBathroom !== bathroom) maxStudioPhotos.push(studioBathroom);
   return {
     [id]: {scenes:[...apartment,apartmentBathroom],extras},
     [id+'-max']: {
-      scenes:[...maxApartment,...maxBedrooms,apartmentBathroom],
+      scenes:[...apartment,{...studioBedroom,label:'Studio bedroom'},apartmentBathroom],
       extras:[
         ...extras,{...studioDesk,label:'Studio TV and desk'},
         ...maxStudioPhotos.map(scene => ({...scene,label:`Studio ${scene.label.toLowerCase()}`}))
@@ -158,11 +156,12 @@ export const roomPhotography = {
   }),
   ...layoutsForPhotos('streamwood',[
     picture('streamwood-living-full','Living room'),
+    picture('streamwood-living-alt-full','Living room TV wall'),
     picture('streamwood-kitchen-full','Kitchen'),
-    picture('streamwood-bedroom-full','First bedroom'),
-    picture('streamwood-bedroom-two-full','Second bedroom')
+    picture('streamwood-bedroom-full','Bedroom','Both main bedrooms share this layout.'),
+    picture('streamwood-workstation-full','Bedroom workstation')
   ],{
-    maxBedroom:picture('streamwood-bedroom-full','Bedroom'),
+    apartmentBathroom:picture('streamwood-bathroom-full','Bathroom','A glass-enclosed shower and a lit vanity mirror.'),
     studioKitchenette:picture('streamwood-studio-kitchenette-full','Kitchenette','A fitted kitchenette with a sink, cooktop and microwave.'),
     studioBathroom:null
   }),
