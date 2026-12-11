@@ -228,8 +228,12 @@ function rateCalendar(room) {
   const periods = ratePeriods(room,today,400).slice(0,3);
   if (periods.length<2) return '';
   const offer = currentOffer(room,today);
+  const currentRateSince = offer?.december ? rateChanges(room,today,21,0).previous?.since : null;
   const when = (period,i) => {
-    if (i===0 && offer?.december) return rateRange(offer.starts,period.to);
+    if (i===0 && offer?.december) {
+      const start = currentRateSince > offer.starts ? currentRateSince : offer.starts;
+      return rateRange(start,period.to);
+    }
     if (i===0 && period.label!==normalDecemberRateName) return `Now – ${rateDay(period.to)}`;
     if (i===periods.length-1 && period.to!==period.from) return `From ${dateLabel.format(new Date(period.from))}`;
     return rateRange(period.from,period.to);
