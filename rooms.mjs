@@ -100,19 +100,28 @@ const bathroom = picture('shared-bathroom-full','Bathroom','Marble-look tiling a
 const darienKitchen = picture('darien-kitchen-full','Kitchen');
 const studioKitchen = picture('shared-studio-kitchen-full','Kitchenette','A fitted kitchenette with a sink, gas hob and microwave.');
 const layoutsForPhotos = (id, apartment, {
-  photoPrefix = id, extras = [], apartmentBathroom = bathroom, maxBedroom, hasStudioBedroomPhoto = true
+  photoPrefix = id, extras = [], apartmentBathroom = bathroom, maxBedroom, hasStudioBedroomPhoto = true,
+  studioKitchenette = studioKitchen, studioBathroom = bathroom, studioExtras = []
 } = {}) => {
   const studioBedroom = hasStudioBedroomPhoto ? [picture(`${photoPrefix}-studio-bedroom-full`,'Bedroom')] : [];
   const studioDesk = picture(`${photoPrefix}-studio-desk-full`,'TV and desk');
   const maxApartment = maxBedroom ? apartment.filter(scene => !/bedroom/i.test(scene.label)) : apartment;
   const maxBedrooms = maxBedroom ? [maxBedroom] : studioBedroom.map(scene => ({...scene,label:'Studio bedroom'}));
+  const maxStudioPhotos = [studioKitchenette,...studioExtras];
+  if (studioBathroom !== bathroom) maxStudioPhotos.push(studioBathroom);
   return {
     [id]: {scenes:[...apartment,apartmentBathroom],extras},
     [id+'-max']: {
       scenes:[...maxApartment,...maxBedrooms,apartmentBathroom],
-      extras:[...extras,{...studioDesk,label:'Studio TV and desk'},{...studioKitchen,label:'Studio kitchenette'}]
+      extras:[
+        ...extras,{...studioDesk,label:'Studio TV and desk'},
+        ...maxStudioPhotos.map(scene => ({...scene,label:`Studio ${scene.label.toLowerCase()}`}))
+      ]
     },
-    [id+'-studio']: {scenes:[...studioBedroom,studioDesk,studioKitchen,bathroom]}
+    [id+'-studio']: {
+      scenes:[...studioBedroom,studioDesk,studioKitchenette,studioBathroom],
+      ...(studioExtras.length ? {extras:studioExtras} : {})
+    }
   };
 };
 
@@ -143,7 +152,9 @@ export const roomPhotography = {
   ],{
     apartmentBathroom:picture('westmont-bathroom-full','Bathroom','A glass-enclosed shower and a lit vanity mirror.'),
     extras:[picture('westmont-hallway-full','Hallway')],
-    hasStudioBedroomPhoto:false
+    studioKitchenette:picture('westmont-studio-kitchenette-full','Kitchenette',studioKitchen.text),
+    studioBathroom:picture('westmont-studio-bathroom-full','Bathroom','A glass-enclosed shower and a lit vanity mirror.'),
+    studioExtras:[picture('westmont-studio-kitchenette-detail','Kitchenette close-up')]
   }),
   ...layoutsForPhotos('streamwood',[
     picture('streamwood-living-full','Living room'),
