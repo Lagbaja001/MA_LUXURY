@@ -1,6 +1,6 @@
 export const apartmentTypes = [
-  {id:'three-bedroom', label:'Three Bedrooms'},
-  {id:'two-bedroom', label:'Two Bedrooms'},
+  {id:'three-bedroom', label:'Three-Bedroom'},
+  {id:'two-bedroom', label:'Two-Bedroom'},
   {id:'studio', label:'Studio'}
 ];
 
@@ -32,13 +32,13 @@ function convertible(id, name, options) {
   const studio = id+'-studio';
   return [
     {id:id+'-max', name:name+' Max', type:'three-bedroom', resources:[main,studio],
-      description:'The full three-bedroom apartment for up to 6 guests: a living room, a fitted kitchen, two bedrooms and the connecting studio opened up as the third.',
+      description:'The full three-bedroom apartment with a living room, a fitted kitchen, two bedrooms and the connecting studio opened up as the third. Maximum 6 guests.',
       features:apartmentFeatures(options)},
     {id, name, type:'two-bedroom', resources:[main],
-      description:'A two-bedroom apartment for up to 4 guests, with a living room and a fitted kitchen. The door to the connecting studio stays locked.',
+      description:'A two-bedroom apartment with a living room and a fitted kitchen. Maximum 4 guests. The door to the connecting studio stays locked.',
       features:apartmentFeatures(options)},
     {id:studio, name:name+' Studio', type:'studio', resources:[studio],
-      description:'A stylish studio for up to 2 guests, perfect for couples or individuals, with its own kitchenette and bathroom. The door to the connecting apartment stays locked.',
+      description:'A studio with its own kitchenette and bathroom. Maximum 2 guests. The door to the connecting apartment stays locked.',
       features:studioFeatures}
   ].map(room => ({...room, group:id}));
 }
@@ -68,13 +68,13 @@ const cautionFeeKobo = 5_000_000;
 
 export const rooms = [
   {id:'countryside-max', name:'Countryside Max', type:'three-bedroom', resources:['countryside'],
-    description:'A three-bedroom apartment for up to 6 guests, with a living room and fireplace, a fitted kitchen and a lounge with a swing chair.',
+    description:'A three-bedroom apartment with a living room and fireplace, a fitted kitchen and a lounge with a swing chair. Maximum 6 guests.',
     features:apartmentFeatures({seating:'Luxurious leather chairs', extras:['Fireplace'], also:['Lounge with a swing chair']})},
   ...convertible('westmont','Westmont',{seating:'Luxurious leather chairs', extras:['Fireplace']}),
   ...convertible('derry','Darien'),
   ...convertible('streamwood','Streamwood'),
   {id:'plydon-hills', name:'Clarendon Hills Studio', type:'studio', resources:['plydon-hills'],
-    description:'A stylish standalone studio for up to 2 guests, perfect for couples or individuals, with its own kitchenette and bathroom.',
+    description:'A standalone studio with its own kitchenette and bathroom. Maximum 2 guests.',
     features:studioFeatures},
   // ₦500 apartment for testing online payment. Unlisted: only reachable at /apartment/test-apartment.
   {id:'test-apartment', name:'Test Apartment', type:'studio', resources:['test-apartment'], unlisted:true,
@@ -98,15 +98,17 @@ const bathroom = picture('shared-bathroom-full','Bathroom','Marble-look tiling a
 const darienKitchen = picture('darien-kitchen-full','Kitchen');
 const studioKitchen = picture('shared-studio-kitchen-full','Kitchenette','A fitted kitchenette with a sink, gas hob and microwave.');
 const layoutsForPhotos = (id, apartment, {
-  photoPrefix = id, extras = [], maxKitchen, hasStudioBedroomPhoto = true
+  photoPrefix = id, extras = [], maxKitchen, maxBedroom, hasStudioBedroomPhoto = true
 } = {}) => {
   const studioBedroom = hasStudioBedroomPhoto ? [picture(`${photoPrefix}-studio-bedroom-full`,'Bedroom')] : [];
   const studioDesk = picture(`${photoPrefix}-studio-desk-full`,'TV and desk');
-  const maxApartment = apartment.map(scene => maxKitchen && scene.label === 'Kitchen' ? maxKitchen : scene);
+  const maxApartment = (maxBedroom ? apartment.filter(scene => !/bedroom/i.test(scene.label)) : apartment)
+    .map(scene => maxKitchen && scene.label === 'Kitchen' ? maxKitchen : scene);
+  const maxBedrooms = maxBedroom ? [maxBedroom] : studioBedroom.map(scene => ({...scene,label:'Studio bedroom'}));
   return {
     [id]: {scenes:[...apartment,bathroom],extras},
     [id+'-max']: {
-      scenes:[...maxApartment,...studioBedroom.map(scene => ({...scene,label:'Studio bedroom'})),bathroom],
+      scenes:[...maxApartment,...maxBedrooms,bathroom],
       extras:[...extras,{...studioDesk,label:'Studio TV and desk'},{...studioKitchen,label:'Studio kitchenette'}]
     },
     [id+'-studio']: {scenes:[...studioBedroom,studioDesk,studioKitchen,bathroom]}
@@ -136,13 +138,13 @@ export const roomPhotography = {
     picture('westmont-living-full','Living room'),
     picture('westmont-kitchen-full','Kitchen'),
     picture('westmont-bedroom-two-full','Bedroom')
-  ],{maxKitchen:darienKitchen}),
+  ],{maxKitchen:darienKitchen,hasStudioBedroomPhoto:false}),
   ...layoutsForPhotos('streamwood',[
     picture('streamwood-living-full','Living room'),
     picture('streamwood-kitchen-full','Kitchen'),
     picture('streamwood-bedroom-full','First bedroom'),
     picture('streamwood-bedroom-two-full','Second bedroom')
-  ],{hasStudioBedroomPhoto:false}),
+  ],{maxBedroom:picture('streamwood-bedroom-full','Bedroom'),hasStudioBedroomPhoto:false}),
   ...layoutsForPhotos('derry',[
     picture('darien-living-full','Living room'),
     darienKitchen,
@@ -155,9 +157,8 @@ export const roomPhotography = {
   'plydon-hills': {
     scenes:[
       picture('clarendon-bedroom-full','Bedroom'),
-      picture('clarendon-television-full','TV wall'),
+      picture('clarendon-television-full','TV console'),
       picture('clarendon-kitchen-full','Kitchenette'),
-      bathroom,
       picture('clarendon-hills-outdoor-lounge','Outdoor sit-out','An outdoor seating area with views over the neighbourhood.')
     ],
     extras:[picture('clarendon-bedroom-alt-full','Bedroom from the other side')]

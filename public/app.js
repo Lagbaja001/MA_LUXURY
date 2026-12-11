@@ -258,7 +258,7 @@ const listing = (room, eager, heading, order=0) => `<article class="apartment-ca
     <div class="card-image">${photo(room,eager?'':'loading="lazy"') || '<span class="photo-pending">Photo coming soon</span>'}${priceFlag(room)}</div>
     <div class="listing-caption">
       <${heading}>${esc(room.name)}</${heading}>
-      <p>${room.partner ? esc(room.location) : room.capacity ? 'Up to '+guestLabel(room.capacity) : ''}</p>
+      <p>${room.partner ? esc(room.location) : room.capacity ? 'Maximum '+guestLabel(room.capacity) : ''}</p>
       ${listingRate(room,false)}
     </div>
   </a>
@@ -277,7 +277,7 @@ function catalog() {
       <p data-reveal="blur" style="--d:3">Studios, two-bedroom and three-bedroom stays. Free Wi‑Fi, 55-inch smart TVs with Netflix and YouTube, air conditioning and 24/7 solar power in every apartment.</p>
       <a class="button" href="/stays">Browse apartments</a>
     </div>
-    ${featured ? `<a class="hero-property" href="/apartment/countryside-max"><span class="hero-property-title">Countryside Max<small>Three bedrooms · Up to ${guestLabel(featured.capacity ?? 6)}</small></span>${chevron('right')}</a>` : ''}
+    ${featured ? `<a class="hero-property" href="/apartment/countryside-max"><span class="hero-property-title">Countryside Max<small>Three-Bedroom · Maximum ${guestLabel(featured.capacity ?? 6)}</small></span>${chevron('right')}</a>` : ''}
   </section>` : '') + renderCatalog(home) + (home ? howSection() + storySection(featured) + readySection() + stayRail() : '');
   wireReveals(main);
   if (home) wireStayScroll();
@@ -293,19 +293,19 @@ const storyRooms = [
 ];
 const bookingSteps = [
   ['Pick your dates','Choose check-in and checkout on the calendar.'],
-  ['Add the guest','The staying guest’s name and one ID.'],
-  ['Pay to confirm','Full payment confirms your booking.'],
-  ['Check in','From 2 p.m. Checkout is by 11 a.m.']
+  ['Add guest details','Enter the guest’s name and upload their ID.'],
+  ['Confirm your booking','Pay to confirm your reservation.'],
+  ['Check-in and checkout','Check-in: 2 p.m. Checkout: 11 a.m.']
 ];
-const readyChecklist = ['Cleaner assigned','Room cleaned','Condition checked','Marked ready'];
+const readyChecklist = ['Cleaner assigned','Room cleaned','Final room check','Marked ready'];
 const keyIcon = '<span class="key-card" aria-hidden="true"><span></span></span>';
 const checkIcon = svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>','class="check"');
 
 function howSection() {
   return `<section class="how" data-chapter="Booking" data-time="14:20" aria-labelledby="how-heading">
     <div class="frame">
-      <div class="section-head"><h2 id="how-heading" data-reveal="words">${words('How booking works.')}</h2>
-        <p data-reveal="blur" style="--d:2">Four steps, all on this site.</p></div>
+      <div class="section-head"><h2 id="how-heading" data-reveal="words">${words('Booking process')}</h2>
+        <p data-reveal="blur" style="--d:2">Book your stay in four steps.</p></div>
       <ol class="how-track" id="how-track">
         <span class="how-line" aria-hidden="true"><span class="how-fill"></span>${keyIcon}</span>
         ${bookingSteps.map(([title,text],i)=>`<li class="how-step"><span class="how-dot" aria-hidden="true"></span><span class="how-num">0${i+1}</span><h3>${title}</h3><p>${text}</p></li>`).join('')}
@@ -316,7 +316,7 @@ function howSection() {
 function storySection(featured) {
   return `<section class="story" id="story" aria-labelledby="story-heading">
     <div class="frame">
-      <div class="section-head"><p class="story-kicker" data-reveal>Three bedrooms · Up to ${guestLabel(featured?.capacity ?? 6)}</p>
+      <div class="section-head"><p class="story-kicker" data-reveal>Three-Bedroom · Maximum ${guestLabel(featured?.capacity ?? 6)}</p>
         <h2 id="story-heading" data-reveal="words">${words('Inside Countryside Max.')}</h2></div>
       <div class="story-body">
         <div class="story-steps">${storyRooms.map((room,i)=>`<article class="story-step" data-step="${i}" data-chapter="${room.label}" data-time="${room.time}">
@@ -619,7 +619,7 @@ const shiftMonth = (month, offset) => {
 
 function dateControls(showTimes = false) {
   return `<div class="reservation-dates" role="group" aria-label="Stay dates">
-    ${[['arrival','Check-in','From 2 p.m.'],['departure','Checkout','By 11 a.m.']].map(([part,label,time])=>
+    ${[['arrival','Check-in','From 2 p.m.'],['departure','Checkout','11 a.m.']].map(([part,label,time])=>
       `<button type="button" data-date-part="${part}" aria-controls="calendar-months" aria-pressed="${part==='arrival'}" disabled>
         <span class="date-name">${label}</span><strong>Select a date</strong>${showTimes ? `<small>${time}</small>` : ''}
       </button>`).join('')}
@@ -994,7 +994,7 @@ async function wireAvailability(room) {
         return;
       }
       document.getElementById('review-arrival').textContent = dateLabel.format(new Date(arrival))+' from 2 p.m.';
-      document.getElementById('review-departure').textContent = dateLabel.format(new Date(departure))+' by 11 a.m.';
+      document.getElementById('review-departure').textContent = dateLabel.format(new Date(departure))+' at 11 a.m.';
       document.getElementById('review-stay').textContent = nightLabel(nights(departure))+' · '+guestLabel(Number(fields.guestCount.value));
       document.getElementById('review-guest').textContent = fields.guestName.value.trim()+' · '+documentLabels[fields.idType.value];
       document.getElementById('review-whatsapp').textContent = '+'+whatsapp;
@@ -1038,7 +1038,7 @@ function apartment(room) {
   const scenes = scenesFor(room);
   const photos = roomPhotos(room);
   const bookable = !room.retired;
-  const facts = [typeLabel(room.type), room.capacity && 'Up to '+guestLabel(room.capacity), room.location].filter(Boolean).map(esc).join(' · ');
+  const facts = [typeLabel(room.type), room.capacity && 'Maximum '+guestLabel(room.capacity), room.location].filter(Boolean).map(esc).join(' · ');
   const book = label => bookable ? `<a class="button big" href="#dates">${label}</a>` : '';
   const mediaButtons = (photos.length>1 ? `<button type="button" class="glass" data-open-photo="0">${gridIcon}<span>All ${photos.length} photos</span></button>` : '')
     + (room.video ? `<button type="button" class="glass" data-open-tour>${playIcon}<span>Video</span></button>` : '');
@@ -1079,9 +1079,9 @@ function apartment(room) {
 function apartmentFacts(room) {
   const facts = [
     room.bedrooms!==undefined && ['Bedrooms', room.bedrooms ? String(room.bedrooms) : 'Studio'],
-    room.capacity && ['Guests', 'Up to '+room.capacity],
+    room.capacity && ['Guests', 'Maximum '+guestLabel(room.capacity)],
     ['Check-in', 'From 2 p.m.'],
-    ['Checkout', 'By 11 a.m.']
+    ['Checkout', '11 a.m.']
   ].filter(Boolean);
   return `<dl class="apartment-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${amenityList(room)}${featureList(room)}`;
 }
@@ -1097,7 +1097,7 @@ const amenityInfo = {
 function featureList(room) {
   const groups = Object.entries(room.features ?? {});
   if (!groups.length) return '';
-  return `<section class="room-features" aria-labelledby="features-heading"><h3 id="features-heading">In the apartment</h3><div>${groups.map(([group, items]) =>
+  return `<section class="room-features" aria-labelledby="features-heading"><h3 id="features-heading">${esc(room.name)} Features</h3><div>${groups.map(([group, items]) =>
     `<div><h4>${esc(group)}</h4><ul>${items.map(item => `<li>${esc(item)}</li>`).join('')}</ul></div>`).join('')}</div></section>`;
 }
 function amenityList(room) {
@@ -1225,7 +1225,7 @@ function stayCard(b) {
       <dl class="stay-dates">
         <div><dt>Check-in</dt><dd>${shortDate.format(new Date(b.arrival))}</dd><small>From 2 p.m.</small></div>
         <span class="stay-nights" aria-hidden="true">${nightLabel(nights)}</span>
-        <div><dt>Checkout</dt><dd>${shortDate.format(new Date(b.departure))}</dd><small>By 11 a.m.</small></div>
+        <div><dt>Checkout</dt><dd>${shortDate.format(new Date(b.departure))}</dd><small>11 a.m.</small></div>
       </dl>
       <p class="stay-meta">${[b.guest_count && guestLabel(b.guest_count), b.guest_name && 'Staying guest '+esc(b.guest_name)+(b.booked_for==='someone_else'?' (booked by you)':'')].filter(Boolean).join(' · ')}</p>
       ${money.length ? `<dl class="stay-money">${money.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''}
@@ -1545,7 +1545,7 @@ async function services(preferRoom='', feedback='') {
       : '<p class="panel-note">We couldn’t check availability. <button type="button" class="outline small" id="retry-extension">Try again</button></p>';
   main.innerHTML = `${servicesBar()}<section class="frame room-page">${serviceHero(room,'Room services',name,room?.type ? typeLabel(room.type) : '')}
     ${active.length>1 ? `<div class="segmented room-switch" role="group" aria-label="Your apartments">${active.map(b=>`<button type="button" data-stay="${esc(b.id)}" aria-pressed="${b.id===stay.id}">${esc(b.roomName ?? roomName(b.room))}</button>`).join('')}</div>` : ''}
-    <div class="room-stay"><div><span>Your stay</span><strong>${esc(dayMonth.format(new Date(stay.arrival)))} – ${esc(dayMonth.format(new Date(stay.departure)))}</strong><small>${plural(nightsBetween(stay.arrival,stay.departure),'night')}</small></div><div><span>Checkout</span><strong>${esc(shortDate.format(new Date(stay.departure)))}</strong><small>By 11 a.m.</small></div></div>
+    <div class="room-stay"><div><span>Your stay</span><strong>${esc(dayMonth.format(new Date(stay.arrival)))} – ${esc(dayMonth.format(new Date(stay.departure)))}</strong><small>${plural(nightsBetween(stay.arrival,stay.departure),'night')}</small></div><div><span>Checkout</span><strong>${esc(shortDate.format(new Date(stay.departure)))}</strong><small>11 a.m.</small></div></div>
     ${amountDue(stay) ? `<section class="panel extension-due">${panelHead('Pay for your extra nights')}${extensionNote(stay)}${payButton(stay)}</section>` : ''}
     <a class="join-strip" href="${member.member ? '/account/membership' : '/join'}"><span class="member-mark" aria-hidden="true"></span><span>${member.member ? `<strong>${esc(member.tier)} member</strong><small>${pointsText(member.points)} points</small>` : '<strong>Become a member</strong><small>Collect points from this stay.</small>'}</span>${icon.arrow}</a>
     <section class="panel">${panelHead('Ask for something')}${form('guest-request',requestFields(asked.kinds),'Send request')}
