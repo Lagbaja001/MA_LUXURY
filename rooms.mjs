@@ -12,17 +12,18 @@ const layouts = {
 
 // What each apartment comes with, from the MA Luxury price lists.
 const kitchen = ['Microwave','Electric kettle','Pots, frying pan and knives','Plates, bowls, cups and cutlery'];
-const bedroom = ['Queen-size bed','55-inch smart TV','1.5 HP air conditioning','Reading table and office chair','Mirror'];
+const workstation = 'Workstation with an office chair';
+const bedroom = ['Queen-size bed','55-inch smart TV','1.5 HP air conditioning',workstation,'Mirror'];
 const studioFeatures = {
   Studio: bedroom,
   Kitchenette: ['90-litre fridge','2-burner gas cooker',...kitchen],
   Also: ['Fire extinguisher','Dust bin']
 };
-function apartmentFeatures({seating='L-shaped sofa', extras=[], also=[], workstationInEveryBedroom=false} = {}) {
+function apartmentFeatures({seating='L-shaped sofa', extras=[], also=[]} = {}) {
   return {
     'Living room': ['65-inch smart TV','Home theatre',seating,'Marble stool',...extras],
-    Bedrooms: bedroom.map(item => workstationInEveryBedroom && item==='Reading table and office chair'
-      ? 'Workstation with an office chair in every bedroom'
+    Bedrooms: bedroom.map(item => item===workstation
+      ? `${workstation} in every bedroom`
       : item.replace('Queen-size bed','Queen-size beds').replace('55-inch smart TV','55-inch smart TV in every bedroom')),
     Kitchen: ['350-litre fridge','4-burner gas cooker','Kitchen hood',...kitchen.slice(0,2),'Electric blender',...kitchen.slice(2)],
     Also: ['Wi‑Fi router','Personal service intercom','Fire extinguisher',...also]
@@ -72,7 +73,7 @@ export const rooms = [
   {id:'countryside-max', name:'Countryside Max', type:'three-bedroom', resources:['countryside'],
     description:'A three-bedroom apartment with a living room and fireplace, a fitted kitchen and a lounge with a swing chair. Maximum 6 guests.',
     features:apartmentFeatures({seating:'Luxurious leather chairs', extras:['Fireplace'], also:['Lounge with a swing chair']})},
-  ...convertible('westmont','Westmont',{seating:'Luxurious leather chairs', extras:['Fireplace'], workstationInEveryBedroom:true}),
+  ...convertible('westmont','Westmont',{seating:'Luxurious leather chairs', extras:['Fireplace']}),
   ...convertible('derry','Darien'),
   ...convertible('streamwood','Streamwood'),
   {id:'plydon-hills', name:'Clarendon Hills Studio', type:'studio', resources:['plydon-hills'],
@@ -159,7 +160,7 @@ export const roomPhotography = {
     picture('streamwood-living-alt-full','Living room TV wall'),
     picture('streamwood-kitchen-full','Kitchen'),
     picture('streamwood-bedroom-full','Bedroom','Both main bedrooms share this layout.'),
-    picture('streamwood-workstation-full','Bedroom workstation')
+    picture('streamwood-workstation-full','Bedroom workstation','Every bedroom has a workstation with an office chair.')
   ],{
     apartmentBathroom:picture('streamwood-bathroom-full','Bathroom','A glass-enclosed shower and a lit vanity mirror.'),
     studioKitchenette:picture('streamwood-studio-kitchenette-full','Kitchenette','A fitted kitchenette with a sink, cooktop and microwave.'),
