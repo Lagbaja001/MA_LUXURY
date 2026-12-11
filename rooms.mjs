@@ -177,12 +177,12 @@ export const roomPhotography = {
   ]}),
   'plydon-hills': {
     scenes:[
-      picture('clarendon-bedroom-full','Bedroom'),
-      picture('clarendon-television-full','TV console'),
+      picture('clarendon-studio-bedroom-full','Bedroom'),
+      picture('clarendon-television-full','TV and workstation'),
       picture('clarendon-kitchen-full','Kitchenette'),
+      picture('clarendon-bathroom-full','Bathroom'),
       picture('clarendon-hills-outdoor-lounge','Outdoor sit-out','An outdoor seating area with views over the neighbourhood.')
-    ],
-    extras:[picture('clarendon-bedroom-alt-full','Bedroom from the other side')]
+    ]
   },
   'test-apartment': {scenes:[picture('clarendon-bedroom-full','Bedroom')]}
 };
