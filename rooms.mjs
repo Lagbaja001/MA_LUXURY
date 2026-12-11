@@ -127,7 +127,13 @@ const layoutsForPhotos = (id, apartment, {
 export const roomPhotography = {
   'countryside-max': {
     scenes:[
-      picture('countryside-living-full','Living room','A sectional sofa and a wall-mounted TV.'),
+      {
+        ...picture('countryside-living-full','Living room','A sectional sofa and a wall-mounted TV.'),
+        views:[
+          picture('countryside-living-full','Wide view'),
+          picture('countryside-living-fireplace-full','TV and fireplace')
+        ]
+      },
       picture('countryside-kitchen-full','Kitchen','A fitted kitchen with a gas hob, an oven and a microwave.'),
       picture('countryside-bedroom-one-full','Bedroom','All three bedrooms share the same layout.'),
       picture('countryside-workstation-full','Bedroom workstation','Every bedroom has a workstation with an office chair.'),
