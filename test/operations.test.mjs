@@ -135,6 +135,7 @@ test('guests arriving tomorrow get one reminder, and a failed one is tried again
   assert.equal((await (await cron('fixture-cron')).json()).sent,early ? 0 : 1);
   assert.equal((await (await cron('fixture-cron')).json()).sent,0);
   if (!early) assert.deepEqual(mail.map(m=>[m.to[0],m.subject]),[['guest@example.test','Your stay at Darien starts tomorrow']]);
+  if (!early) assert.equal(mail[0].reply_to,'booking@maluxuryapartments.com');
 });
 
 test('a no-show frees the dates and can be undone while they are free',async()=>{

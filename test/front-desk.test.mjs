@@ -88,6 +88,11 @@ test('walk-ins, the log book, working hours and paused staff', async t=>{
   assert.equal(payment.method,'cash');
   const receipt = await owner('receipt-document?transaction='+payment.id);
   assert.equal(receipt.guestName,'Bola');
+  // Guests see booking@ and info@ and reply to booking@; the Gmail inbox only gets the copy.
+  assert.equal(mail[0].reply_to,'booking@maluxuryapartments.com');
+  for (const body of [receipt.html,mail[0].html,mail[0].text]) {
+    assert.ok(body.includes('booking@maluxuryapartments.com') && body.includes('info@maluxuryapartments.com') && !body.includes('gmail.com'));
+  }
   assert.equal(receipt.whatsapp,'2348031234567');
   assert.equal((await owner('receipt-send',{transaction:payment.id})).status,409);
   assert.equal((await owner('walk-in',{...stay,room:'derry',arrival:day(20),departure:day(21),total:'1000',paid:'2000',method:'cash'})).status,400);

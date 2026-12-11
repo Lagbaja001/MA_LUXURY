@@ -751,7 +751,7 @@ function receiptEmail(r, withHouseRules = false) {
   </tr></table>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:42px"><tr>
     <td valign="top" width="50%" class="col" style="padding-right:12px">${label('From')}<div style="font:700 15px/1.4 ${sans};color:#111;padding:7px 0 8px">${BUSINESS.name}</div>
-      ${small(BUSINESS.email)}${small(BUSINESS.bookingEmail)}${small(BUSINESS.infoEmail)}${small(BUSINESS.phone)}${small(BUSINESS.address)}</td>
+      ${small(BUSINESS.bookingEmail)}${small(BUSINESS.infoEmail)}${small(BUSINESS.phone)}${small(BUSINESS.address)}</td>
     <td valign="top" width="50%" class="col">${label('Bill to')}<div style="font:700 15px/1.4 ${sans};color:#111;padding:7px 0 8px">${e(r.guestName)}</div>
       ${small(e(r.guestEmail || (r.guestWhatsapp ? '+'+r.guestWhatsapp : 'Walk-in guest')))}</td>
   </tr></table>
@@ -790,7 +790,7 @@ ${withHouseRules ? '<tr><td align="center" style="padding:24px 28px 0;color:#555
     ...r.lines.map(line => `${line.description}: ${line.nights} × ${receiptMoney(line.rate)} = ${receiptMoney(line.total)}`), '',
     `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount: ${receiptMoney(r.discount)}`, `Tax: ${receiptMoney(r.tax)}`, `Refundable caution deposit: ${receiptMoney(r.caution)}`,
     `TOTAL: ${receiptMoney(r.total)}`, `Deposit Paid: ${receiptMoney(r.paid)}`, `BALANCE DUE: ${receiptMoney(r.balance)}`, '',
-    `${BUSINESS.name} · ${BUSINESS.email} · ${BUSINESS.phone}`, `Bookings: ${BUSINESS.bookingEmail}`, `Other enquiries: ${BUSINESS.infoEmail}`, BUSINESS.address, '', ...(withHouseRules ? ['Please read the attached guest house rules before your stay.', ''] : []), 'Thank you for choosing M.A Luxury Apartments.'].join('\n');
+    `${BUSINESS.name} · ${BUSINESS.phone}`, `Bookings: ${BUSINESS.bookingEmail}`, `Other enquiries: ${BUSINESS.infoEmail}`, BUSINESS.address, '', ...(withHouseRules ? ['Please read the attached guest house rules before your stay.', ''] : []), 'Thank you for choosing M.A Luxury Apartments.'].join('\n');
   return [`Your M.A Luxury receipt #${r.number}`, text, html];
 }
 async function emailReceipt(env, stmt, transactionId) {
@@ -798,12 +798,12 @@ async function emailReceipt(env, stmt, transactionId) {
   const receipt = await receiptFor(stmt, transactionId);
   if (!receipt) return null;
   if (!receipt.guestEmail) {   // A walk-in who gave no email: MA Luxury still gets its copy, and the guest's goes on WhatsApp.
-    await sendEmail(env, BUSINESS.email, ...receiptEmail(receipt), BUSINESS.email);
+    await sendEmail(env, BUSINESS.email, ...receiptEmail(receipt), BUSINESS.bookingEmail);
     return null;
   }
   // The guest gets the receipt; MA Luxury gets a hidden copy of every one.
   const copy = receipt.guestEmail.toLowerCase()===BUSINESS.email ? null : BUSINESS.email;
-  await sendEmail(env, receipt.guestEmail, ...receiptEmail(receipt,true), BUSINESS.email, copy, [houseRules]);
+  await sendEmail(env, receipt.guestEmail, ...receiptEmail(receipt,true), BUSINESS.bookingEmail, copy, [houseRules]);
   await stmt('UPDATE stay_transactions SET receipt_sent=? WHERE id=?', new Date().toISOString(), transactionId).run();
   return receipt.guestEmail;
 }
@@ -882,7 +882,7 @@ async function bookingMail(env, stmt, booking, kind) {
     const footer = `Questions? Call or WhatsApp ${BUSINESS.phone}, or reply to this email.`;
     await sendEmail(env,b.email,kind==='reminder' ? `Your stay at ${room.name} starts tomorrow` : `${heading}: ${room.name}`,
       [heading,'',intro,'',...list.map(([label,value])=>`${label}: ${value}`),'',footer,'','MA Luxury'].join('\n'),
-      mailPage(heading,intro,list,footer,['View my stay',SITE+'/account']),BUSINESS.email);
+      mailPage(heading,intro,list,footer,['View my stay',SITE+'/account']),BUSINESS.bookingEmail);
     // Someone told today about a stay that starts by tomorrow doesn't need a reminder as well.
     if (kind!=='reminder' && b.arrival<=dateShift(today(),1)) {
       await stmt("INSERT INTO booking_messages (booking,kind,sent_at) VALUES (?,'reminder',?) ON CONFLICT(booking,kind) DO NOTHING",b.id,new Date().toISOString()).run();
@@ -1691,7 +1691,7 @@ async function api(request, env, url) {
     const to = list.map(emailAddress);
     const name = typeof data.name==='string' && data.name.trim() ? data.name.trim().slice(0,80) : 'Sample Guest';
     const [subject, text, html] = receiptEmail({...sampleReceipt(), guestName:name, guestEmail:to[0]},true);
-    try { await sendEmail(env, to, 'Sample: '+subject, text, html, BUSINESS.email, null, [houseRules]); }
+    try { await sendEmail(env, to, 'Sample: '+subject, text, html, BUSINESS.bookingEmail, null, [houseRules]); }
     catch (error) { console.error('Sample receipt email failed', error); fail('The email service refused this email: '+(error.reason ?? 'unknown reason'),502); }
     return json({email:to.join(', ')});
   }
