@@ -241,6 +241,9 @@ button.glass {
 }
 .card-image::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(28 20 24 / .06); pointer-events: none; }
 .card-image img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 55%; }
+.listing-link[href="/apartment/streamwood-studio"] .card-image img[src^="/previews/streamwood-studio-bedroom-full.webp"] {
+  transform: scaleX(-1);
+}
 .listing-caption { padding: 12px 2px 0; }
 .listing-caption :is(h2, h3, h4) { font-size: 1.02rem; font-weight: 700; letter-spacing: -.012em; }
 .listing-caption p { margin: 2px 0 0; font-size: .9rem; color: var(--muted); }
