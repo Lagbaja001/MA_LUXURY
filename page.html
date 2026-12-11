@@ -31,7 +31,7 @@
         '/owner': ['dashboard', 'cleaning', 'caution-fees'], '/owner/bookings': ['dashboard', 'booking-sheet-sync'], '/owner/rooms': ['dashboard', 'room-status'],
         '/owner/housekeeping': ['cleaning', 'staff-directory'], '/owner/requests': ['guest-requests'], '/owner/reports': ['dashboard'], '/owner/log': ['log-book'],
         '/owner/new-booking': ['walk-in'], '/owner/prices': ['prices'], '/owner/occupancy': ['occupancy'], '/owner/caution-fees': ['caution-fees'],
-        '/owner/staff': ['staff-directory', 'shifts'], '/owner/blocked': ['blocked-guests'], '/owner/partners': ['partner-catalog'],
+        '/owner/staff': ['staff-directory', 'shifts'], '/owner/blocked': ['blocked-guests'], '/owner/admins': ['admins'], '/owner/partners': ['partner-catalog'],
         '/staff': ['dashboard', 'cleaning', 'shifts', 'guest-requests']
       }[path] || []).forEach(function (name) { ask(name); });
     })();

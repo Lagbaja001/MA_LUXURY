@@ -126,7 +126,9 @@ const icon = {
   money: svg('<rect x="2.5" y="6" width="19" height="12.5" rx="2.5"/><circle cx="12" cy="12.25" r="2.75"/><path d="M6 9.5v.01M18 15v.01"/>'),
   shield: svg('<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/>'),
   key: svg('<circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8L20 3M16.5 6.5l2.5 2.5M14 9l2 2"/>'),
+  admin: svg('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="10" r="2.75"/><path d="M6.8 18.4c.9-2.2 2.8-3.4 5.2-3.4s4.3 1.2 5.2 3.4"/>'),
   people: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.8a3.5 3.5 0 010 6.4M18.2 14.8c1.8.7 3 2.4 3.3 5.2"/>'),
+  home: svg('<path d="M3.5 11L12 4l8.5 7M6 9.2V20h12V9.2M10 20v-5.5h4V20"/>'),
   building: svg('<path d="M4 21V5.5L13 3v18M13 9h7v12M2.5 21h19M7.5 8h2M7.5 12h2M7.5 16h2M16.5 13h.01M16.5 17h.01"/>'),
   out: svg('<path d="M15 4h3.5A1.5 1.5 0 0120 5.5v13a1.5 1.5 0 01-1.5 1.5H15M10 16l4-4-4-4M14 12H4"/>'),
   download: svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
@@ -165,12 +167,12 @@ function toast(message, error=false) {
   setTimeout(()=>{ item.dataset.leaving=''; setTimeout(()=>item.remove(),260); }, error ? 6000 : 3800);
 }
 const ownerNav = [
-  ['Operations',[['/owner','Today',icon.today],['/owner/bookings','Reservations',icon.calendar],['/owner/rooms','Rooms',icon.key],['/owner/housekeeping','Cleaning',icon.clean],['/owner/requests','Requests',icon.bell],['/owner/reports','Reports',icon.report],['/owner/log','Log book',icon.book]]],
+  ['Operations',[['/owner','Today',icon.today],['/owner/bookings','Reservations',icon.calendar],['/stays','Apartments',icon.home],['/owner/rooms','Rooms',icon.key],['/owner/housekeeping','Cleaning',icon.clean],['/owner/requests','Requests',icon.bell],['/owner/reports','Reports',icon.report],['/owner/log','Log book',icon.book]]],
   ['Money',[['/owner/finance','Finances',icon.money],['/owner/prices','Prices',icon.tag],['/owner/occupancy','Occupancy',icon.chart],['/owner/caution-fees','Caution fees',icon.shield]]],
-  ['People',[['/owner/staff','Staff',icon.people],['/owner/blocked','Blocked guests',icon.ban],['/owner/partners','Partners',icon.building]]]
+  ['People',[['/owner/admins','Admins',icon.admin],['/owner/staff','Staff',icon.people],['/owner/blocked','Blocked guests',icon.ban],['/owner/partners','Partners',icon.building]]]
 ];
 const staffNav = () => [
-  ...(isManager() ? [['Front desk',[['/staff/new-booking','New booking',icon.calendar],['/staff/rooms','Rooms',icon.key],['/staff/requests','Requests',icon.bell]]]] : []),
+  ...(isManager() ? [['Front desk',[['/staff/new-booking','New booking',icon.calendar],['/stays','Apartments',icon.home],['/staff/rooms','Rooms',icon.key],['/staff/requests','Requests',icon.bell]]]] : []),
   ['My work',[['/staff','Schedule',icon.clean],['/staff#file-report','Report an issue',icon.report],['/staff#staff-history','My reports',icon.check],['/staff/log','Log book',icon.book]]]
 ];
 const currentNav = href => href===path || (path==='/owner/new-booking' && href==='/owner/bookings');
@@ -180,13 +182,13 @@ function appShell({nav, role, title, detail='', actions='', content}) {
     `<a href="${href}" ${currentNav(href)?'aria-current="page"':''}>${glyph}<span>${label}</span></a>`).join('')}</div>`).join('');
   return `<div class="app">
     <aside class="app-sidebar">
-      <div class="app-brand"><a class="brand" href="/${role==='Owner'?'owner':'staff'}" aria-label="MA Luxury ${role.toLowerCase()} home"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></a><span class="app-role">${role}</span></div>
+      <div class="app-brand"><a class="brand" href="/${role==='Owner'?'owner':'staff'}" aria-label="MA Luxury ${role.toLowerCase()} home"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></a><span class="app-role">${role==='Owner' && !user?.main ? 'Admin' : role}</span></div>
       <nav class="app-nav" aria-label="${role} navigation">${links}</nav>
       <div class="app-account">
         <button type="button" class="app-site app-get" data-get-app aria-label="Get the app" title="Get the app">${icon.download}<span>Get the app</span></button>
         <a class="app-site" href="/" target="_blank" rel="noopener">${icon.site}<span>View website</span></a>
         <form id="logout" class="app-logout"><button type="submit" class="app-site" aria-label="Sign out" title="Sign out">${icon.out}<span>Sign out</span></button><p class="notice" hidden></p></form>
-        <div class="app-user"><span class="avatar" aria-hidden="true">${esc((user?.email ?? role)[0].toUpperCase())}</span><span class="app-email" title="${esc(user?.email ?? '')}">${emailHtml(user?.email ?? '')}</span></div>
+        <div class="app-user"><span class="avatar" aria-hidden="true">${esc((user?.name ?? user?.email ?? role)[0].toUpperCase())}</span><span class="app-email" title="${esc(user?.email ?? '')}">${user?.name ? esc(user.name) : emailHtml(user?.email ?? '')}</span></div>
       </div>
     </aside>
     <div class="app-main">
@@ -1045,9 +1047,14 @@ async function wireAvailability(room) {
       location.href = '/account?next='+encodeURIComponent(path+'?'+dates+'#reserve');
       return;
     }
+    // The owner, an admin or a manager books for a guest: the New booking form opens with this apartment and these dates.
+    if (user.role==='owner' || isManager()) {
+      location.href = deskPath('new-booking')+'?'+new URLSearchParams({room:room.id,arrival,departure,guests:fields.guestCount.value});
+      return;
+    }
     if (user.role !== 'guest') {
       message.setAttribute('data-error','');
-      message.textContent = 'Sign in with a guest account to reserve this apartment.';
+      message.textContent = 'Ask a manager to book for a guest, or sign in with a guest account.';
       return;
     }
     message.removeAttribute('data-error');
@@ -1248,7 +1255,7 @@ function auth(title='', joinNext='') {
       <div class="panel auth-panel">
         ${path==='/staff' && params.has('activated') ? '<p class="notice" role="status">Account activated. Sign in with your new password.</p>' : ''}
         ${form('auth',input('Email address','email','email','autocomplete="email"')+input('Password','password','password',`minlength="12" maxlength="128" autocomplete="current-password"`),'Sign in')}
-        ${path!=='/owner' && !path.startsWith('/owner/') ? `<a class="forgot-link" href="/forgot${path.startsWith('/staff')?'?from=staff':joining?'?next='+encodeURIComponent(next):''}">${joining ? 'Forgot or need to set your password?' : 'Forgot password?'}</a>` : ''}
+        ${`<a class="forgot-link" href="/forgot${path.startsWith('/owner')?'?from=owner':path.startsWith('/staff')?'?from=staff':joining?'?next='+encodeURIComponent(next):''}">${joining ? 'Forgot or need to set your password?' : 'Forgot password?'}</a>`}
         ${portal ? '' : `<div class="auth-alternate"><span>${joining ? 'No account yet?' : 'New to MA Luxury?'}</span><a href="/signup${next ? '?next='+encodeURIComponent(next) : ''}">Create an account</a></div>`}
       </div>
     </div>
@@ -2153,7 +2160,7 @@ async function newBooking(saved) {
     ${manager ? `<section class="panel" id="walk-ins">${panelHead('Walk-ins',`<span class="panel-count">${desk.recent.length}</span>`)}
       ${bookingRows(desk.recent.map(b=>({...b,walk_in:1})),'Bookings you add appear here.')}</section>` : ''}`,
     {detail:'For guests who walk in or call. The dates show as booked on the website as soon as you save.',
-      actions:manager ? '' : '<a class="button outline" href="/owner/bookings">All reservations</a>'});
+      actions:'<a class="button outline" href="/stays">See apartments</a>'+(manager ? '' : '<a class="button outline" href="/owner/bookings">All reservations</a>')});
   wireLogout();
 
   const form = document.getElementById('walk-in');
@@ -2293,6 +2300,19 @@ async function newBooking(saved) {
     }
   });
   fields.guestCount.innerHTML = guestOptions(maximumGuests,1);
+  // From an apartment's page: the apartment, dates and guests are already chosen.
+  const asked = list.find(entry=>entry.id===params.get('room'));
+  if (saved) history.replaceState(null,'',path);
+  else if (asked) {
+    fields.room.value = asked.id;
+    const limit = asked.capacity ?? maximumGuests, from = params.get('arrival'), to = params.get('departure');
+    fields.guestCount.innerHTML = guestOptions(limit,Math.min(Number(params.get('guests')) || 1,limit));
+    if (validDate(from) && validDate(to) && freeArrival(from)) {
+      arrival = from;
+      if (freeDeparture(to)) setStay(from,to); else arrival = '';
+    }
+    if (from && !arrival) say(`${asked.name} isn’t free for those dates any more. Pick other dates.`);
+  }
   draw();
   wire('walk-in',async values=>{
     if (!departure) { document.getElementById('desk-dates').scrollIntoView({block:'start',behavior:'smooth'}); throw Error('Pick the check-in and checkout dates.'); }
@@ -2398,7 +2418,7 @@ async function logBook(feedback='') {
   for (const entry of data.entries) { const key = groupOf(entry).split(' ')[1]; counts[key] = (counts[key] ?? 0)+1; }
   const time = new Intl.DateTimeFormat('en-GB',{hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Africa/Lagos'});
   const dayOf = new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'Africa/Lagos'});
-  const author = entry => entry.role==='owner' ? 'Owner' : entry.role==='guest' ? 'Guest' : entry.email;
+  const author = entry => entry.role==='guest' ? 'Guest' : entry.author ?? (entry.role==='owner' ? 'Owner' : entry.email);
   main.innerHTML = deskShell('Log book',`
     <div class="log-grid">
       <section class="panel" id="log-write">${panelHead('Write an entry')}${form('log-entry',`
@@ -3088,6 +3108,69 @@ function staffStatus(account) {
   if (account.expires<=Date.now()) return ['cancelled','Invitation expired','Send a new invitation so they can set up their account'];
   return ['pending','Invited','Waiting for them to set a password · link expires '+inviteExpiry.format(new Date(account.expires))];
 }
+const invitationCard = (invitation, role) => `<div class="invitation-result" data-emailed="${invitation.emailed?'yes':'no'}">
+  <p class="invitation-title">${icon.check}<span>${invitation.emailed
+    ? `Invitation emailed to <strong>${esc(invitation.email)}</strong>`
+    : `Invitation ready for <strong>${esc(invitation.email)}</strong>`}${role ? ` as ${esc(role)}` : ''}</span></p>
+  <p class="muted">${invitation.emailed
+    ? 'Ask them to check their inbox (and spam folder). You can also send the link yourself, for example on WhatsApp.'
+    : 'We couldn’t email it, so copy the link and send it to them yourself, for example on WhatsApp.'}
+    It expires ${esc(inviteExpiry.format(new Date(invitation.expires)))}.</p>
+  <button id="copy-invite" type="button" class="outline" data-link="${esc(invitation.link)}">Copy invitation link</button>
+</div>`;
+function wireInvitationCard() {
+  document.getElementById('copy-invite')?.addEventListener('click',async event=>{
+    const link = event.currentTarget.dataset.link;
+    try { await navigator.clipboard.writeText(link); toast('Invitation link copied. Paste it into WhatsApp or a text message.'); }
+    catch { prompt('Copy this invitation link:', link); }
+  });
+}
+
+/* ── Admins: each has a name and password, and the same dashboard as the owner ── */
+async function adminDirectory(invitation, feedback='') {
+  const {admins,manage} = await api('admins');
+  const me = admins.find(admin=>admin.you);
+  const about = admin => admin.main ? ['confirmed','Main admin','Adds and removes the other admins']
+    : admin.status==='active' ? ['confirmed','Active','Can open every page of this dashboard'] : staffStatus(admin);
+  main.innerHTML = ownerShell('Admins',`
+    <div class="split staff-page"><div>
+      ${manage ? `<section class="panel">${panelHead('Add an admin')}
+        <p class="muted">They see everything you see here, including money. We’ll email them a link to choose their own password.</p>
+        ${form('admin-invite',input('Full name','name','text','autocomplete="off" autocapitalize="words" maxlength="80"')
+          +input('Email','email','email','autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" maxlength="254" placeholder="name@example.com"'),'Send invitation')}
+        ${invitation ? invitationCard(invitation,'an admin') : ''}</section>` : ''}
+      <section class="panel">${panelHead('Your name')}
+        ${form('my-name',input('Shown in the log book and on bookings you add','name','text',`autocomplete="name" autocapitalize="words" maxlength="80" value="${esc(me?.name ?? '')}"`),'Save name')}</section>
+    </div><section class="panel">${panelHead('Admins',`<span class="panel-count">${admins.length}</span>`)}
+      <ul class="list people-list">${admins.map(admin=>{
+        const [tone,label,hint] = about(admin), name = admin.name ?? admin.email;
+        return `<li><span class="avatar" aria-hidden="true">${esc(name[0].toUpperCase())}</span>
+          <div class="person"><strong title="${esc(name)}">${admin.name ? esc(admin.name) : emailHtml(admin.email)}${admin.you ? ' <span class="muted">(you)</span>' : ''}</strong>
+            ${admin.name ? `<small>${emailHtml(admin.email)}</small>` : ''}
+            <span class="person-status"><span class="booking-status" data-status="${tone}">${label}</span></span><small>${esc(hint)}</small></div>
+          ${manage && !admin.main ? `<div class="person-actions">${admin.status==='invited'
+            ? `<button type="button" class="outline small" data-admin="resend" data-id="${esc(admin.id)}">${admin.expires<=Date.now() ? 'Send new invitation' : 'Resend'}</button>`
+            : `<button type="button" class="outline small" data-admin="${admin.status==='paused' ? 'restore' : 'pause'}" data-id="${esc(admin.id)}">${admin.status==='paused' ? 'Restore access' : 'Pause'}</button>`}
+            <button type="button" class="outline small danger" data-admin="remove" data-id="${esc(admin.id)}">Remove</button></div>` : ''}</li>`;
+      }).join('')}</ul>
+      <p class="muted staff-foot">Admins sign in at <strong>maluxuryapartments.com/owner</strong>.</p></section></div>`,
+    {detail:'People who can open this dashboard.'});
+  wireLogout();
+  toast(feedback);
+  wireInvitationCard();
+  wire('admin-invite',async values=>adminDirectory(await api('admins',{action:'invite',...values})));
+  wire('my-name',async ({name})=>{ user.name = (await api('admins',{action:'my-name',name})).name; await adminDirectory(undefined,'Name saved.'); });
+  for (const button of main.querySelectorAll('[data-admin]')) button.addEventListener('click',async()=>{
+    const admin = admins.find(entry=>entry.id===button.dataset.id), name = admin.name ?? admin.email, action = button.dataset.admin;
+    if (action==='pause' && !confirm(`Pause ${name}? They’ll be signed out at once and can’t sign in until you restore their access.`)) return;
+    if (action==='remove' && !confirm(`Remove ${name}? They’ll be signed out at once. What they did stays in the log book.`)) return;
+    button.disabled = true;
+    try {
+      if (action==='resend') await adminDirectory(await api('admins',{action:'invite',email:admin.email,name}));
+      else { await api('admins',{action,id:admin.id}); await adminDirectory(undefined,{pause:'Access paused.',restore:'Access restored.',remove:`${name} removed.`}[action]); }
+    } catch (error) { button.disabled = false; toast(error.message,true); }
+  });
+}
 async function staffDirectory(invitation, feedback='') {
   const [{staff:accounts, roles},{shifts,times}] = await Promise.all([api('staff-directory'),api('shifts')]);
   const roleOptions = selected => Object.entries(roles).map(([id,label])=>`<option value="${esc(id)}" ${id===selected?'selected':''}>${esc(label)}</option>`).join('');
@@ -3097,16 +3180,7 @@ async function staffDirectory(invitation, feedback='') {
       <p class="muted">We’ll email them a link to choose their own password. The link works for 48 hours.</p>
       ${form('staff-invite',input('Staff member’s email','email','email','autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" maxlength="254" placeholder="name@example.com"')
         +`<label>Role<select name="role" required><option value="">Choose a role</option>${roleOptions('')}</select></label>`,'Send invitation')}
-      ${invitation ? `<div class="invitation-result" data-emailed="${invitation.emailed?'yes':'no'}">
-        <p class="invitation-title">${icon.check}<span>${invitation.emailed
-          ? `Invitation emailed to <strong>${esc(invitation.email)}</strong>`
-          : `Invitation ready for <strong>${esc(invitation.email)}</strong>`}${roles[invitation.role] ? ` as ${esc(roles[invitation.role])}` : ''}</span></p>
-        <p class="muted">${invitation.emailed
-          ? 'Ask them to check their inbox (and spam folder). You can also send the link yourself, for example on WhatsApp.'
-          : 'We couldn’t email it, so copy the link and send it to them yourself, for example on WhatsApp.'}
-          It expires ${esc(inviteExpiry.format(new Date(invitation.expires)))}.</p>
-        <button id="copy-staff-invite" type="button" class="outline" data-link="${esc(invitation.link)}">Copy invitation link</button>
-      </div>` : ''}
+      ${invitation ? invitationCard(invitation,roles[invitation.role]) : ''}
     </section><section class="panel">${panelHead('Your team',`<span class="panel-count">${accounts.length}</span>`)}
       ${accounts.length ? `<ul class="list people-list">${accounts.map(account=>{
         const [tone,label,hint] = staffStatus(account);
@@ -3130,11 +3204,7 @@ async function staffDirectory(invitation, feedback='') {
   toast(feedback);
   wire('work-times',async values=>{ await api('work-times',values); await staffDirectory(undefined,'Work times saved.'); });
   wire('staff-invite',async values=>staffDirectory(await api('staff-invite',values)));
-  document.getElementById('copy-staff-invite')?.addEventListener('click',async event=>{
-    const link = event.currentTarget.dataset.link;
-    try { await navigator.clipboard.writeText(link); toast('Invitation link copied. Paste it into WhatsApp or a text message.'); }
-    catch { prompt('Copy this invitation link:', link); }
-  });
+  wireInvitationCard();
   for (const button of main.querySelectorAll('[data-staff-resend]')) button.addEventListener('click',async()=>{
     button.disabled = true;
     try { await staffDirectory(await api('staff-invite',{email:button.dataset.staffResend})); }
@@ -3165,13 +3235,13 @@ async function staffDirectory(invitation, feedback='') {
 function activateStaff() {
   const invitation = new URLSearchParams(location.hash.slice(1));
   const token = invitation.get('token');
-  const email = invitation.get('email') ?? '';
+  const email = invitation.get('email') ?? '', admin = invitation.get('admin')==='1';
   if (token) history.replaceState(null,'','/staff/activate');   // keep the invitation out of history
-  document.title = 'Set up your staff account | MA Luxury';
+  document.title = `Set up your ${admin ? 'admin' : 'staff'} account | MA Luxury`;
   document.body.classList.add('in-app');
   main.innerHTML = `<section class="frame auth-layout portal-auth"><div class="auth-content"><span class="portal-mark"><span class="monogram" aria-hidden="true">MA</span><span class="brand-name">MA Luxury</span></span>
-    <h1>${token ? 'Welcome to the team' : 'Set up your staff account'}</h1>
-    <p class="portal-sub">${token ? 'Choose a password to see your cleaning schedule. Use at least 12 characters — a short sentence is easy to remember.' : 'This page opens from the invitation email MA Luxury sent you.'}</p><div class="panel auth-panel">
+    <h1>${token ? admin ? 'Set up your admin account' : 'Welcome to the team' : 'Set up your staff account'}</h1>
+    <p class="portal-sub">${token ? `Choose a password${admin ? '' : ' to see your cleaning schedule'}. Use at least 12 characters. A short sentence is easy to remember.` : 'This page opens from the invitation email MA Luxury sent you.'}</p><div class="panel auth-panel">
     ${token ? form('activate-staff',
       `<label>Email<input name="email" type="email" value="${esc(email)}" readonly class="readonly-field"></label>`+
       input('New password','password','password','minlength="12" maxlength="128" autocomplete="new-password"')+
@@ -3180,13 +3250,13 @@ function activateStaff() {
   </div></div></section>`;
   wire('activate-staff',async ({email,password,confirm})=>{
     if (password !== confirm) throw new Error('The two passwords don’t match. Type them again.');
-    await api('staff-activate',{email,password,token});
-    location.replace('/staff');
+    const {user} = await api('staff-activate',{email,password,token});
+    location.replace('/'+user.role);
   });
 }
 
 /* ── Forgotten password: email a one-time link, then choose a new password ── */
-const signInPages = {staff:'/staff', services:'/services'};
+const signInPages = {owner:'/owner', staff:'/staff', services:'/services'};
 function forgotPassword() {
   const next = returnToJoin(), back = signInPages[params.get('from')] ?? (next || '/account');
   document.title = 'Reset your password | MA Luxury';
@@ -3202,6 +3272,7 @@ function forgotPassword() {
     document.getElementById('forgot-panel').innerHTML = `<div class="reset-sent" role="status">
       <h2>Check your email</h2>
       <p>If <strong>${esc(values.email)}</strong> has an MA Luxury account, we’ve sent it a link to choose a new password. The link works for 1 hour.</p>
+      ${params.get('from')==='owner' ? '<p class="muted">The main admin’s password is kept in Vercel and can’t be reset by email.</p>' : ''}
       <p class="muted">Nothing after a few minutes? Check your spam or junk folder, or <a href="/forgot${location.search}">try again</a>.</p>
       <a class="button outline" href="${back}">Back to sign in</a></div>`;
   });
@@ -3223,7 +3294,7 @@ function resetPassword() {
   wire('reset', async ({password, confirm}) => {
     if (password !== confirm) throw new Error('The two passwords don’t match. Type them again.');
     const {user} = await api('password-reset',{token:secret,password});
-    location.replace(user.role==='staff' ? '/staff' : returnToJoin() || '/account');
+    location.replace(user.role!=='guest' ? '/'+user.role : returnToJoin() || '/account');
   });
 }
 
@@ -3595,7 +3666,7 @@ async function init() {
   if (!user) for (const name of Object.keys(window.early ?? {})) api(name).catch(()=>{});   // signed out since: close what page.html asked for
   const accountLink=document.getElementById('account-link');
   if (path==='/stays' || path.startsWith('/apartment/')) document.getElementById('apartments-link')?.setAttribute('aria-current','page');
-  const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/new-booking':'New booking','/staff/new-booking':'New booking','/owner/log':'Log book','/staff/log':'Log book','/owner/prices':'Prices','/owner/occupancy':'Occupancy','/owner/requests':'Requests','/staff/requests':'Requests','/staff/rooms':'Rooms','/owner/blocked':'Blocked guests','/confirm':'Confirm your email','/owner/finance':'Finances',
+  const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/new-booking':'New booking','/staff/new-booking':'New booking','/owner/log':'Log book','/staff/log':'Log book','/owner/prices':'Prices','/owner/occupancy':'Occupancy','/owner/requests':'Requests','/staff/requests':'Requests','/staff/rooms':'Rooms','/owner/blocked':'Blocked guests','/owner/admins':'Admins','/confirm':'Confirm your email','/owner/finance':'Finances',
     '/owner/caution-fees':'Caution fees','/owner/rooms':'Rooms','/owner/partners':'Partners','/owner/staff':'Staff','/staff':'Staff portal'};
   const pageTitle = path==='/stays' ? 'Apartments' : consoleTitles[path] ?? (path==='/join' ? 'Become a member' : path==='/signup' ? 'Create an account' : path.startsWith('/account') ? 'My account' : roomFor(path.split('/')[2])?.name);
   if (pageTitle) document.title = pageTitle+' | MA Luxury';
@@ -3611,7 +3682,7 @@ async function init() {
   if (path==='/confirm') return confirmEmailPage();
   if (path==='/owner' || path.startsWith('/owner/') || path==='/staff' || path.startsWith('/staff/')) {
     const role=path.startsWith('/staff') ? 'staff' : 'owner';
-    if(!user) return auth(role==='owner'?'Owner dashboard':'Staff portal');
+    if(!user) return auth(role==='owner'?'Admin dashboard':'Staff portal');
     if (user.role===role) {
       if (path==='/owner/new-booking' || (path==='/staff/new-booking' && isManager())) return newBooking();
       if (path==='/owner/log' || path==='/staff/log') return logBook();
@@ -3621,6 +3692,7 @@ async function init() {
       if (path==='/owner/prices') return priceList();
       if (path==='/owner/occupancy') return occupancyReport();
       if (path==='/owner/blocked') return blockedGuests();
+      if (path==='/owner/admins') return adminDirectory();
       if (path==='/owner/partners') return partnerCatalog();
       if (path==='/owner/bookings') return ownerBookings();
       if (path==='/owner/reports') return ownerReports();

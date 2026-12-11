@@ -958,6 +958,13 @@ function inviteEmail(link, role) {
     'Set up my account', link,
     `The link expires in 48 hours. After that, ask MA Luxury to send a new one. Next time, sign in at <a href="${SITE}/staff" style="color:#721c3c">maluxuryapartments.com/staff</a>.`)];
 }
+function adminInviteEmail(link, name) {
+  const text = `Hello ${name},\n\nYou have been added as an admin for MA Luxury. Open this link to choose your password:\n\n${link}\n\nThe link expires in 48 hours. After that, ask MA Luxury to send a new one.\n\nNext time, sign in at ${SITE}/owner\n\nMA Luxury`;
+  return ['Your MA Luxury admin account', text, emailPage('Your MA Luxury admin account',
+    `Hello ${htmlText(name)}, you’ve been added as an admin for MA Luxury. Tap the button to choose your password.`,
+    'Set up my account', link,
+    `The link expires in 48 hours. After that, ask MA Luxury to send a new one. Next time, sign in at <a href="${SITE}/owner" style="color:#721c3c">maluxuryapartments.com/owner</a>.`)];
+}
 function resetEmail(link) {
   const text = `Hello,\n\nSomeone asked to reset the password for your MA Luxury account. To choose a new password, open this link:\n\n${link}\n\nThe link works once and expires in 1 hour. If you didn't ask for this, you can ignore this email and your password stays the same.\n\nMA Luxury`;
   const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1c1a1b">
@@ -983,7 +990,7 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|join|signup|account(?:\/(?:stays|membership|profile))?|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms|prices|occupancy|requests|blocked))?|staff(?:\/(?:activate|new-booking|log|requests|rooms))?|services|forgot|reset|confirm|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
+      if (request.method === 'GET' && /^\/$|^\/(stays|join|signup|account(?:\/(?:stays|membership|profile))?|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms|prices|occupancy|requests|blocked|admins))?|staff(?:\/(?:activate|new-booking|log|requests|rooms))?|services|forgot|reset|confirm|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
         // A filtered list (/stays?type=studio, or chosen dates) starts from the plain page, so the full list doesn't flash first.
         const ready = ['type','arrival','departure'].some(name=>url.searchParams.has(name)) ? null : pages[url.pathname.replace(/(.)\/$/,'$1')];
         return new Response(ready ?? shell, {headers:{
@@ -1077,8 +1084,10 @@ async function api(request, env, url) {
   const secure = url.protocol === 'https:' ? '; Secure' : '';
   const cookie = (value, age) => ({'Set-Cookie':`me_session=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`});
   const sessionId = session && await digest(session);
-  let [user] = await Promise.all([session ? stmt('SELECT a.id, a.email, a.role, a.staff_role FROM accounts a JOIN sessions s ON s.account=a.id WHERE s.id=? AND s.expires>? AND a.paused_at IS NULL', sessionId, Date.now()).first() : null,
+  let [user] = await Promise.all([session ? stmt('SELECT a.id, a.email, a.role, a.staff_role, a.name FROM accounts a JOIN sessions s ON s.account=a.id WHERE s.id=? AND s.expires>? AND a.paused_at IS NULL', sessionId, Date.now()).first() : null,
     path==='/api/session' ? null : expireHolds(stmt,env)]);
+  // Admins share the owner's role. The main one signs in with the details kept in Vercel, and is the only one who manages the others.
+  if (user?.role==='owner') user.main = user.email===env.OWNER_EMAIL?.toLowerCase();
   if (get && path === '/api/availability') {
     const asked = url.searchParams.get('room');
     const room = allRooms.find(room=>room.id===asked) ?? await roomFor(stmt,asked,true);
@@ -1221,17 +1230,17 @@ async function api(request, env, url) {
     const password = passwordValue(data.password);
     if (typeof data.token !== 'string' || !/^[a-f0-9]{64}$/.test(data.token)) fail('This invitation is invalid or expired.',400);
     const expected = 'invite:'+await digest(data.token)+':';
-    const existing = await stmt("SELECT password FROM accounts WHERE role='staff' AND email=?",email).first();
+    const existing = await stmt("SELECT password FROM accounts WHERE role IN ('staff','owner') AND email=?",email).first();
     if (!existing?.password.startsWith(expected) || Number(existing.password.slice(expected.length)) <= Date.now()) {
       fail('This invitation is invalid or expired.',400);
     }
     const salt = token();
-    const result = await stmt("UPDATE accounts SET password=? WHERE email=? AND role='staff' AND password=?",
+    const result = await stmt("UPDATE accounts SET password=? WHERE email=? AND role IN ('staff','owner') AND password=?",
       `${salt}:${await hash(password,salt)}`,email,existing.password).run();
     if (!result.meta.changes) fail('This invitation is invalid or expired.',400);
-    // Signed in straight away: the staff member lands on their schedule.
-    const account = await stmt("SELECT id,email,role FROM accounts WHERE email=? AND role='staff'",email).first();
-    await record(stmt,account,'Joined the team and signed in');
+    // Signed in straight away: staff land on their schedule, admins on the dashboard.
+    const account = await stmt('SELECT id,email,role FROM accounts WHERE email=?',email).first();
+    await record(stmt,account,account.role==='owner' ? 'Became an admin and signed in' : 'Joined the team and signed in');
     const newToken = token();
     await stmt('INSERT INTO sessions VALUES (?,?,?)',await digest(newToken),account.id,Date.now()+86400000).run();
     return json({user:account},200,cookie(newToken,86400));
@@ -1239,8 +1248,8 @@ async function api(request, env, url) {
   if (!get && path==='/api/password-forgot') {
     const email = emailAddress(data.email);
     if (!env.RESEND_API_KEY || !env.EMAIL_FROM) fail('Password reset by email isn’t available yet. Please contact MA Luxury.',503);
-    // Guests and invited staff only: the owner's password (and the shared staff login) are set in Vercel.
-    const account = await stmt("SELECT id,email FROM accounts WHERE email=? AND paused_at IS NULL AND (role='guest' OR (role='staff' AND password<>'' AND password NOT LIKE 'invite:%'))",email).first();
+    // Guests, invited staff and added admins: the main admin's password (and the shared staff login) are set in Vercel.
+    const account = await stmt("SELECT id,email FROM accounts WHERE email=? AND paused_at IS NULL AND (role='guest' OR (role IN ('staff','owner') AND password<>'' AND password NOT LIKE 'invite:%'))",email).first();
     const now = Date.now();
     // A guest added at the front desk has no password yet; this is how they set their first one.
     if (account && hasEmail(account.email) && (await stmt('SELECT COUNT(*) AS n FROM password_resets WHERE account=? AND created>?',account.id,now-3600000).first()).n < 3) {
@@ -1328,7 +1337,7 @@ async function api(request, env, url) {
     const expired = 'This reset link has expired or was already used. Ask for a new one.';
     if (typeof data.token !== 'string' || !/^[a-f0-9]{64}$/.test(data.token)) fail(expired);
     const id = await digest(data.token);
-    const reset = await stmt("SELECT r.account, a.email, a.role FROM password_resets r JOIN accounts a ON a.id=r.account WHERE r.id=? AND r.expires>? AND a.role IN ('guest','staff') AND a.paused_at IS NULL",id,Date.now()).first();
+    const reset = await stmt("SELECT r.account, a.email, a.role FROM password_resets r JOIN accounts a ON a.id=r.account WHERE r.id=? AND r.expires>? AND (a.role='guest' OR (a.password<>'' AND a.password NOT LIKE 'invite:%')) AND a.paused_at IS NULL",id,Date.now()).first();
     if (!reset || !(await stmt('DELETE FROM password_resets WHERE id=?',id).run()).meta.changes) fail(expired);
     const salt = token();
     await stmt('UPDATE accounts SET password=? WHERE id=?',`${salt}:${await hash(password,salt)}`,reset.account).run();
@@ -1373,8 +1382,8 @@ async function api(request, env, url) {
         user = await stmt('SELECT id,email,role FROM accounts WHERE email=?',email).first();
       } else {
         const [salt, expected] = (existing?.password || ':').split(':');
-        if (!(await matches(await hash(password,salt),expected)) || !['guest','staff'].includes(existing?.role) || salt==='invite') await wrong();
-        if (existing.paused_at) fail('Your access is paused. Please speak to your manager.',403);
+        if (!(await matches(await hash(password,salt),expected)) || !existing || salt==='invite') await wrong();
+        if (existing.paused_at) fail('Your access is paused. Please speak to MA Luxury.',403);
         user = {id:existing.id,email,role:existing.role};
       }
       await stmt('DELETE FROM sign_in_failures WHERE source=?',pair).run();
@@ -1503,13 +1512,13 @@ async function api(request, env, url) {
     const expires = Date.now()+48*60*60*1000;
     // New address, a pending invitation (sent again) or a removed staff member (invited back).
     const result = await stmt(`INSERT INTO accounts (id,email,password,role,staff_role) VALUES (?,?,?,'staff',?)
-      ON CONFLICT(email) DO UPDATE SET password=excluded.password, paused_at=NULL, staff_role=COALESCE(excluded.staff_role,accounts.staff_role)
-      WHERE accounts.role='staff' AND (accounts.password LIKE 'invite:%' OR accounts.password='')`,
+      ON CONFLICT(email) DO UPDATE SET role='staff', password=excluded.password, paused_at=NULL, staff_role=COALESCE(excluded.staff_role,accounts.staff_role)
+      WHERE (accounts.role='staff' AND accounts.password LIKE 'invite:%') OR (accounts.role IN ('staff','owner') AND accounts.password='')`,
       crypto.randomUUID(),email,`invite:${await digest(inviteToken)}:${expires}`,role).run();
     const given = (await stmt('SELECT staff_role FROM accounts WHERE email=?',email).first())?.staff_role;
     if (!result.meta.changes) {
       const existing = await stmt('SELECT role FROM accounts WHERE email=?',email).first();
-      fail(existing?.role==='staff' ? 'This staff member has already activated their account.' : 'A guest account already uses this email address. Ask them for a different email.',409);
+      fail(existing?.role==='staff' ? 'This staff member has already activated their account.' : existing?.role==='owner' ? 'This person is already an admin.' : 'A guest account already uses this email address. Ask them for a different email.',409);
     }
     await record(stmt,user,`Invited ${email}${given ? ' as '+staffRoles[given] : ''}`);
     const link = new URL('/staff/activate',SITE);
@@ -1552,6 +1561,60 @@ async function api(request, env, url) {
     ]);
     await record(stmt,user,`Removed ${staff.email} from staff`);
     return json({email:staff.email});
+  }
+  // Admins: people with their own name and password for this dashboard.
+  if (path==='/api/admins') {
+    if (user.role !== 'owner') fail('Owner access required.',403);
+    if (get) {
+      const admins = await all("SELECT id,email,name,password,paused_at FROM accounts WHERE role='owner' AND (password<>'' OR email=?) ORDER BY name,email",env.OWNER_EMAIL?.toLowerCase() ?? '');
+      return json({manage:user.main, admins:admins.map(({password,paused_at,...admin})=>({...admin,
+        main:admin.email===env.OWNER_EMAIL?.toLowerCase(), you:admin.id===user.id,
+        status:password.startsWith('invite:') ? 'invited' : paused_at ? 'paused' : 'active',
+        expires:password.startsWith('invite:') ? Number(password.split(':')[2]) : null})).sort((a,b)=>b.main-a.main)});
+    }
+    if (data.action==='my-name') {
+      const name = requiredText(data.name,'your name',80);
+      await stmt('UPDATE accounts SET name=? WHERE id=?',name,user.id).run();
+      return json({name});
+    }
+    if (!user.main) fail('Only the main admin can add or remove admins.',403);
+    if (data.action==='invite') {
+      const email = emailAddress(data.email), name = requiredText(data.name,'their name',80);
+      if ([env.OWNER_EMAIL,env.STAFF_EMAIL].some(value=>value?.toLowerCase()===email)) fail('This address is reserved for your own sign-in. Use a different email.',409);
+      const inviteToken = token(), expires = Date.now()+48*60*60*1000;
+      // A new address, an invitation sent again, or someone who was removed before.
+      const result = await stmt(`INSERT INTO accounts (id,email,password,role,name) VALUES (?,?,?,'owner',?)
+        ON CONFLICT(email) DO UPDATE SET role='owner', password=excluded.password, name=excluded.name, staff_role=NULL, paused_at=NULL
+        WHERE (accounts.role='owner' AND accounts.password LIKE 'invite:%') OR (accounts.role IN ('owner','staff') AND accounts.password='')`,
+        crypto.randomUUID(),email,`invite:${await digest(inviteToken)}:${expires}`,name).run();
+      if (!result.meta.changes) {
+        const existing = await stmt('SELECT role FROM accounts WHERE email=?',email).first();
+        fail(existing?.role==='owner' ? 'This person is already an admin.' : existing?.role==='staff' ? 'This email belongs to a staff account. Remove them on the Staff page first, or use a different email.'
+          : 'A guest account already uses this email address. Ask them for a different email.',409);
+      }
+      await record(stmt,user,`Invited ${name} (${email}) as an admin`);
+      const link = new URL('/staff/activate',SITE);
+      link.hash = new URLSearchParams({email,token:inviteToken,admin:'1'}).toString();
+      let emailed = false;
+      if (env.RESEND_API_KEY && env.EMAIL_FROM) {
+        try { await sendEmail(env,email,...adminInviteEmail(link.href,name)); emailed = true; }
+        catch (error) { console.error('Admin invitation email failed', error); }
+      }
+      return json({email,name,link:link.href,expires,emailed},201);
+    }
+    const admin = typeof data.id==='string' && await stmt("SELECT id,email,name,password FROM accounts WHERE id=? AND role='owner' AND password<>''",data.id).first();
+    if (!admin) fail('This admin was already removed.',404);
+    const signOut = [stmt('DELETE FROM sessions WHERE account=?',admin.id), stmt('DELETE FROM password_resets WHERE account=?',admin.id)];
+    if (data.action==='pause' || data.action==='restore') {
+      if (admin.password.startsWith('invite:')) fail('This admin hasn’t set up their account yet.',409);
+      await env.DB.batch([stmt('UPDATE accounts SET paused_at=? WHERE id=?',data.action==='pause' ? new Date().toISOString() : null,admin.id),...(data.action==='pause' ? signOut : [])]);
+      await record(stmt,user,`${data.action==='pause' ? 'Paused' : 'Restored'} admin access for ${admin.name ?? admin.email}`);
+    } else if (data.action==='remove') {
+      // The row stays, so everything they did keeps their name.
+      await env.DB.batch([stmt("UPDATE accounts SET password='' WHERE id=?",admin.id),...signOut]);
+      await record(stmt,user,`Removed ${admin.name ?? admin.email} as an admin`);
+    } else fail('Choose what to do with this admin.');
+    return json({name:admin.name ?? admin.email});
   }
   if (get && path==='/api/my-spend') {
     if (user.role!=='guest') fail('Guest account required.',403);
@@ -1852,7 +1915,7 @@ async function api(request, env, url) {
     const reminders = user.role==='guest' ? null : sendReminders(env,stmt,5);
     if (user.role === 'owner') return json(await together({
       bookings:flagBlocked(stmt,all(`SELECT b.*,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,a.email,p.name AS roomName,i.whatsapp,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,i.id_type,COALESCE(i.guest_count,w.guest_count) AS guest_count,i.removed_at,
-        w.booking IS NOT NULL AS walk_in,w.phone,w.note,s.email AS recorded_by,
+        w.booking IS NOT NULL AS walk_in,w.phone,w.note,COALESCE(s.name,s.email) AS recorded_by,
         COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,q.total_kobo AS quoted_kobo,q.priced_through
         FROM bookings b JOIN accounts a ON b.account=a.id LEFT JOIN partner_listings p ON p.id=b.room
         LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id

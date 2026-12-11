@@ -67,7 +67,7 @@ export async function frontDesk(ctx) {
         WHERE r.${occupying} AND r.departure>=? ORDER BY r.arrival`,earliest);
       const partnerRooms = operationalRooms();
       const latest = all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,w.guest_name,w.phone,w.guest_count,w.note,w.created,
-          a.email,s.email AS recorded_by,n.number,q.total_kobo AS quoted_kobo,q.priced_through,
+          a.email,COALESCE(s.name,s.email) AS recorded_by,n.number,q.total_kobo AS quoted_kobo,q.priced_through,
           COALESCE((SELECT SUM(CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
         FROM walk_in_bookings w JOIN bookings b ON b.id=w.booking JOIN accounts a ON a.id=b.account JOIN accounts s ON s.id=w.recorded_by
         LEFT JOIN booking_prices q ON q.booking=b.id LEFT JOIN booking_numbers n ON n.booking=b.id
@@ -201,7 +201,7 @@ export async function frontDesk(ctx) {
     if (!['owner','staff'].includes(user.role)) fail('Staff access required.',403);
     if (get) {
       const everything = runsDesk(user);
-      const select = `SELECT l.id,l.kind,l.room,l.booking,l.details,l.created,a.email,a.role,a.staff_role,p.name AS roomName${everything ? ',COALESCE(i.guest_name,w.guest_name) AS guest' : ''}
+      const select = `SELECT l.id,l.kind,l.room,l.booking,l.details,l.created,a.email,a.role,a.staff_role,a.name AS author,p.name AS roomName${everything ? ',COALESCE(i.guest_name,w.guest_name) AS guest' : ''}
         FROM log_book l JOIN accounts a ON a.id=l.account LEFT JOIN partner_listings p ON p.id=l.room
         LEFT JOIN booking_identity i ON i.booking=l.booking LEFT JOIN walk_in_bookings w ON w.booking=l.booking`;
       // Read separately, so many automatic entries never push out what people wrote.
