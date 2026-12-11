@@ -171,10 +171,15 @@ export const roomPhotography = {
     darienKitchen,
     picture('darien-bedroom-one-full','First bedroom'),
     picture('darien-bedroom-two-full','Second bedroom')
-  ],{photoPrefix:'darien',extras:[
-    picture('darien-bedroom-confirmed-full','Another view of a bedroom'),
-    picture('darien-kitchen-alt-full','Kitchen from the entrance')
-  ]}),
+  ],{
+    photoPrefix:'darien',
+    extras:[
+      picture('darien-bedroom-confirmed-full','Another view of a bedroom'),
+      picture('darien-kitchen-alt-full','Kitchen from the entrance')
+    ],
+    studioKitchenette:picture('darien-studio-kitchenette-full','Kitchenette','A fitted kitchenette with a sink, cooktop and microwave.'),
+    studioBathroom:picture('darien-studio-bathroom-full','Bathroom','A glass-enclosed shower and a vanity.')
+  }),
   'plydon-hills': {
     scenes:[
       picture('clarendon-studio-bedroom-full','Bedroom'),
