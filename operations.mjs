@@ -3,6 +3,7 @@ import {shiftDate} from './pricing.js';
 import {recordsFrom} from './booking-history.mjs';
 import {spendingCategories} from './spending.mjs';
 import {canRunDesk, record, recordBooking, together} from './front-desk.mjs';
+import {keptMoney} from './membership.mjs';
 
 const rows = async statement => (await statement.all()).results;
 const clean = value => String(value ?? '').trim().replace(/\s+/g,' ').toLowerCase();
@@ -50,7 +51,7 @@ export const moneyReceived = (all, from) => all(`SELECT room,month,SUM(kobo) AS 
     SELECT room,substr(received_on,1,7) AS month,amount_kobo AS kobo FROM income_records WHERE received_on>=?
     UNION ALL
     SELECT b.room,substr(t.paid_on,1,7),CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END FROM stay_transactions t JOIN bookings b ON b.id=t.booking
-      WHERE t.paid_on>=? AND t.paid_on>COALESCE((SELECT value FROM business_settings WHERE name='income_records_to'),'')
+      WHERE ${keptMoney} AND t.paid_on>=? AND t.paid_on>COALESCE((SELECT value FROM business_settings WHERE name='income_records_to'),'')
   ) GROUP BY room,month`,from,from);
 export const recordsTo = async all => (await all("SELECT value FROM business_settings WHERE name='income_records_to'"))[0]?.value ?? null;
 /** Nights used in each month. A Max apartment uses two units, its two-bedroom apartment and its studio. */

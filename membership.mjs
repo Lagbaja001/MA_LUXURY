@@ -56,10 +56,12 @@ export async function stayByNumber({stmt, fail, digest, address}, value) {
   return {...row, unclaimed:!row.password, atDesk:!hasEmail(row.email)};
 }
 
+/** Money from a booking cancelled before the stay is not income; a no-show's is (the guest's payment is kept). Its refund is recorded when it is sent. */
+export const keptMoney = "NOT (b.status='cancelled' AND b.no_show_at IS NULL)";
 /** Payments that count for a member: the booking they joined with and every stay from then on. */
 export const countedStay = '(b.id=j.booking OR b.arrival>=j.counts_from)';
 export const memberKobo = `COALESCE((SELECT SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END)
-  FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE b.account=j.account AND ${countedStay}),0)`;
+  FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE b.account=j.account AND ${countedStay} AND ${keptMoney}),0)`;
 /** Membership is for people who have booked: the booking must be paid for, or already stayed. */
 export function checkJoinable(stay, fail) {
   if (stay.status==='pending') fail('This booking isn’t paid for yet. You can become a member once it’s confirmed.',409);
@@ -82,7 +84,7 @@ export async function memberRoutes(ctx) {
     if (user.role!=='guest') fail('Guest account required.',403);
     const asked = [membershipRules(stmt),guestTotals(user.id),stmt('SELECT n.number,j.joined_at FROM members j LEFT JOIN booking_numbers n ON n.booking=j.booking WHERE j.account=?',user.id).first(),
     all(`SELECT t.id,t.kind,t.amount_kobo,t.paid_on,b.room,n.number,p.name AS roomName FROM stay_transactions t JOIN bookings b ON b.id=t.booking
-      JOIN members j ON j.account=b.account LEFT JOIN booking_numbers n ON n.booking=b.id LEFT JOIN partner_listings p ON p.id=b.room WHERE b.account=? AND ${countedStay} ORDER BY t.paid_on DESC,t.created DESC LIMIT 100`,user.id),
+      JOIN members j ON j.account=b.account LEFT JOIN booking_numbers n ON n.booking=b.id LEFT JOIN partner_listings p ON p.id=b.room WHERE b.account=? AND ${countedStay} AND ${keptMoney} ORDER BY t.paid_on DESC,t.created DESC LIMIT 100`,user.id),
     stmt(`SELECT COALESCE(i.guest_name,w.guest_name) AS name FROM bookings b LEFT JOIN booking_identity i ON i.booking=b.id AND i.booked_for='self'
       LEFT JOIN walk_in_bookings w ON w.booking=b.id WHERE b.account=? AND COALESCE(i.guest_name,w.guest_name) IS NOT NULL ORDER BY b.arrival DESC LIMIT 1`,user.id).first(),
     stmt('SELECT name,phone FROM guest_profiles WHERE account=?',user.id).first(),

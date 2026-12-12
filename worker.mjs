@@ -8,7 +8,7 @@ import parsePhoneNumber from 'libphonenumber-js/min';
 import { canRunDesk, frontDesk, hasEmail, record, recordBooking, shownEmail, together } from './front-desk.mjs';
 import { findBlocked, flagBlocked, operations, withPrices } from './operations.mjs';
 import { historyNights, recordedStays, recordsFrom, saveHistory, upcomingNights } from './booking-history.mjs';
-import { bookingNumber, checkJoinable, failNotYours, memberKobo, memberRoutes, membership, membershipRules, numberInsert, pointsFor, saveProfile, stayByNumber, withNumbers } from './membership.mjs';
+import { bookingNumber, checkJoinable, failNotYours, keptMoney, memberKobo, memberRoutes, membership, membershipRules, numberInsert, pointsFor, saveProfile, stayByNumber, withNumbers } from './membership.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), {status}); };
@@ -95,7 +95,7 @@ const guestSummary = (scoped=false) => `SELECT a.id,a.email,(SELECT w.guest_name
     SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE 0 END) AS paid_kobo,
     SUM(CASE WHEN t.kind='refund' THEN t.amount_kobo ELSE 0 END) AS refunded_kobo,
     SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END) AS net_kobo
-    FROM bookings b JOIN stay_transactions t ON t.booking=b.id ${scoped?'WHERE b.account=?':''} GROUP BY b.account) m ON m.account=a.id
+    FROM bookings b JOIN stay_transactions t ON t.booking=b.id WHERE ${keptMoney} ${scoped?'AND b.account=?':''} GROUP BY b.account) m ON m.account=a.id
   LEFT JOIN (SELECT account, COUNT(*) AS completed, CAST(SUM(julianday(departure)-julianday(arrival)) AS INTEGER) AS nights
     FROM bookings WHERE status='checked_out' ${scoped?'AND account=?':''} GROUP BY account) s ON s.account=a.id
   WHERE a.role='guest' ${scoped?'AND a.id=?':''}`;
@@ -1717,7 +1717,7 @@ async function api(request, env, url) {
       SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE 0 END) AS paid_kobo,
       SUM(CASE WHEN t.kind='refund' THEN t.amount_kobo ELSE 0 END) AS refunded_kobo,
       SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END) AS net_kobo
-      FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE t.paid_on BETWEEN ? AND ?${ledgerScope}
+      FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE ${keptMoney} AND t.paid_on BETWEEN ? AND ?${ledgerScope}
       GROUP BY t.paid_on ORDER BY t.paid_on DESC`,start,end,...scopeArgs),
     customerId ? all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS net_kobo,
@@ -1732,11 +1732,19 @@ async function api(request, env, url) {
     customerId ? [] : all(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,a.email,a.id AS account,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
       WHERE t.kind='payment' AND t.whatsapp_sent IS NULL AND t.created>? ORDER BY t.created DESC LIMIT 20`,new Date(Date.now()-7*86400000).toISOString())]);
+    // Cancelled before the stay with money still held: not income, and a reminder to send it back.
+    const cancelledPaid = customerId ? [] : await all(`SELECT b.id,b.account,b.room,b.arrival,b.departure,p.name AS roomName,a.email,
+        COALESCE(i.guest_name,w.guest_name,(SELECT name FROM guest_profiles WHERE account=b.account)) AS guest_name,
+        (SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id) AS held_kobo
+      FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN partner_listings p ON p.id=b.room
+      LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
+      WHERE b.status='cancelled' AND b.no_show_at IS NULL AND (SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id)>0
+      ORDER BY b.arrival DESC`);
     const summaries = customers.map(shownEmail).map(customer=>({...customer,
       tier:customer.joined_at ? membership(customer.member_kobo,rules).tier : null,points:customer.joined_at ? pointsFor(Math.max(0,customer.member_kobo),rules) : null}));
     const customer = customerId ? summaries.find(entry=>entry.id===customerId) : null;
     if (customerId && !customer) fail('Customer not found.',404);
-    return json({customers:customer?[]:summaries,customer,rules,days,bookings,transactions,toWhatsapp:toWhatsapp.map(shownEmail),start,end});
+    return json({customers:customer?[]:summaries,customer,rules,days,bookings,transactions,toWhatsapp:toWhatsapp.map(shownEmail),cancelledPaid:cancelledPaid.map(shownEmail),start,end});
   }
   if (!get && path==='/api/stay-transaction') {
     if (user.role!=='owner') fail('Owner access required.',403);

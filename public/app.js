@@ -1866,7 +1866,7 @@ function ownerMore(b) {
     b.quoted_kobo && ['Priced', b.priced_through===b.departure ? naira(b.quoted_kobo)+' for the full stay' : naira(b.quoted_kobo)+' through '+dateLabel.format(new Date(b.priced_through))]
   ].filter(Boolean);
   const cancel = ['pending','confirmed'].includes(b.status) || (b.walk_in && b.status==='checked_in')
-    ? `<button type="button" class="outline small danger" data-booking-id="${esc(b.id)}" data-booking-action="cancel">Cancel booking</button>` : '';
+    ? `<button type="button" class="outline small danger" data-booking-id="${esc(b.id)}" data-booking-action="cancel" data-paid="${b.paid_kobo ?? 0}">Cancel booking</button>` : '';
   const noShow = b.status==='confirmed' && b.arrival<=today ? `<button type="button" class="outline small" data-booking-id="${esc(b.id)}" data-booking-action="no-show">Guest didn’t come</button>`
     : b.no_show_at && b.departure>today ? `<button type="button" class="outline small" data-booking-id="${esc(b.id)}" data-booking-action="undo-no-show">Undo no-show</button>` : '';
   const block = user.role==='owner' && b.guest_name && !b.blocked?.sure ? `<a class="button outline small" href="/owner/blocked?${esc(new URLSearchParams(Object.entries({name:b.guest_name,phone:b.phone ?? b.whatsapp,email:b.email}).filter(([,value])=>value)))}">Block guest</a>` : '';
@@ -1933,7 +1933,8 @@ function wireBookingActions(root, refresh) {
     if (!button || busy) return;
     const {bookingAction, bookingId} = button.dataset;
     const number = button.closest('.row')?.querySelector('.booking-number')?.textContent;
-    if (bookingAction==='cancel' && !confirm('Cancel this booking and release its dates?')) return;
+    const paidSoFar = bookingAction==='cancel' ? Number(button.dataset.paid || 0) : 0;
+    if (bookingAction==='cancel' && !confirm(paidSoFar ? `Cancel this booking and release its dates? The guest has paid ${naira(paidSoFar)}. It will no longer count as income. Record the refund on Finances when you send it back.` : 'Cancel this booking and release its dates?')) return;
     if (bookingAction==='no-show' && !confirm('Mark this guest as a no-show? The dates open up for other customers. You can undo it if the guest turns up and the dates are still free.')) return;
     if (bookingAction==='remove-block' && !confirm('Remove this repair block and release its dates?')) return;
     busy = true;
@@ -3532,7 +3533,7 @@ function stayHistory(bookings) {
 function transactionForm(bookings,hasEmail=true) {
   if (!bookings.length) return '<p class="muted">A booking is required to record a payment or refund.</p>';
   return form('stay-transaction',`<label>Booking<select name="booking" required>${bookings.map(booking=>`<option value="${esc(booking.id)}" data-status="${esc(booking.status)}" data-balance="${booking.priced_through===booking.departure ? Math.max(0,booking.quoted_kobo-booking.net_kobo) : ''}" ${params.get('booking')===booking.id?'selected':''}>${esc(booking.roomName ?? roomName(booking.room))} · ${esc(bookingReference(booking))}</option>`).join('')}</select></label>
-    <div class="fields"><label>Transaction type<select name="kind"><option value="payment">Payment received</option><option value="refund">Refund sent</option></select></label>
+    <div class="fields"><label>Transaction type<select name="kind"><option value="payment">Payment received</option><option value="refund" ${params.get('kind')==='refund'?'selected':''}>Refund sent</option></select></label>
     ${input('Amount (₦)','amount','text','inputmode="decimal" placeholder="50000.00"')}</div>
     <label id="payment-method-field">Paid by<select name="method" required><option value="bank_transfer">Bank transfer</option><option value="pos">POS</option><option value="card">Card</option><option value="cash">Cash</option></select></label>
     <div class="fields">${input('Transaction date','paidOn','date',`max="${today}" value="${today}"`)}
@@ -3620,6 +3621,18 @@ function whatsappQueue(items) {
       ${whatsappRow(item)}</li>`).join('')}</ul></section>`;
 }
 
+// Paid, then cancelled before the stay: the money isn't counted until the refund is recorded.
+function cancelledPaidPanel(list) {
+  if (!list.length) return '';
+  return `<section class="panel">${panelHead('Cancelled, not refunded yet',`<span class="panel-count">${list.length}</span>`)}
+    <p class="muted">These bookings were cancelled after the guest paid. Their money is left out of the totals. Record the refund when you send it back.</p>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Cancelled bookings with money not refunded"><table class="finance-table">
+      <thead><tr><th scope="col">Guest</th><th scope="col">Apartment</th><th scope="col">Stay</th><th scope="col">Paid</th><th scope="col"><span class="visually-hidden">Refund</span></th></tr></thead>
+      <tbody>${list.map(b=>`<tr><th scope="row">${esc(b.guest_name || b.email || 'Guest')}</th><td data-label="Apartment">${esc(b.roomName ?? roomName(b.room))}</td>
+        <td data-label="Stay">${stayRange(b)}</td><td data-label="Paid">${esc(naira(b.held_kobo))}</td>
+        <td><a class="button outline small" href="${esc(financeLink({customer:b.account,booking:b.id,kind:'refund'}))}">Record refund</a></td></tr>`).join('')}</tbody>
+    </table></div></section>`;
+}
 async function finance(feedback='') {
   const query = new URLSearchParams();
   for (const field of ['customer','from','to']) if (params.has(field)) query.set(field,params.get(field));
@@ -3637,7 +3650,7 @@ async function finance(feedback='') {
       ${customer.nin_removed_at ? '<p class="muted">NIN copy deleted.</p>' : `<div class="member-nin"><a class="button outline small" href="/api/member-nin?account=${encodeURIComponent(customer.id)}" download>Download NIN</a><button type="button" class="outline small danger" id="delete-nin">Delete NIN copy</button></div>`}</section>` : ''}
     ${customer ? `<div class="dashboard-grid finance-columns"><section class="panel">${panelHead('Stay history')}${stayHistory(stays)}</section>
       <section class="panel">${panelHead('Record a stay payment or refund')}<p class="muted">Enter transactions that have already taken place.</p>${transactionForm(stays,Boolean(customer.email))}</section></div>`
-      : `${whatsappQueue(data.toWhatsapp)}<section class="panel">${panelHead('Customer spending')}<p class="muted">Ranked by recorded stay payments less refunds. Caution fees are tracked separately.</p>${customerDirectory(customers,start,end)}</section>`}
+      : `${cancelledPaidPanel(data.cancelledPaid ?? [])}${whatsappQueue(data.toWhatsapp)}<section class="panel">${panelHead('Customer spending')}<p class="muted">Ranked by recorded stay payments less refunds. Caution fees are tracked separately.</p>${customerDirectory(customers,start,end)}</section>`}
     <section class="panel finance-period">${panelHead('Spending by day')}
       ${form('finance-period',`<div class="fields">${input('From','from','date',`max="${today}" value="${start}"`)}
         ${input('To','to','date',`max="${today}" value="${end}"`)}</div>`,'Apply dates')}

@@ -292,3 +292,31 @@ test('the occupancy page counts nights stayed and money received since 1 July 20
   assert.equal((await owner('walk-in',{guestName:'Later Guest',room:'plydon-hills',arrival:day(40),departure:day(42)})).code,201);
   assert.equal(JSON.stringify(await read()),before);       // nights not stayed yet don't count
 });
+
+test('money paid for a booking cancelled before the stay is not income until refunded; a no-show\'s is',async()=>{
+  const account = db.prepare("SELECT id FROM accounts WHERE email='guest@example.test'").get().id;
+  const book = db.prepare("INSERT INTO bookings (id,account,room,arrival,departure,status,reason,no_show_at) VALUES (?,?,'derry-studio',?,?,?,'',?)");
+  const pay = db.prepare("INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created) VALUES (?,?,?,?,?,?,?,?)");
+  const totals = async () => {
+    const finance = await owner('finance?from=2026-11-01&to='+today);
+    const occupancy = await owner('occupancy');
+    return {spent:finance.customers.find(c=>c.id===account).net_kobo, day:finance.days.find(d=>d.paid_on==='2026-11-20')?.net_kobo ?? 0,
+      money:occupancy.months.find(m=>m.month==='2026-11').money['derry-studio'] ?? 0, held:finance.cancelledPaid};
+  };
+  const before = await totals();
+  book.run('cancel-paid',account,'2026-12-20','2026-12-22','confirmed',null);
+  pay.run('cancel-pay','cancel-paid','payment',12000000,'2026-11-20','CANCEL-PAY',account,'2026-11-20');
+  const paid = await totals();
+  assert.equal(paid.spent-before.spent,12000000);
+  db.prepare("UPDATE bookings SET status='cancelled' WHERE id='cancel-paid'").run();
+  const cancelled = await totals();
+  assert.deepEqual([cancelled.spent,cancelled.day,cancelled.money],[before.spent,before.day,before.money]);
+  assert.deepEqual(cancelled.held.map(b=>[b.id,b.held_kobo]),[['cancel-paid',12000000]]);
+  pay.run('cancel-back','cancel-paid','refund',12000000,'2026-11-21','CANCEL-BACK',account,'2026-11-21');
+  assert.deepEqual((await totals()).held,[]);
+  // A guest who never came keeps paying: the money counts.
+  book.run('no-show-paid',account,'2026-11-18','2026-11-19','cancelled','2026-11-18T12:00:00Z');
+  pay.run('no-show-pay','no-show-paid','payment',5000000,'2026-11-20','NO-SHOW-PAY',account,'2026-11-20');
+  const kept = await totals();
+  assert.deepEqual([kept.spent-before.spent,kept.money-before.money,kept.held.length],[5000000,5000000,0]);
+});
