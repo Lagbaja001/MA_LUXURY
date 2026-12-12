@@ -126,6 +126,7 @@ const icon = {
   money: svg('<rect x="2.5" y="6" width="19" height="12.5" rx="2.5"/><circle cx="12" cy="12.25" r="2.75"/><path d="M6 9.5v.01M18 15v.01"/>'),
   shield: svg('<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/>'),
   key: svg('<circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8L20 3M16.5 6.5l2.5 2.5M14 9l2 2"/>'),
+  receipt: svg('<path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
   admin: svg('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="10" r="2.75"/><path d="M6.8 18.4c.9-2.2 2.8-3.4 5.2-3.4s4.3 1.2 5.2 3.4"/>'),
   people: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.8a3.5 3.5 0 010 6.4M18.2 14.8c1.8.7 3 2.4 3.3 5.2"/>'),
   home: svg('<path d="M3.5 11L12 4l8.5 7M6 9.2V20h12V9.2M10 20v-5.5h4V20"/>'),
@@ -168,7 +169,7 @@ function toast(message, error=false) {
 }
 const ownerNav = [
   ['Operations',[['/owner','Today',icon.today],['/owner/bookings','Reservations',icon.calendar],['/stays','Apartments',icon.home],['/owner/rooms','Rooms',icon.key],['/owner/housekeeping','Cleaning',icon.clean],['/owner/requests','Requests',icon.bell],['/owner/reports','Reports',icon.report],['/owner/log','Log book',icon.book]]],
-  ['Money',[['/owner/finance','Finances',icon.money],['/owner/prices','Prices',icon.tag],['/owner/occupancy','Occupancy',icon.chart],['/owner/caution-fees','Caution fees',icon.shield]]],
+  ['Money',[['/owner/finance','Finances',icon.money],['/owner/spending','Spending',icon.receipt],['/owner/prices','Prices',icon.tag],['/owner/occupancy','Occupancy',icon.chart],['/owner/caution-fees','Caution fees',icon.shield]]],
   ['People',[['/owner/admins','Admins',icon.admin],['/owner/staff','Staff',icon.people],['/owner/blocked','Blocked guests',icon.ban],['/owner/partners','Partners',icon.building]]]
 ];
 const staffNav = () => [
@@ -2605,8 +2606,8 @@ async function occupancyReport() {
         months.map(entry=>[monthOf(entry.month)+(entry.month===thisMonth ? ' <small class="muted">so far</small>' : ''),entry.days,entry.nights,overall([entry]),naira(entry.earned)]),
         ['All months',sum(months.map(entry=>entry.days)),sum(months.map(entry=>entry.nights)),overall(months),naira(sum(months.map(entry=>entry.earned)))])}</section>
     <section class="panel">${panelHead('Where bookings come from')}<div id="by-source"></div></section>
-    <p class="muted occupancy-note">Money is the fee for a night × the nights stayed. If a guest agreed another price, that price is used. Percentage is the nights stayed out of all the days in the month. The percentage for all apartments counts a Max as two, because it uses the two-bedroom apartment and the studio. Caution fees are not included.${data.partners ? ' Partner apartments are not included.' : ''}</p>`,
-    {detail:'What each apartment has brought in, and how many nights guests stayed.'});
+    <p class="muted occupancy-note">Money is what guests paid${data.recordsTo ? `: from your records workbook up to ${esc(dateLabel.format(new Date(data.recordsTo)))}, then the payments recorded on this website` : ', as recorded on this website'}, less refunds. Percentage is the nights stayed out of all the days in the month. The percentage for all apartments counts a Max as two, because it uses the two-bedroom apartment and the studio. Caution fees are not included.${data.partners ? ' Partner apartments are not included.' : ''}</p>`,
+    {detail:'What each apartment has brought in, and how many nights guests stayed.',actions:'<a class="button outline" href="/owner/spending">Spending</a>'});
   wireLogout();
   const draw = () => {
     const entries = data.months.filter(entry=>!picked || entry.month===picked);
@@ -2630,6 +2631,118 @@ async function occupancyReport() {
     draw();
   });
   draw();
+}
+
+/* ── Spending: money out, set against money in ── */
+async function spendingPage(feedback='') {
+  const data = await api('spending');
+  today = data.today;
+  const monthOf = key => new Intl.DateTimeFormat('en-GB',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(key+'-01'));
+  const monthShort = key => new Intl.DateTimeFormat('en-GB',{month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(key+'-01'));
+  const sum = values => values.reduce((total,value)=>total+value,0);
+  const months = [];
+  for (let key = data.from.slice(0,7); key<=today.slice(0,7); key = new Date(Date.UTC(Number(key.slice(0,4)),Number(key.slice(5)),1)).toISOString().slice(0,7)) months.push(key);
+  const spentIn = key => sum(data.expenses.filter(e=>e.spent_on.startsWith(key)).map(e=>e.amount_kobo));
+  let picked = months.includes(params.get('month')) ? params.get('month') : '';
+  const totalsTable = (label,heads,body,total) => `<div class="table-scroll" tabindex="0" role="region" aria-label="${esc(label)}"><table class="finance-table totals-table">
+    <thead><tr>${heads.map(head=>`<th scope="col">${head}</th>`).join('')}</tr></thead>
+    <tbody>${body.map(row=>`<tr><th scope="row">${row[0]}</th>${row.slice(1).map((cell,i)=>`<td data-label="${heads[i+1]}">${esc(cell)}</td>`).join('')}</tr>`).join('')}</tbody>
+    <tfoot><tr><th scope="row">${total[0]}</th>${total.slice(1).map((cell,i)=>`<td data-label="${heads[i+1]}">${esc(cell)}</td>`).join('')}</tr></tfoot></table></div>`;
+  const categoryOptions = picked => data.categories.map(name=>`<option ${name===picked?'selected':''}>${esc(name)}</option>`).join('');
+  main.innerHTML = ownerShell('Spending',`
+    <div id="spending-stats"></div>
+      <section class="panel">${panelHead('By month')}
+        ${totalsTable('Money in and spending by month',['Month','Money in','Spending','Left over'],
+          months.map(key=>[monthShort(key)+(key===today.slice(0,7) ? ' <small class="muted">so far</small>' : ''),naira(data.income[key] ?? 0),naira(spentIn(key)),naira((data.income[key] ?? 0)-spentIn(key))]),
+          ['All months',naira(sum(months.map(key=>data.income[key] ?? 0))),naira(sum(months.map(spentIn))),naira(sum(months.map(key=>(data.income[key] ?? 0)-spentIn(key))))])}
+        <p class="muted occupancy-note">Money in is the same as on the Occupancy page.</p></section>
+    <section class="panel">${panelHead('Spending',`<label class="month-pick"><span class="visually-hidden">Show</span><select id="spending-month"><option value="">Since ${esc(dateLabel.format(new Date(data.from)))}</option>${
+      [...months].reverse().map(key=>`<option value="${key}" ${key===picked?'selected':''}>${monthOf(key)}</option>`).join('')}</select></label>`)}
+      <div id="by-category"></div><div id="spending-list"></div></section>
+      <section class="panel add-spending">${panelHead('Add spending')}
+        ${form('add-spending',`<div class="fields">${input('Date','spentOn','date',`max="${today}" min="${data.from}" value="${today}"`)}
+          <label>Amount (₦)<input name="amount" data-amount inputmode="decimal" required placeholder="0"></label></div>
+          ${input('What it was for','details','text','maxlength="200" placeholder="Diesel, salary, repairs…"')}
+          <label>Category<select name="category" required>${categoryOptions('')}</select></label>`,'Add spending')}</section>
+    <section class="panel booking-import" id="records-import">${panelHead('Upload your records workbook')}
+      <p class="muted">The MA Operational and Financial Records file. It brings in who stayed each night, the money received, spending and caution deposits. The pricing tab is not used.</p>
+      ${form('preview-records',input('Records workbook','workbook','file','accept=".xlsx"'),'Preview')}
+      <div id="records-preview" hidden></div></section>`,
+    {detail:'Money going out, and what is left after it.',actions:'<a class="button outline" href="/owner/occupancy">Occupancy</a>'});
+  wireLogout();
+  wireAmounts(main);
+  toast(feedback);
+  const draw = () => {
+    const list = data.expenses.filter(e=>!picked || e.spent_on.startsWith(picked));
+    const moneyIn = picked ? data.income[picked] ?? 0 : sum(Object.values(data.income)), out = sum(list.map(e=>e.amount_kobo));
+    document.getElementById('spending-stats').innerHTML = statStrip([['Money in',naira(moneyIn)],['Spending',naira(out)],['Left over',naira(moneyIn-out)]]);
+    const byCategory = data.categories.map(name=>[name,sum(list.filter(e=>e.category===name).map(e=>e.amount_kobo))]).filter(([,value])=>value).sort((a,b)=>b[1]-a[1]);
+    document.getElementById('by-category').innerHTML = list.length ? totalsTable('Spending by category',['Category','Amount','Share'],
+      byCategory.map(([name,value])=>[esc(name),naira(value),`${Math.round(value/out*100)}%`]),['All spending',naira(out),'100%']) : emptyState('No spending recorded for this period.');
+    document.getElementById('spending-list').innerHTML = list.length ? `<details class="spending-entries"${list.length<=12 ? ' open' : ''}><summary>Every entry · ${list.length}</summary><div class="table-scroll" tabindex="0" role="region" aria-label="Spending entries"><table class="finance-table spending-table">
+      <thead><tr><th scope="col">What it was for</th><th scope="col">Date</th><th scope="col">Category</th><th scope="col">Amount</th><th scope="col"><span class="visually-hidden">Remove</span></th></tr></thead>
+      <tbody>${list.map(e=>`<tr><th scope="row">${esc(e.details)}</th><td data-label="Date">${esc(dateLabel.format(new Date(e.spent_on)))}</td>
+        <td data-label="Category"><select data-category="${esc(e.id)}" aria-label="Category for ${esc(e.details)}">${categoryOptions(e.category)}</select></td>
+        <td data-label="Amount">${esc(naira(e.amount_kobo))}</td><td><button type="button" class="text-button danger" data-remove="${esc(e.id)}">Remove</button></td></tr>`).join('')}</tbody></table></div></details>` : '';
+  };
+  document.getElementById('spending-month').addEventListener('change',event=>{
+    picked = event.target.value;
+    const url = new URL(location.href); if (picked) url.searchParams.set('month',picked); else url.searchParams.delete('month'); history.replaceState(null,'',url);
+    draw();
+  });
+  main.addEventListener('change',async event=>{
+    const select = event.target.closest('[data-category]');
+    if (!select) return;
+    select.disabled = true;
+    try { await api('spending',{action:'category',id:select.dataset.category,category:select.value}); data.expenses.find(e=>e.id===select.dataset.category).category = select.value; draw(); document.querySelector('.spending-entries')?.setAttribute('open',''); toast('Category changed.'); }
+    catch (error) { toast(error.message,true); select.disabled = false; }
+  });
+  main.addEventListener('click',async event=>{
+    const button = event.target.closest('[data-remove]');
+    if (!button) return;
+    const entry = data.expenses.find(e=>e.id===button.dataset.remove);
+    if (!confirm(`Remove “${entry.details}”, ${naira(entry.amount_kobo)}?`)) return;
+    button.disabled = true;
+    try { await api('spending',{action:'delete',id:entry.id}); await spendingPage('Spending removed.'); }
+    catch (error) { toast(error.message,true); button.disabled = false; }
+  });
+  wire('add-spending',async values=>{ await api('spending',{...values,action:'add',amount:plainAmount(values.amount)}); await spendingPage('Spending added.'); });
+  draw();
+  wireRecordsImport();
+}
+function wireRecordsImport() {
+  const preview = document.getElementById('records-preview'), uploadForm = document.getElementById('preview-records');
+  const send = async (file,token) => {
+    const response = await fetch('/api/records-workbook',{method:'POST',headers:{'Content-Type':'application/octet-stream',...(token ? {'X-Records-Preview':token} : {})},body:file});
+    const result = await response.json().catch(()=>null);
+    if (!response.ok || !result) throw new Error(result?.error ?? 'The workbook could not be read. Please try again.');
+    return result;
+  };
+  uploadForm.addEventListener('change',()=>{ preview.hidden = true; preview.replaceChildren(); });
+  wire('preview-records',async ({workbook},status)=>{
+    if (!workbook?.name.toLowerCase().endsWith('.xlsx')) throw new Error('Choose an Excel .xlsx file.');
+    if (workbook.size>2*1024*1024) throw new Error('The workbook must be under 2 MB.');
+    status.textContent = 'Reading the workbook…';
+    const plan = await send(workbook);
+    status.textContent = '';
+    const monthOf = key => new Intl.DateTimeFormat('en-GB',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(key+'-01'));
+    preview.innerHTML = `<h3>What will go in</h3>
+      <div class="table-scroll"><table class="finance-table totals-table"><thead><tr><th scope="col">Month</th><th scope="col">Stays</th><th scope="col">Nights added</th><th scope="col">Money in</th><th scope="col">Spending</th></tr></thead>
+        <tbody>${plan.months.map(m=>`<tr><th scope="row">${esc(monthOf(m.month))}</th><td data-label="Stays">${m.stays}</td><td data-label="Nights added">${m.nights}</td><td data-label="Money in">${esc(naira(m.incomeKobo))}</td><td data-label="Spending">${esc(naira(m.spendingKobo))}</td></tr>`).join('')}</tbody></table></div>
+      <p class="muted">${plural(plan.pastNights,'night')} already stayed go into Occupancy. ${plan.upcomingNights ? `${plural(plan.upcomingNights,'upcoming night')} will show as booked on the website. ` : ''}${plural(plan.caution,'caution deposit')} go on the Caution fees page. Nights already on the dashboard are not added twice.</p>
+      ${plan.conflicts.length ? `<p class="workbook-warning">These upcoming nights clash with a booking already on the website, so they won’t be added:</p>
+        <ul class="booking-sheet-problems">${plan.conflicts.map(c=>`<li>${esc(c.room)} · ${esc(rateDay(c.night))} · ${esc(c.guest)} (taken by ${esc(c.with)})</li>`).join('')}</ul>` : ''}
+      ${plan.notes.length ? `<details class="workbook-notes"><summary>${plural(plan.notes.length,'thing')} to check in the file</summary><ul>${plan.notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul></details>` : ''}
+      <p class="muted">Saving replaces the money, spending and caution deposits from any earlier upload. Spending you typed in here stays.</p>
+      <button type="button" id="save-records">Save to the dashboard</button><p class="notice" id="records-result" role="status" aria-live="polite"></p>`;
+    preview.hidden = false;
+    preview.querySelector('#save-records').addEventListener('click',async event=>{
+      const button = event.currentTarget, notice = document.getElementById('records-result');
+      button.disabled = true; notice.removeAttribute('data-error'); notice.textContent = 'Saving…';
+      try { await send(workbook,plan.token); await spendingPage('Records saved. Occupancy, Spending and Caution fees now include them.'); scrollTo({top:0}); }
+      catch (error) { notice.setAttribute('data-error',''); notice.textContent = error.message; button.disabled = false; }
+    });
+  });
 }
 
 /* ── Room status ── */
@@ -3316,7 +3429,7 @@ function feeActions(booking) {
   return '';
 }
 async function cautionFees(feedback='') {
-  const {fees} = await api('caution-fees');
+  const {fees,records=[]} = await api('caution-fees');
   const stage = f => !f.feeStatus ? ['collect','Not recorded','',''] 
     : f.feeStatus==='held' && ['checked_out','cancelled'].includes(f.status) ? ['settle','Decision needed','pending','Decide']
     : f.feeStatus==='refund_due' ? ['settle','Refund to send','pending','Record refund']
@@ -3349,7 +3462,15 @@ async function cautionFees(feedback='') {
         </li>`;
       }).join('')}</ul></div>` : emptyState('Confirmed stays will appear here.')}
       <p class="filter-empty" id="fees-empty" hidden>Nothing here.</p>
-    </section>`,{detail:'Record each deposit when it’s collected. After checkout, refund it or record why it was withheld.'});
+    </section>
+    ${records.length ? `<section class="panel">${panelHead('From your records workbook',`<span class="panel-count">${records.length}</span>`)}
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Caution deposits from your records"><table class="finance-table">
+        <thead><tr><th scope="col">Paid by</th><th scope="col">Date</th><th scope="col">Apartment</th><th scope="col">Paid</th><th scope="col">Refunded</th></tr></thead>
+        <tbody>${records.map(r=>`<tr><th scope="row">${esc(r.payer)}${r.occupant && r.occupant!==r.payer ? `<small class="customer-email">Staying: ${esc(r.occupant)}</small>` : ''}</th>
+          <td data-label="Date">${esc(dateLabel.format(new Date(r.paid_on)))}</td><td data-label="Apartment">${esc(r.space ?? '–')}</td>
+          <td data-label="Paid">${r.amount_kobo ? esc(naira(r.amount_kobo)) : '–'}</td>
+          <td data-label="Refunded">${r.refund_kobo ? `${esc(naira(r.refund_kobo))}<small class="customer-email">${esc([r.refund_to,r.refunded_on && dateLabel.format(new Date(r.refunded_on))].filter(Boolean).join(', '))}</small>` : '<span class="muted">Not yet</span>'}</td></tr>`).join('')}</tbody>
+      </table></div><p class="muted occupancy-note">“Paid” is the whole amount written in the REFUND SHEET tab.</p></section>` : ''}`,{detail:'Record each deposit when it’s collected. After checkout, refund it or record why it was withheld.'});
   wireFilter(main.querySelector('.filtered-panel'),initial,'fees-empty');
   wireBookingActions(main.querySelector('.app-main'),cautionFees);
   wireLogout();
@@ -3669,7 +3790,7 @@ async function init() {
   if (!user) for (const name of Object.keys(window.early ?? {})) api(name).catch(()=>{});   // signed out since: close what page.html asked for
   const accountLink=document.getElementById('account-link');
   if (path==='/stays' || path.startsWith('/apartment/')) document.getElementById('apartments-link')?.setAttribute('aria-current','page');
-  const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/new-booking':'New booking','/staff/new-booking':'New booking','/owner/log':'Log book','/staff/log':'Log book','/owner/prices':'Prices','/owner/occupancy':'Occupancy','/owner/requests':'Requests','/staff/requests':'Requests','/staff/rooms':'Rooms','/owner/blocked':'Blocked guests','/owner/admins':'Admins','/confirm':'Confirm your email','/owner/finance':'Finances',
+  const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/new-booking':'New booking','/staff/new-booking':'New booking','/owner/log':'Log book','/staff/log':'Log book','/owner/prices':'Prices','/owner/occupancy':'Occupancy','/owner/spending':'Spending','/owner/requests':'Requests','/staff/requests':'Requests','/staff/rooms':'Rooms','/owner/blocked':'Blocked guests','/owner/admins':'Admins','/confirm':'Confirm your email','/owner/finance':'Finances',
     '/owner/caution-fees':'Caution fees','/owner/rooms':'Rooms','/owner/partners':'Partners','/owner/staff':'Staff','/staff':'Staff portal'};
   const pageTitle = path==='/stays' ? 'Apartments' : consoleTitles[path] ?? (path==='/join' ? 'Become a member' : path==='/signup' ? 'Create an account' : path.startsWith('/account') ? 'My account' : roomFor(path.split('/')[2])?.name);
   if (pageTitle) document.title = pageTitle+' | MA Luxury';
@@ -3694,6 +3815,7 @@ async function init() {
       if (role==='staff') return staff();
       if (path==='/owner/prices') return priceList();
       if (path==='/owner/occupancy') return occupancyReport();
+      if (path==='/owner/spending') return spendingPage();
       if (path==='/owner/blocked') return blockedGuests();
       if (path==='/owner/admins') return adminDirectory();
       if (path==='/owner/partners') return partnerCatalog();

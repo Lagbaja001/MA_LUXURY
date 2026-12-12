@@ -264,23 +264,31 @@ test('occupancy counts units once, splits months and joins sheet nights into sta
   assert.equal((await manager('occupancy')).code,403);
 });
 
-test('the occupancy page multiplies the fee by the nights stayed since 1 November 2026',async()=>{
-  const read = async () => { const {from,months} = await owner('occupancy'); assert.equal(from,'2026-11-01'); assert.equal(months[0].month,'2026-11'); assert.equal(months[0].days,30); return months; };
-  const november = async () => (await read())[0];
+test('the occupancy page counts nights stayed and money received since 1 July 2026',async()=>{
+  const read = async () => { const {from,months} = await owner('occupancy'); assert.equal(from,'2026-07-01'); assert.equal(months[0].month,'2026-07'); assert.equal(months[0].days,31); return months; };
+  const november = async () => (await read()).find(m=>m.month==='2026-11');
   const account = db.prepare("SELECT id FROM accounts WHERE email='guest@example.test'").get().id;
   const book = db.prepare("INSERT INTO bookings (id,account,room,arrival,departure,status,reason) VALUES (?,?,'plydon-hills',?,?,?,'')");
   book.run('occ-usual',account,'2026-10-30','2026-11-03','checked_out');      // two of its nights are in November
   book.run('occ-agreed',account,'2026-11-10','2026-11-14','checked_out');
-  db.prepare('INSERT INTO booking_prices (booking,total_kobo,priced_through) VALUES (?,?,?)').run('occ-agreed',16000000,'2026-11-14');
   book.run('occ-cancelled',account,'2026-11-20','2026-11-22','cancelled');
+  const pay = db.prepare("INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created) VALUES (?,?,?,?,?,?,?,?)");
+  pay.run('occ-pay','occ-agreed','payment',16000000,'2026-11-09','OCC-PAY',account,'2026-11-09');
+  pay.run('occ-back','occ-agreed','refund',1000000,'2026-11-15','OCC-BACK',account,'2026-11-15');
   db.prepare("INSERT INTO marketplace_calendar (id,room,arrival,departure,state) VALUES (?,'plydon-hills','2026-11-24','2026-11-27','confirmed')").run('a'.repeat(24));
   db.prepare("INSERT INTO imported_booking_holds (id,room,arrival,departure,guest_name,imported_at) VALUES ('sheet-plydon-hills-2026-11-28','plydon-hills','2026-11-28','2026-11-29','Sheet Guest','2026-12-01')").run();
   const month = await november();
   assert.equal(month.rooms['plydon-hills'],7);
-  assert.equal(month.money['plydon-hills'],2*5000000+16000000+5000000);
+  assert.equal(month.money['plydon-hills'],15000000);        // what was paid, less the refund
   assert.equal(month.starts['plydon-hills'],2);
   assert.ok(!month.sources['make-it-sell']);
+  // Records from the workbook take over up to the last day they cover.
+  db.prepare("INSERT INTO income_records (id,room,received_on,amount_kobo) VALUES ('sheet-0','plydon-hills','2026-11-10',5000000)").run();
+  db.prepare("INSERT INTO business_settings (name,value) VALUES ('income_records_to','2026-11-12')").run();
+  assert.equal((await november()).money['plydon-hills'],5000000-1000000);
+  db.prepare("DELETE FROM business_settings WHERE name='income_records_to'").run();
+  db.prepare('DELETE FROM income_records').run();
   const before = JSON.stringify(await read());
   assert.equal((await owner('walk-in',{guestName:'Later Guest',room:'plydon-hills',arrival:day(40),departure:day(42)})).code,201);
-  assert.equal(JSON.stringify(await read()),before);       // nights not stayed yet bring in nothing
+  assert.equal(JSON.stringify(await read()),before);       // nights not stayed yet don't count
 });

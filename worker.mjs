@@ -7,7 +7,7 @@ import { bookingWhatsappNumber } from './booking-phone.js';
 import parsePhoneNumber from 'libphonenumber-js/min';
 import { canRunDesk, frontDesk, hasEmail, record, recordBooking, shownEmail, together } from './front-desk.mjs';
 import { findBlocked, flagBlocked, operations, withPrices } from './operations.mjs';
-import { historyNights, recordedStays, saveHistory } from './booking-history.mjs';
+import { historyNights, recordedStays, recordsFrom, saveHistory, upcomingNights } from './booking-history.mjs';
 import { bookingNumber, checkJoinable, failNotYours, memberKobo, memberRoutes, membership, membershipRules, numberInsert, pointsFor, saveProfile, stayByNumber, withNumbers } from './membership.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
@@ -317,6 +317,76 @@ async function importBookings(request, env, stmt, all, url, user) {
   }
   return json({published:ready.length,pastNights:history.length});
 }
+
+// The owner's records workbook: stays, money received, spending and caution deposits, saved together.
+// A preview first; saving sends the same file again with the preview's token, so nothing changes in between.
+async function importRecords(request, env, stmt, all, user) {
+  if (request.method!=='POST' || request.headers.get('Origin')!==new URL(request.url).origin) fail('Invalid request.',403);
+  if (user?.role!=='owner') fail('Owner access required.',403);
+  if (request.headers.get('Content-Type')!=='application/octet-stream') fail('Select an Excel .xlsx file.');
+  const {readRecordsWorkbook,maxWorkbookBytes} = await import('./records-workbook.mjs');
+  if (Number(request.headers.get('Content-Length'))>maxWorkbookBytes) fail('The workbook must be under 2 MB.',413);
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength>maxWorkbookBytes) fail('The workbook must be under 2 MB.',413);
+  const day = today();
+  let file;
+  try { file = await readRecordsWorkbook(bytes,rooms,day); }
+  catch (error) { fail(error.message); }
+  const byId = new Map(rooms.map(room=>[room.id,room])), related = id=>conflictingRooms(byId.get(id));
+  const stays = file.stays.filter(stay=>stay.departure>recordsFrom);
+  const [recorded,upcoming] = await Promise.all([recordedStays(all,day),all(`SELECT r.id,r.room,r.arrival,r.departure,r.status,COALESCE(h.guest_name,w.guest_name,i.guest_name) AS guest
+    FROM calendar_reservations r LEFT JOIN imported_booking_holds h ON h.id=r.id LEFT JOIN walk_in_bookings w ON w.booking=r.id LEFT JOIN booking_identity i ON i.booking=r.id
+    WHERE r.${occupying} AND r.departure>=?`,day)]);
+  const past = historyNights(stays,recorded,day,related);
+  const ahead = upcomingNights(stays.filter(stay=>stay.departure>day),upcoming,day,related);
+  const income = file.income.filter(entry=>entry.on>=recordsFrom && entry.on<=day);
+  const expenses = file.expenses.filter(entry=>entry.on>=recordsFrom && entry.on<=day);
+  const last = income.reduce((max,entry)=>entry.on>max ? entry.on : max,'');
+  const months = {};
+  const month = key => months[key] ??= {month:key,stays:0,nights:0,incomeKobo:0,spendingKobo:0};
+  for (const stay of stays) month(stay.arrival<recordsFrom ? recordsFrom.slice(0,7) : stay.arrival.slice(0,7)).stays++;
+  for (const night of past) month(night.night.slice(0,7)).nights++;
+  for (const entry of income) month(entry.on.slice(0,7)).incomeKobo += entry.amountKobo;
+  for (const entry of expenses) month(entry.on.slice(0,7)).spendingKobo += entry.amountKobo;
+  const plan = {months:Object.values(months).sort((a,b)=>a.month<b.month ? -1 : 1),pastNights:past.length,upcomingNights:ahead.nights.length,
+    conflicts:ahead.conflicts,notes:file.notes,income:income.length,expenses:expenses.length,caution:file.caution.length,recordsTo:last || null};
+  const token = await digest(JSON.stringify({owner:user.id,day,file:hex(await crypto.subtle.digest('SHA-256',bytes)),plan,past,ahead}));
+  const confirm = request.headers.get('X-Records-Preview');
+  if (!confirm) return json({...plan,token});
+  if (confirm!==token) fail('The calendar or the file changed since the preview. Preview it again.',409);
+  const now = new Date().toISOString();
+  try {
+    await env.DB.batch([
+      stmt('DELETE FROM income_records'),
+      stmt(`INSERT INTO income_records (id,room,received_on,amount_kobo) SELECT 'sheet-'||key,json_extract(value,'$.room'),json_extract(value,'$.on'),json_extract(value,'$.amountKobo') FROM json_each(?)`,JSON.stringify(income)),
+      stmt("DELETE FROM expenses WHERE source='sheet'"),
+      stmt(`INSERT INTO expenses (id,spent_on,details,category,amount_kobo,source,created_by,created)
+        SELECT 'sheet-'||key,json_extract(value,'$.on'),json_extract(value,'$.details'),json_extract(value,'$.category'),json_extract(value,'$.amountKobo'),'sheet',?,? FROM json_each(?)`,user.id,now,JSON.stringify(expenses)),
+      stmt('DELETE FROM caution_records'),
+      stmt(`INSERT INTO caution_records (id,paid_on,payer,occupant,space,amount_kobo,refund_to,refunded_on,refund_kobo)
+        SELECT 'sheet-'||key,json_extract(value,'$.paidOn'),json_extract(value,'$.payer'),json_extract(value,'$.occupant'),json_extract(value,'$.space'),
+          json_extract(value,'$.amountKobo'),json_extract(value,'$.refundTo'),json_extract(value,'$.refundedOn'),json_extract(value,'$.refundKobo') FROM json_each(?)`,JSON.stringify(file.caution)),
+      last ? stmt(`INSERT INTO business_settings (name,value) VALUES ('income_records_to',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`,last)
+        : stmt("DELETE FROM business_settings WHERE name='income_records_to'"),
+      ...(past.length ? [saveHistory(stmt,past)] : []),
+      // Upcoming nights take a date only if it is still free; otherwise the whole save stops and nothing changes.
+      ...(ahead.nights.length ? [stmt(`INSERT INTO imported_booking_holds(id,room,arrival,departure,guest_name,imported_at)
+        SELECT CASE WHEN NOT EXISTS (
+          SELECT 1 FROM calendar_reservations WHERE room IN (SELECT value FROM json_each(n.value,'$.related'))
+          AND ${occupying} AND arrival<=json_extract(n.value,'$.night')
+          AND (departure>json_extract(n.value,'$.night') OR (departure=json_extract(n.value,'$.night') AND status<>'blocked'))
+        ) THEN json_extract(n.value,'$.id') END,
+        json_extract(n.value,'$.room'),json_extract(n.value,'$.night'),json_extract(n.value,'$.departure'),json_extract(n.value,'$.guest'),?
+        FROM json_each(?) n`,now,JSON.stringify(ahead.nights))] : [])
+    ]);
+  } catch (error) {
+    if (String(error.message).includes('imported_booking_holds.id')) fail('A date was booked while saving. Nothing was changed. Preview the file again.',409);
+    throw error;
+  }
+  await record(stmt,user,`Records workbook saved: ${plural(stays.length,'stay')}, ${plural(income.length,'payment')}, ${plural(expenses.length,'spending entry','spending entries')}, ${plural(file.caution.length,'caution deposit')}`);
+  return json({...plan,saved:true});
+}
+const plural = (count, one, many=one+'s') => `${count} ${count===1 ? one : many}`;
 
 const sheetSettings = stmt => stmt('SELECT * FROM booking_sheet_sync WHERE id=1').first();
 
@@ -990,7 +1060,7 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|join|signup|account(?:\/(?:stays|membership|profile))?|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms|prices|occupancy|requests|blocked|admins))?|staff(?:\/(?:activate|new-booking|log|requests|rooms))?|services|forgot|reset|confirm|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
+      if (request.method === 'GET' && /^\/$|^\/(stays|join|signup|account(?:\/(?:stays|membership|profile))?|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms|prices|occupancy|requests|blocked|admins|spending))?|staff(?:\/(?:activate|new-booking|log|requests|rooms))?|services|forgot|reset|confirm|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
         // A filtered list (/stays?type=studio, or chosen dates) starts from the plain page, so the full list doesn't flash first.
         const ready = ['type','arrival','departure'].some(name=>url.searchParams.has(name)) ? null : pages[url.pathname.replace(/(.)\/$/,'$1')];
         return new Response(ready ?? shell, {headers:{
@@ -1188,6 +1258,7 @@ async function api(request, env, url) {
     return json({number:stay.number},201);
   }
   if (path==='/api/booking-workbook') return importBookings(request,env,stmt,all,url,user);
+  if (path==='/api/records-workbook') return importRecords(request,env,stmt,all,user);
 
   let data = {};
   if (!get) {
@@ -1785,7 +1856,7 @@ async function api(request, env, url) {
   }
   if (get && path==='/api/caution-fees') {
     if (user.role !== 'owner') fail('Owner access required.',403);
-    const fees = await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,a.email,p.name AS roomName,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,COALESCE(i.guest_name,w.guest_name) AS guest_name,
+    const [fees,records] = await Promise.all([all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,a.email,p.name AS roomName,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,COALESCE(i.guest_name,w.guest_name) AS guest_name,
         f.amount_kobo,f.status AS feeStatus,f.reason AS feeReason,f.refund_reference,f.collected_at,f.decided_at,f.refunded_at,
         t.booking AS turnover, t.ready_at, c.status AS cleaning_status,c.outcome,r.details AS damageDetails,r.status AS damageStatus
       FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN partner_listings p ON p.id=b.room
@@ -1796,8 +1867,9 @@ async function api(request, env, url) {
       LEFT JOIN reports r ON r.id=c.damage_report
       WHERE f.booking IS NOT NULL OR b.status IN ('confirmed','checked_in','checked_out')
       ORDER BY CASE WHEN f.status='refund_due' THEN 0 WHEN f.status='held' AND b.status IN ('checked_out','cancelled') THEN 1 ELSE 2 END,
-        b.departure DESC`);
-    return json({fees:fees.map(shownEmail)});
+        b.departure DESC`),
+      all('SELECT * FROM caution_records ORDER BY paid_on DESC')]);
+    return json({fees:fees.map(shownEmail),records});
   }
   if (!get && path==='/api/caution-fee-action') {
     if (user.role !== 'owner') fail('Owner access required.',403);

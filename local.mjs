@@ -57,7 +57,7 @@ const handler = async (req,res) => {
   const init = {method:req.method,headers:req.headers};
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     const limit = ['/api/bookings','/api/member-join'].includes(url.pathname) ? 4*1024*1024+16000
-      : url.pathname==='/api/booking-workbook' ? 2*1024*1024 : 12000;
+      : ['/api/booking-workbook','/api/records-workbook'].includes(url.pathname) ? 2*1024*1024 : 12000;
     const chunks = [];
     let size = 0;
     for await(const chunk of req) {

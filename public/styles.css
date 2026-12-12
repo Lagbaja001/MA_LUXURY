@@ -1848,7 +1848,8 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .totals-table th small { font-weight: 500; }
 /* These stay real tables on a phone: short numbers that are read down the column. */
 @media (max-width: 560px) {
-  .finance-table.totals-table { display: table; font-size: .86rem; }
+  .finance-table.totals-table { display: table; font-size: .82rem; }
+  .finance-table.totals-table :is(th, td) + :is(th, td) { padding-left: 6px; }
   .totals-table thead { display: table-header-group; }
   .totals-table tbody { display: table-row-group; }
   .totals-table tfoot { display: table-footer-group; }
@@ -1865,6 +1866,12 @@ body:has(.ready) .site-footer { margin-top: 0; }
 }
 .month-pick select { min-height: 40px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--white); color: var(--ink); }
 .occupancy-note { margin: 14px 0 0; font-size: .86rem; }
+.spending-entries { margin-top: 18px; }
+.add-spending .form { max-width: 560px; }
+.spending-entries > summary { cursor: pointer; padding: 10px 0; font-weight: 700; }
+.spending-entries[open] > summary { margin-bottom: 8px; }
+.spending-table select { min-height: 34px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--white); color: var(--ink); font-size: .86rem; }
+.spending-table td:last-child { text-align: end; }
 
 /* ── Room status ────────────────────────────────────────────── */
 .room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(228px, 1fr)); gap: 10px; }

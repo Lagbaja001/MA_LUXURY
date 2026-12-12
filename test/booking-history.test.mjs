@@ -7,19 +7,19 @@ import {test} from 'node:test';
 import ExcelJS from 'exceljs';
 import {historyNights,recordMonths} from '../dist/server/booking-history.mjs';
 
-test('the records run month by month from November 2026',()=>{
-  assert.deepEqual(recordMonths('2026-11-01'),['2026-11']);
-  assert.deepEqual(recordMonths('2027-02-28'),['2026-11','2026-12','2027-01','2027-02']);
+test('the records run month by month from July 2026',()=>{
+  assert.deepEqual(recordMonths('2026-07-01'),['2026-07']);
+  assert.deepEqual(recordMonths('2027-02-28'),['2026-07','2026-08','2026-09','2026-10','2026-11','2026-12','2027-01','2027-02']);
 });
 
 test('only past nights nobody is recorded for are added',()=>{
   const related = id => id==='studio' ? ['studio','max'] : id==='max' ? ['max','studio'] : [id];
   const nights = historyNights([
-    {room:'studio',arrival:'2026-10-30',departure:'2026-11-04',guest:'A'},
-    {room:'max',arrival:'2026-11-03',departure:'2026-11-05',guest:'B'},
-    {room:'other',arrival:'2026-11-09',departure:'2026-11-20',guest:'C'}],
-    [{room:'studio',arrival:'2026-11-02',departure:'2026-11-03'}],'2026-11-11',related);
-  assert.deepEqual(nights.map(n=>n.id),['sheet-studio-2026-11-01','sheet-studio-2026-11-03','sheet-max-2026-11-04','sheet-other-2026-11-09','sheet-other-2026-11-10']);
+    {room:'studio',arrival:'2026-06-29',departure:'2026-07-04',guest:'A'},
+    {room:'max',arrival:'2026-07-03',departure:'2026-07-05',guest:'B'},
+    {room:'other',arrival:'2026-07-09',departure:'2026-07-20',guest:'C'}],
+    [{room:'studio',arrival:'2026-07-02',departure:'2026-07-03'}],'2026-07-11',related);
+  assert.deepEqual(nights.map(n=>n.id),['sheet-studio-2026-07-01','sheet-studio-2026-07-03','sheet-max-2026-07-04','sheet-other-2026-07-09','sheet-other-2026-07-10']);
 });
 
 test('uploading the Excel workbook adds the nights already stayed, once',async t=>{
@@ -51,8 +51,8 @@ test('uploading the Excel workbook adds the nights already stayed, once',async t
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM imported_booking_holds').get().n,0);
   assert.equal((await upload(preview.token)).pastNights,3);
   const occupancy = await (await fetchLocal(new Request(origin+'/api/occupancy',{headers:{Cookie:cookie}}))).json();
-  const november = occupancy.months[0];
-  assert.deepEqual([november.rooms.westmont,november.starts.westmont,november.money.westmont],[3,1,3*12000000]);
+  const november = occupancy.months.find(m=>m.month==='2026-11');
+  assert.deepEqual([november.rooms.westmont,november.starts.westmont,november.money.westmont ?? 0],[3,1,0]);   // no money was recorded for it
   const again = await upload();
   assert.equal(again.pastNights,0);
   assert.equal((await upload(again.token)).code,409);

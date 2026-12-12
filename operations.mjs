@@ -1,6 +1,7 @@
 // Running the property: prices and offers, blocked guests, guest requests, room status, work times and occupancy.
-import {nightlyRate, shiftDate} from './pricing.js';
+import {shiftDate} from './pricing.js';
 import {recordsFrom} from './booking-history.mjs';
+import {spendingCategories} from './spending.mjs';
 import {canRunDesk, record, recordBooking, together} from './front-desk.mjs';
 
 const rows = async statement => (await statement.all()).results;
@@ -41,17 +42,19 @@ export async function flagBlocked(stmt, bookings) {
 }
 
 /* ── Occupancy ── */
-/** What each night of a stay brings in: the price agreed for the booking shared over its nights, or the website's price for that night. */
-export function nightFees(stay, room) {
-  const fees = new Map();
-  for (let night = stay.arrival; night<stay.departure; night = shiftDate(night,1)) fees.set(night,nightlyRate(room,night)?.rateKobo ?? 0);
-  const usual = [...fees.values()].reduce((sum,fee)=>sum+fee,0);
-  if (stay.total_kobo && usual) for (const [night,fee] of fees) fees.set(night,stay.total_kobo*fee/usual);
-  return fees;
-}
+/**
+ * Money received for each apartment and month: the owner's records up to the last day they cover,
+ * then the stay payments recorded on the website (less refunds) after that day.
+ */
+export const moneyReceived = (all, from) => all(`SELECT room,month,SUM(kobo) AS kobo FROM (
+    SELECT room,substr(received_on,1,7) AS month,amount_kobo AS kobo FROM income_records WHERE received_on>=?
+    UNION ALL
+    SELECT b.room,substr(t.paid_on,1,7),CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END FROM stay_transactions t JOIN bookings b ON b.id=t.booking
+      WHERE t.paid_on>=? AND t.paid_on>COALESCE((SELECT value FROM business_settings WHERE name='income_records_to'),'')
+  ) GROUP BY room,month`,from,from);
+export const recordsTo = async all => (await all("SELECT value FROM business_settings WHERE name='income_records_to'"))[0]?.value ?? null;
 /** Nights used in each month. A Max apartment uses two units, its two-bedroom apartment and its studio. */
 export function occupancy(stays, rooms, from, to) {
-  const roomOf = new Map(rooms.map(room=>[room.id,room]));
   const unitsOf = new Map(rooms.map(room=>[room.id,room.resources]));
   const units = new Set(rooms.flatMap(room=>room.resources)).size;
   const months = new Map();
@@ -63,13 +66,11 @@ export function occupancy(stays, rooms, from, to) {
   const sheet = new Map();   // the booking sheet saves one row for each night: join them back into stays
   for (const stay of stays) {
     if (!unitsOf.has(stay.room)) continue;
-    const fees = nightFees(stay,roomOf.get(stay.room));
     for (let night = stay.arrival<from ? from : stay.arrival; night<stay.departure && night<to; night = shiftDate(night,1)) {
       const entry = month(night.slice(0,7));
       if (unitsOf.get(stay.room).some(unit=>entry.used.has(unit+night))) continue;
       for (const unit of unitsOf.get(stay.room)) entry.used.add(unit+night);
       entry.rooms[stay.room] = (entry.rooms[stay.room] ?? 0)+1;
-      entry.money[stay.room] = (entry.money[stay.room] ?? 0)+fees.get(night);
       const source = entry.sources[stay.source] ??= {bookings:0,nights:0};
       source.nights++;
     }
@@ -82,7 +83,7 @@ export function occupancy(stays, rooms, from, to) {
   }
   return [...months.values()].map(({used,...entry})=>{
     const days = new Date(Date.UTC(Number(entry.month.slice(0,4)),Number(entry.month.slice(5)),0)).getUTCDate();
-    return {...entry,money:Object.fromEntries(Object.entries(entry.money).map(([room,kobo])=>[room,Math.round(kobo)])),days,used:used.size,capacity:units*days};
+    return {...entry,days,used:used.size,capacity:units*days};
   });
 }
 
@@ -194,8 +195,52 @@ export async function operations(ctx) {
       LEFT JOIN booking_prices q ON q.booking=r.id
       WHERE (r.status IN ('confirmed','checked_in','checked_out') OR h.id IS NOT NULL) AND r.id NOT LIKE 'marketplace-%' AND r.departure>? AND r.arrival<?
       ORDER BY r.room,r.arrival`,recordsFrom,day);
-    const [stays,priced,partners] = await Promise.all([stayed,withPrices(stmt,shown),operationalRooms()]);
-    return json({today:day,from:recordsFrom,months:occupancy(stays,priced,recordsFrom,day),partners:partners.length>0});
+    const [stays,money,to,partners] = await Promise.all([stayed,moneyReceived(all,recordsFrom),recordsTo(all),operationalRooms()]);
+    const months = occupancy(stays,shown,recordsFrom,day), ids = new Set(shown.map(room=>room.id));
+    for (const row of money) {
+      const entry = months.find(item=>item.month===row.month);
+      if (entry && ids.has(row.room)) entry.money[row.room] = (entry.money[row.room] ?? 0)+row.kobo;
+    }
+    return json({today:day,from:recordsFrom,recordsTo:to,months,partners:partners.length>0});
+  }
+
+  if (path==='/api/spending') {
+    ownerOnly();
+    if (get) {
+      const [expenses,money,to] = await Promise.all([
+        all('SELECT id,spent_on,details,category,amount_kobo,source FROM expenses WHERE spent_on>=? ORDER BY spent_on DESC,created DESC',recordsFrom),
+        moneyReceived(all,recordsFrom),recordsTo(all)]);
+      const income = {};
+      for (const row of money) if (rooms.some(room=>room.id===row.room && !room.unlisted)) income[row.month] = (income[row.month] ?? 0)+row.kobo;
+      return json({today:today(),from:recordsFrom,recordsTo:to,categories:[...new Set([...spendingCategories,...expenses.map(e=>e.category)])],expenses,income});
+    }
+    const category = String(data.category ?? '');
+    const known = async () => spendingCategories.includes(category) || Boolean(await stmt('SELECT 1 AS ok FROM expenses WHERE category=? LIMIT 1',category).first());
+    if (data.action==='add') {
+      date(data.spentOn);
+      if (data.spentOn<recordsFrom || data.spentOn>today()) fail('Choose a date from 1 July 2026 to today.');
+      if (!await known()) fail('Choose a category.');
+      const details = requiredText(data.details,'what the money was for',200);
+      const amount = Math.round(Number(String(data.amount ?? '').replace(/[₦,\s]/g,''))*100);
+      if (!Number.isSafeInteger(amount) || amount<1 || amount>100_000_000_000) fail('Enter the amount spent.');
+      await stmt("INSERT INTO expenses (id,spent_on,details,category,amount_kobo,source,created_by,created) VALUES (?,?,?,?,?,'manual',?,?)",
+        crypto.randomUUID(),data.spentOn,details,category,amount,user.id,now()).run();
+      await record(stmt,user,`Spending added: ${details}, ${naira(amount/100)} (${category})`);
+      return json({},201);
+    }
+    const entry = await stmt('SELECT id,details,amount_kobo FROM expenses WHERE id=?',String(data.id)).first();
+    if (!entry) fail('This spending was already removed.',404);
+    if (data.action==='category') {
+      if (!await known()) fail('Choose a category.');
+      await stmt('UPDATE expenses SET category=? WHERE id=?',category,entry.id).run();
+      return json({category});
+    }
+    if (data.action==='delete') {
+      await stmt('DELETE FROM expenses WHERE id=?',entry.id).run();
+      await record(stmt,user,`Spending removed: ${entry.details}, ${naira(entry.amount_kobo/100)}`);
+      return json({});
+    }
+    fail('Choose what to do.');
   }
 
   if (get && path==='/api/room-status') {
