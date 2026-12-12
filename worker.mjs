@@ -1581,15 +1581,25 @@ async function api(request, env, url) {
     if (data.action==='invite') {
       const email = emailAddress(data.email), name = requiredText(data.name,'their name',80);
       if ([env.OWNER_EMAIL,env.STAFF_EMAIL].some(value=>value?.toLowerCase()===email)) fail('This address is reserved for your own sign-in. Use a different email.',409);
+      // Someone already on the staff becomes an admin straight away, with the password they already have.
+      const staff = await stmt("SELECT id,staff_role FROM accounts WHERE email=? AND role='staff' AND password<>'' AND password NOT LIKE 'invite:%'",email).first();
+      if (staff) {
+        await env.DB.batch([
+          stmt("UPDATE accounts SET role='owner',name=?,staff_role=NULL WHERE id=? AND role='staff'",name,staff.id),
+          stmt('DELETE FROM sessions WHERE account=?',staff.id),   // signed in again, they land on the admin dashboard
+          stmt("UPDATE cleaning_assignments SET status='cancelled' WHERE staff=? AND status='scheduled'",staff.id)]);
+        await record(stmt,user,`Made ${name} (${email}) an admin${staffRoles[staff.staff_role] ? `, from ${staffRoles[staff.staff_role]}` : ''}`);
+        return json({email,name,promoted:true});
+      }
       const inviteToken = token(), expires = Date.now()+48*60*60*1000;
       // A new address, an invitation sent again, or someone who was removed before.
       const result = await stmt(`INSERT INTO accounts (id,email,password,role,name) VALUES (?,?,?,'owner',?)
         ON CONFLICT(email) DO UPDATE SET role='owner', password=excluded.password, name=excluded.name, staff_role=NULL, paused_at=NULL
-        WHERE (accounts.role='owner' AND accounts.password LIKE 'invite:%') OR (accounts.role IN ('owner','staff') AND accounts.password='')`,
+        WHERE (accounts.role IN ('owner','staff') AND accounts.password LIKE 'invite:%') OR (accounts.role IN ('owner','staff') AND accounts.password='')`,
         crypto.randomUUID(),email,`invite:${await digest(inviteToken)}:${expires}`,name).run();
       if (!result.meta.changes) {
         const existing = await stmt('SELECT role FROM accounts WHERE email=?',email).first();
-        fail(existing?.role==='owner' ? 'This person is already an admin.' : existing?.role==='staff' ? 'This email belongs to a staff account. Remove them on the Staff page first, or use a different email.'
+        fail(existing?.role==='owner' ? 'This person is already an admin.' : existing?.role==='staff' ? 'This staff account is paused. Restore it on the Staff page first.'
           : 'A guest account already uses this email address. Ask them for a different email.',409);
       }
       await record(stmt,user,`Invited ${name} (${email}) as an admin`);

@@ -74,7 +74,6 @@ test('only the main admin adds, pauses or removes admins, and nobody can touch t
   assert.equal((await staff('staff-activate',{email:'staff@example.test',password:theirs,token:tokenIn(hire.link)})).user.role,'staff');
   assert.equal((await staff('admins')).code,403);
   assert.equal((await staff('admins',{action:'my-name',name:'X'})).code,403);
-  assert.equal((await owner('admins',{action:'invite',name:'Staff',email:'staff@example.test'})).code,409);
   assert.equal((await owner('staff-invite',{email:'ada@example.test',role:'manager'})).code,409);
 
   assert.equal((await owner('admins',{action:'pause',id:other.id})).code,200);
@@ -107,4 +106,28 @@ test('a removed admin is signed out, keeps their name on old entries and can be 
   assert.equal((await owner('admins')).admins.length,1);
   assert.ok((await owner('log-book')).entries.some(entry=>entry.author==='Ada Obi'));
   assert.equal((await owner('admins',{action:'invite',name:'Ada Obi',email:'ada@example.test'})).code,201);
+});
+
+test('a manager on the staff becomes an admin at once and keeps their password',async()=>{
+  const ope = client(), hire = await owner('staff-invite',{email:'ope@example.test',role:'manager'});
+  assert.equal((await ope('staff-activate',{email:'ope@example.test',password:theirs,token:tokenIn(hire.link)})).code,200);
+  const staffId = (await ope('session')).user.id;
+  db.prepare("INSERT INTO cleaning_assignments (id,staff,room,work_date,start_time,end_time,instructions,created_by,created_at) VALUES ('ope-clean',?,'derry','2099-01-01','09:00','10:00','',?,?)")
+    .run(staffId,staffId,new Date().toISOString());
+  assert.equal((await ope('admins',{action:'invite',name:'Ope',email:'ope@example.test'})).code,403);
+  const made = await owner('admins',{action:'invite',name:'Ope',email:'ope@example.test'});
+  assert.deepEqual([made.code,made.promoted,made.name],[200,true,'Ope']);
+  assert.equal((await ope('dashboard')).code,401);                    // signed out, so the next sign-in opens the admin dashboard
+  assert.equal((await ope('login',{email:'ope@example.test',password:theirs})).user.role,'owner');
+  const {user} = await ope('session');
+  assert.deepEqual([user.name,user.main,user.staff_role],['Ope',false,null]);
+  assert.equal((await ope('finance')).code,200);
+  assert.equal(db.prepare("SELECT status FROM cleaning_assignments WHERE id='ope-clean'").get().status,'cancelled');
+  assert.ok((await owner('staff-directory')).staff.every(member=>member.email!=='ope@example.test'));
+  assert.ok((await owner('log-book')).entries.some(entry=>entry.details==='Made Ope (ope@example.test) an admin, from Manager'));
+  assert.equal((await owner('admins',{action:'invite',name:'Ope',email:'ope@example.test'})).code,409);
+  // Someone only invited to the staff gets an admin invitation instead.
+  await owner('staff-invite',{email:'tayo@example.test',role:'housekeeping'});
+  assert.equal((await owner('admins',{action:'invite',name:'Tayo',email:'tayo@example.test'})).code,201);
+  assert.equal(db.prepare("SELECT role FROM accounts WHERE email='tayo@example.test'").get().role,'owner');
 });

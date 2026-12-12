@@ -3135,7 +3135,7 @@ async function adminDirectory(invitation, feedback='') {
   main.innerHTML = ownerShell('Admins',`
     <div class="split staff-page"><div>
       ${manage ? `<section class="panel">${panelHead('Add an admin')}
-        <p class="muted">They see everything you see here, including money. We’ll email them a link to choose their own password.</p>
+        <p class="muted">They see everything you see here, including money. We’ll email them a link to choose their own password. Someone already on your staff becomes an admin at once and keeps their password.</p>
         ${form('admin-invite',input('Full name','name','text','autocomplete="off" autocapitalize="words" maxlength="80"')
           +input('Email','email','email','autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" maxlength="254" placeholder="name@example.com"'),'Send invitation')}
         ${invitation ? invitationCard(invitation,'an admin') : ''}</section>` : ''}
@@ -3158,7 +3158,10 @@ async function adminDirectory(invitation, feedback='') {
   wireLogout();
   toast(feedback);
   wireInvitationCard();
-  wire('admin-invite',async values=>adminDirectory(await api('admins',{action:'invite',...values})));
+  wire('admin-invite',async values=>{
+    const result = await api('admins',{action:'invite',...values});
+    await (result.promoted ? adminDirectory(undefined,`${result.name} is now an admin. They sign in at maluxuryapartments.com/owner with the password they already use.`) : adminDirectory(result));
+  });
   wire('my-name',async ({name})=>{ user.name = (await api('admins',{action:'my-name',name})).name; await adminDirectory(undefined,'Name saved.'); });
   for (const button of main.querySelectorAll('[data-admin]')) button.addEventListener('click',async()=>{
     const admin = admins.find(entry=>entry.id===button.dataset.id), name = admin.name ?? admin.email, action = button.dataset.admin;
