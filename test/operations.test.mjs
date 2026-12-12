@@ -293,30 +293,40 @@ test('the occupancy page counts nights stayed and money received since 1 July 20
   assert.equal(JSON.stringify(await read()),before);       // nights not stayed yet don't count
 });
 
-test('money paid for a booking cancelled before the stay is not income until refunded; a no-show\'s is',async()=>{
+test('cancelling a paid booking records its refund; a no-show keeps the money; Finances adds up everything',async()=>{
   const account = db.prepare("SELECT id FROM accounts WHERE email='guest@example.test'").get().id;
   const book = db.prepare("INSERT INTO bookings (id,account,room,arrival,departure,status,reason,no_show_at) VALUES (?,?,'derry-studio',?,?,?,'',?)");
   const pay = db.prepare("INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created) VALUES (?,?,?,?,?,?,?,?)");
   const totals = async () => {
     const finance = await owner('finance?from=2026-11-01&to='+today);
     const occupancy = await owner('occupancy');
-    return {spent:finance.customers.find(c=>c.id===account).net_kobo, day:finance.days.find(d=>d.paid_on==='2026-11-20')?.net_kobo ?? 0,
-      money:occupancy.months.find(m=>m.month==='2026-11').money['derry-studio'] ?? 0, held:finance.cancelledPaid};
+    return {spent:finance.customers.find(c=>c.id===account).net_kobo, moneyIn:finance.allTime.in,
+      money:occupancy.months.find(m=>m.month==='2026-11').money['derry-studio'] ?? 0};
   };
   const before = await totals();
-  book.run('cancel-paid',account,'2026-12-20','2026-12-22','confirmed',null);
+  book.run('cancel-paid',account,day(30),day(32),'confirmed',null);
   pay.run('cancel-pay','cancel-paid','payment',12000000,'2026-11-20','CANCEL-PAY',account,'2026-11-20');
-  const paid = await totals();
-  assert.equal(paid.spent-before.spent,12000000);
-  db.prepare("UPDATE bookings SET status='cancelled' WHERE id='cancel-paid'").run();
-  const cancelled = await totals();
-  assert.deepEqual([cancelled.spent,cancelled.day,cancelled.money],[before.spent,before.day,before.money]);
-  assert.deepEqual(cancelled.held.map(b=>[b.id,b.held_kobo]),[['cancel-paid',12000000]]);
-  pay.run('cancel-back','cancel-paid','refund',12000000,'2026-11-21','CANCEL-BACK',account,'2026-11-21');
-  assert.deepEqual((await totals()).held,[]);
+  assert.equal((await totals()).spent-before.spent,12000000);
+  const cancelled = await owner('booking-action',{id:'cancel-paid',action:'cancel'});
+  assert.deepEqual([cancelled.status,cancelled.refunded],['cancelled',12000000]);
+  assert.deepEqual(db.prepare("SELECT kind,amount_kobo,reference FROM stay_transactions WHERE booking='cancel-paid' AND kind='refund'").all().map(r=>({...r})),
+    [{kind:'refund',amount_kobo:12000000,reference:'CANCELLED-cancel-paid'}]);
+  const after = await totals();
+  assert.ok(!(await owner('finance')).toWhatsapp.some(t=>t.id==='cancel-pay'));   // no receipt to send for it
+  assert.deepEqual([after.spent,after.money,after.moneyIn],[before.spent,before.money,before.moneyIn]);
   // A guest who never came keeps paying: the money counts.
   book.run('no-show-paid',account,'2026-11-18','2026-11-19','cancelled','2026-11-18T12:00:00Z');
   pay.run('no-show-pay','no-show-paid','payment',5000000,'2026-11-20','NO-SHOW-PAY',account,'2026-11-20');
   const kept = await totals();
-  assert.deepEqual([kept.spent-before.spent,kept.money-before.money,kept.held.length],[5000000,5000000,0]);
+  assert.deepEqual([kept.spent-before.spent,kept.money-before.money,kept.moneyIn-before.moneyIn],[5000000,5000000,5000000]);
+  // Money from the records workbook and spending are in the Finances totals and its days.
+  db.prepare("INSERT INTO income_records (id,room,received_on,amount_kobo) VALUES ('sheet-fin','westmont','2026-07-05',40000000)").run();
+  db.prepare("INSERT INTO expenses (id,spent_on,details,category,amount_kobo,source,created) VALUES ('sheet-fin','2026-07-06','Diesel','Diesel',10000000,'sheet','x')").run();
+  db.prepare("INSERT OR REPLACE INTO business_settings (name,value) VALUES ('income_records_to','2026-07-31')").run();
+  const finance = await owner('finance?from=2026-07-01&to=2026-07-31');
+  assert.equal(finance.moneyFrom,'2026-07-01');
+  assert.deepEqual(finance.moneyDays.map(d=>[d.day,d.in_kobo,d.spent_kobo]),[['2026-07-06',0,10000000],['2026-07-05',40000000,0]]);
+  assert.equal(finance.allTime.out,10000000);
+  assert.equal(finance.allTime.in-kept.moneyIn,40000000);
+  db.prepare("DELETE FROM business_settings WHERE name='income_records_to'").run();
 });

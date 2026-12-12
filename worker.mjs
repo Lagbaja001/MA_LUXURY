@@ -318,6 +318,26 @@ async function importBookings(request, env, stmt, all, url, user) {
   return json({published:ready.length,pastNights:history.length});
 }
 
+/**
+ * All the money in and out, the same way as Occupancy and Spending: money received from the records workbook up to the
+ * last day it covers, website stay payments after that (bookings cancelled before the stay don't count), and spending.
+ */
+async function businessMoney(all, start, end) {
+  const left = rooms.filter(room=>room.unlisted).map(room=>room.id);
+  const money = (from,to) => all(`SELECT day,SUM(money_in) AS in_kobo,SUM(money_back) AS refunded_kobo,SUM(money_out) AS spent_kobo FROM (
+      SELECT received_on AS day,amount_kobo AS money_in,0 AS money_back,0 AS money_out FROM income_records WHERE received_on BETWEEN ? AND ?
+      UNION ALL
+      SELECT t.paid_on,CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE 0 END,CASE WHEN t.kind='refund' THEN t.amount_kobo ELSE 0 END,0
+        FROM stay_transactions t JOIN bookings b ON b.id=t.booking
+        WHERE ${keptMoney} AND b.room NOT IN (${placeholders(left)}) AND t.paid_on BETWEEN ? AND ? AND t.paid_on>COALESCE((SELECT value FROM business_settings WHERE name='income_records_to'),'')
+      UNION ALL
+      SELECT spent_on,0,0,amount_kobo FROM expenses WHERE spent_on BETWEEN ? AND ?
+    ) GROUP BY day ORDER BY day DESC`,from,to,...left,from,to,from,to);
+  const [moneyDays,allTime] = await Promise.all([money(start,end),money(recordsFrom,today())]);
+  const sum = (rows,key) => rows.reduce((total,row)=>total+row[key],0);
+  return {moneyDays,moneyFrom:recordsFrom,allTime:{in:sum(allTime,'in_kobo')-sum(allTime,'refunded_kobo'),out:sum(allTime,'spent_kobo')}};
+}
+
 // The owner's records workbook: stays, money received, spending and caution deposits, saved together.
 // A preview first; saving sends the same file again with the preview's token, so nothing changes in between.
 async function importRecords(request, env, stmt, all, user) {
@@ -1731,20 +1751,12 @@ async function api(request, env, url) {
     // Payments from the last 7 days whose receipt hasn't gone out on WhatsApp yet (online ones arrive unattended).
     customerId ? [] : all(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,a.email,a.id AS account,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
-      WHERE t.kind='payment' AND t.whatsapp_sent IS NULL AND t.created>? ORDER BY t.created DESC LIMIT 20`,new Date(Date.now()-7*86400000).toISOString())]);
-    // Cancelled before the stay with money still held: not income, and a reminder to send it back.
-    const cancelledPaid = customerId ? [] : await all(`SELECT b.id,b.account,b.room,b.arrival,b.departure,p.name AS roomName,a.email,
-        COALESCE(i.guest_name,w.guest_name,(SELECT name FROM guest_profiles WHERE account=b.account)) AS guest_name,
-        (SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id) AS held_kobo
-      FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN partner_listings p ON p.id=b.room
-      LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
-      WHERE b.status='cancelled' AND b.no_show_at IS NULL AND (SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id)>0
-      ORDER BY b.arrival DESC`);
+      WHERE t.kind='payment' AND ${keptMoney} AND t.whatsapp_sent IS NULL AND t.created>? ORDER BY t.created DESC LIMIT 20`,new Date(Date.now()-7*86400000).toISOString())]);
     const summaries = customers.map(shownEmail).map(customer=>({...customer,
       tier:customer.joined_at ? membership(customer.member_kobo,rules).tier : null,points:customer.joined_at ? pointsFor(Math.max(0,customer.member_kobo),rules) : null}));
     const customer = customerId ? summaries.find(entry=>entry.id===customerId) : null;
     if (customerId && !customer) fail('Customer not found.',404);
-    return json({customers:customer?[]:summaries,customer,rules,days,bookings,transactions,toWhatsapp:toWhatsapp.map(shownEmail),cancelledPaid:cancelledPaid.map(shownEmail),start,end});
+    return json({customers:customer?[]:summaries,customer,rules,days,bookings,transactions,toWhatsapp:toWhatsapp.map(shownEmail),...(customerId ? {} : await businessMoney(all,start,end)),start,end});
   }
   if (!get && path==='/api/stay-transaction') {
     if (user.role!=='owner') fail('Owner access required.',403);
@@ -2079,8 +2091,19 @@ async function api(request, env, url) {
       result = updated;
     } else result = await update.run();
     if (!result.meta.changes) fail('This action is no longer available for the booking.',409);
+    // Cancelled before the stay means refunded: whatever the guest paid is recorded as given back.
+    let refunded = 0;
+    if (data.action==='cancel') {
+      const paid = (await stmt(`SELECT COALESCE(SUM(${transactionNet}),0) AS net FROM stay_transactions WHERE booking=?`,data.id).first()).net;
+      if (paid>0) {
+        await stmt(`INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method) VALUES (?,?,'refund',?,?,?,?,?,'')
+          ON CONFLICT(kind,reference) DO NOTHING`,crypto.randomUUID(),data.id,paid,current,'CANCELLED-'+data.id,user.id,new Date().toISOString()).run();
+        refunded = paid;
+        await recordBooking(stmt,user,`Refund of ${receiptMoney(paid).replace('.00','')} recorded for the cancellation`,data.id);
+      }
+    }
     await recordBooking(stmt,user,{'check-in':'Checked in','check-out':'Checked out',cancel:'Booking cancelled','remove-block':'Repair block removed'}[data.action],data.id);
-    return json({status:action.status});
+    return json({status:action.status,refunded});
   }
   if (path === '/api/extend') {
     const id = get ? url.searchParams.get('id') : data.id;

@@ -1934,7 +1934,7 @@ function wireBookingActions(root, refresh) {
     const {bookingAction, bookingId} = button.dataset;
     const number = button.closest('.row')?.querySelector('.booking-number')?.textContent;
     const paidSoFar = bookingAction==='cancel' ? Number(button.dataset.paid || 0) : 0;
-    if (bookingAction==='cancel' && !confirm(paidSoFar ? `Cancel this booking and release its dates? The guest has paid ${naira(paidSoFar)}. It will no longer count as income. Record the refund on Finances when you send it back.` : 'Cancel this booking and release its dates?')) return;
+    if (bookingAction==='cancel' && !confirm(paidSoFar ? `Cancel this booking and release its dates? The ${naira(paidSoFar)} the guest paid will be recorded as refunded.` : 'Cancel this booking and release its dates?')) return;
     if (bookingAction==='no-show' && !confirm('Mark this guest as a no-show? The dates open up for other customers. You can undo it if the guest turns up and the dates are still free.')) return;
     if (bookingAction==='remove-block' && !confirm('Remove this repair block and release its dates?')) return;
     busy = true;
@@ -3621,28 +3621,25 @@ function whatsappQueue(items) {
       ${whatsappRow(item)}</li>`).join('')}</ul></section>`;
 }
 
-// Paid, then cancelled before the stay: the money isn't counted until the refund is recorded.
-function cancelledPaidPanel(list) {
-  if (!list.length) return '';
-  return `<section class="panel">${panelHead('Cancelled, not refunded yet',`<span class="panel-count">${list.length}</span>`)}
-    <p class="muted">These bookings were cancelled after the guest paid. Their money is left out of the totals. Record the refund when you send it back.</p>
-    <div class="table-scroll" tabindex="0" role="region" aria-label="Cancelled bookings with money not refunded"><table class="finance-table">
-      <thead><tr><th scope="col">Guest</th><th scope="col">Apartment</th><th scope="col">Stay</th><th scope="col">Paid</th><th scope="col"><span class="visually-hidden">Refund</span></th></tr></thead>
-      <tbody>${list.map(b=>`<tr><th scope="row">${esc(b.guest_name || b.email || 'Guest')}</th><td data-label="Apartment">${esc(b.roomName ?? roomName(b.room))}</td>
-        <td data-label="Stay">${stayRange(b)}</td><td data-label="Paid">${esc(naira(b.held_kobo))}</td>
-        <td><a class="button outline small" href="${esc(financeLink({customer:b.account,booking:b.id,kind:'refund'}))}">Record refund</a></td></tr>`).join('')}</tbody>
-    </table></div></section>`;
+// The business's money by day: received (from the records workbook, then the website), refunds and spending.
+function moneyTable(rows) {
+  if (!rows.length) return '<p class="muted">No money in or out in this period.</p>';
+  const sum = key => rows.reduce((total,row)=>total+row[key],0);
+  const line = (label,inKobo,back,out) => [label,naira(inKobo),naira(back),naira(out),naira(inKobo-back-out)];
+  const cells = row => row.slice(1).map((cell,i)=>`<td data-label="${['Money in','Refunds','Spending','Left over'][i]}">${esc(cell)}</td>`).join('');
+  return `<div class="table-scroll" tabindex="0" role="region" aria-label="Money by day"><table class="finance-table totals-table">
+    <thead><tr><th scope="col">Date</th><th scope="col">Money in</th><th scope="col">Refunds</th><th scope="col">Spending</th><th scope="col">Left over</th></tr></thead>
+    <tbody>${rows.map(row=>`<tr><th scope="row">${esc(dayMonth.format(new Date(row.day)))}</th>${cells(line('',row.in_kobo,row.refunded_kobo,row.spent_kobo))}</tr>`).join('')}</tbody>
+    <tfoot><tr><th scope="row">Total</th>${cells(line('',sum('in_kobo'),sum('refunded_kobo'),sum('spent_kobo')))}</tr></tfoot></table></div>`;
 }
 async function finance(feedback='') {
   const query = new URLSearchParams();
   for (const field of ['customer','from','to']) if (params.has(field)) query.set(field,params.get(field));
   const data = await api('finance?'+query);
   const {customers,customer,rules,days,bookings:stays,transactions,start,end} = data;
-  const total = customers.reduce((sum,row)=>sum+row.net_kobo,0);
-  const periodNet = days.reduce((sum,row)=>sum+row.net_kobo,0);
   const metrics = customer
     ? [['All-time net spend',naira(customer.net_kobo)],['Completed stays',customer.completed],['Nights stayed',customer.nights],...(customer.joined_at ? [['Points',pointsText(customer.points)],['Level',customer.tier]] : [['Membership','Not a member']])]
-    : [['All-time net stay spend',naira(total)],['Net spend in period',naira(periodNet)],['Guest accounts',customers.length]];
+    : [[`Money in since ${dateLabel.format(new Date(data.moneyFrom))}`,naira(data.allTime.in)],['Spending',naira(data.allTime.out)],['Left over',naira(data.allTime.in-data.allTime.out)]];
   main.innerHTML = ownerShell(customer?esc(customerName(customer)):'Finances',`
     ${customer ? `<a class="back" href="${esc(financeLink({from:start,to:end}))}">All customers</a>` : ''}
     ${financeMetrics(metrics)}
@@ -3650,13 +3647,13 @@ async function finance(feedback='') {
       ${customer.nin_removed_at ? '<p class="muted">NIN copy deleted.</p>' : `<div class="member-nin"><a class="button outline small" href="/api/member-nin?account=${encodeURIComponent(customer.id)}" download>Download NIN</a><button type="button" class="outline small danger" id="delete-nin">Delete NIN copy</button></div>`}</section>` : ''}
     ${customer ? `<div class="dashboard-grid finance-columns"><section class="panel">${panelHead('Stay history')}${stayHistory(stays)}</section>
       <section class="panel">${panelHead('Record a stay payment or refund')}<p class="muted">Enter transactions that have already taken place.</p>${transactionForm(stays,Boolean(customer.email))}</section></div>`
-      : `${cancelledPaidPanel(data.cancelledPaid ?? [])}${whatsappQueue(data.toWhatsapp)}<section class="panel">${panelHead('Customer spending')}<p class="muted">Ranked by recorded stay payments less refunds. Caution fees are tracked separately.</p>${customerDirectory(customers,start,end)}</section>`}
-    <section class="panel finance-period">${panelHead('Spending by day')}
+      : `${whatsappQueue(data.toWhatsapp)}<section class="panel">${panelHead('Customer spending')}<p class="muted">Ranked by recorded stay payments less refunds. Caution fees are tracked separately.</p>${customerDirectory(customers,start,end)}</section>`}
+    <section class="panel finance-period">${panelHead(customer ? 'Spending by day' : 'Money by day')}
       ${form('finance-period',`<div class="fields">${input('From','from','date',`max="${today}" value="${start}"`)}
         ${input('To','to','date',`max="${today}" value="${end}"`)}</div>`,'Apply dates')}
-      ${dayTable(days)}</section>
+      ${customer ? dayTable(days) : moneyTable(data.moneyDays)}</section>
     ${customer ? `<section class="panel">${panelHead('Transactions in this period')}${customerLedger(transactions,stays,Boolean(customer.email))}</section>`
-      : `<section class="panel">${panelHead('Membership levels and points')}${loyaltyForm(rules)}</section>${receiptPanel()}`}`,{detail:customer?'Customer finances':'Stay payments, refunds and member levels.'});
+      : `<section class="panel">${panelHead('Membership levels and points')}${loyaltyForm(rules)}</section>${receiptPanel()}`}`,{detail:customer?'Customer finances':'Money in and out, guests’ payments and member levels.',actions:customer ? '' : '<a class="button outline" href="/owner/spending">Spending</a>'});
   wireLogout();
   toast(feedback);
   wire('finance-period',async values=>{
