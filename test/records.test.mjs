@@ -48,10 +48,11 @@ async function workbook({ahead=true}={}) {
   grid('MONTHLY INCOME MODEL','2026-07',[[2,3,'150,000']]);
   grid('MONTHLY INCOME MODEL','2026-08',[[0,10,300000],[2,20,'-']]);
   const spending = book.addWorksheet('EXPENDITURE');
-  spending.getRow(2).values = ['DATE','DETAILS','','CAUTION FEE','DIESEL','SALARY'];
+  spending.getRow(2).values = ['DATE','DETAILS','','CAUTION FEE','DIESEL','SALARY','RRI'];
   spending.getRow(3).values = [new Date('2026-09-01'),'CFR ADA',50000,50000];
   spending.getRow(4).values = [new Date('2026-09-02'),'DIESEL AND SALARY',150000,null,100000,50000];
   spending.getRow(5).values = ['9/16 2027','BARBING',12000];
+  spending.getRow(6).values = [new Date('2026-09-20'),'SMARTGRID',300000,null,null,null,300000];
   const refunds = book.addWorksheet('REFUND SHEET');
   refunds.getRow(2).values = ['UNIT','DATE','PAYEE NAME','OCCUPANT NAME','SPACE OCCUPIED','AMOUNT PAID','REFUND NAME','REFUND DATE','REFUND AMOUNT'];
   refunds.getRow(3).values = [1,new Date('2026-11-23'),'MRS MARY','MARY','WESTMONT STUDIO',350000,'MARY',new Date('2026-12-05'),50000];
@@ -85,7 +86,8 @@ test('the records workbook brings in stays, money, spending and caution deposits
   assert.deepEqual([august.rooms['countryside-max'],august.money['countryside-max'],august.rooms['westmont-max'],august.rooms.westmont ?? 0],[2,30000000,1,0]);
   const spending = await api('spending');
   assert.deepEqual(spending.expenses.map(e=>[e.spent_on,e.category,e.amount_kobo]).sort(),
-    [['2026-09-01','Caution fee refunds',5000000],['2026-09-02','Diesel',10000000],['2026-09-02','Salary',5000000],['2026-09-16','Others',1200000]]);
+    [['2026-09-02','Diesel',10000000],['2026-09-02','Salary',5000000],['2026-09-16','Others',1200000],['2026-09-20','ROI',30000000]]);   // the caution refund isn't spending
+  assert.ok(preview.notes.some(note=>note.includes('₦50,000 of caution fees given back is left out')));
   assert.equal(spending.income['2026-07'],15000000);
   const {records} = await api('caution-fees');
   assert.deepEqual(records.map(r=>[r.payer,r.amount_kobo,r.refund_kobo,r.refunded_on]),[['MRS MARY',35000000,5000000,'2026-12-05']]);

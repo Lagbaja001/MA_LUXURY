@@ -8,9 +8,11 @@ import {spendingCategories} from './spending.mjs';
 
 export {maxWorkbookBytes};
 const monthNames = ['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'];
-const categoryOf = {'CAUTION FEE':'Caution fee refunds',ENTERTAINMENT:'Entertainment',DIESEL:'Diesel','IKEJA ELECTRIC':'Ikeja Electric',
+// Caution deposits given back are the guest's own money, not spending: the CAUTION FEE column is left out.
+const cautionColumn = 'CAUTION FEE';
+const categoryOf = {'CAUTION FEE':cautionColumn,ENTERTAINMENT:'Entertainment',DIESEL:'Diesel','IKEJA ELECTRIC':'Ikeja Electric',
   UTILITIES:'Utilities',IMPRESS:'Imprest',IMPREST:'Imprest',ASSETS:'Assets',SALARY:'Salary',MAINTENANCE:'Maintenance',
-  MARKETING:'Marketing',RRI:'RRI',ROI:'RRI',OTHERS:'Others'};
+  MARKETING:'Marketing',RRI:'ROI',ROI:'ROI',OTHERS:'Others'};
 
 const clean = value => String(value ?? '').trim().replace(/\s+/g,' ').toUpperCase();
 function text(value) {
@@ -131,6 +133,7 @@ export async function readRecordsWorkbook(bytes, rooms, today) {
 
   // Spending: side-by-side blocks, each with DATE, DETAILS, the amount, then one column per category.
   const expenses = [];
+  let cautionBack = 0;
   const spending = tab(workbook,'EXPENDITURE');
   if (spending) {
     const header = spending.getRow(2), blocks = [];
@@ -168,19 +171,22 @@ export async function readRecordsWorkbook(bytes, rooms, today) {
         if (!on || !amount) { notes.push(`${where}: skipped, because it has no ${on ? 'amount' : 'date'}.`); continue; }
         const parts = categories.map(([col,name])=>[name,kobo(row.getCell(col).value)]).filter(([,value])=>value);
         const split = parts.reduce((sum,[,value])=>sum+value,0);
-        const entry = (category,value) => expenses.push({on,details:details || category,category,amountKobo:value});
+        const entry = (category,value) => category===cautionColumn ? cautionBack += value : expenses.push({on,details:details || category,category,amountKobo:value});
         if (parts.length && split===amount) for (const [name,value] of parts) entry(name,value);
         else if (!parts.length) { entry('Others',amount); notes.push(`${where}: no category was ticked, so it went under Others.`); }
         else {
-          const guess = /\bCFR\b|REFUND/i.test(details) ? parts.find(([name])=>name==='Caution fee refunds')
+          const guess = /\bCFR\b|REFUND/i.test(details) ? parts.find(([name])=>name===cautionColumn)
             : parts.find(([name])=>details.toUpperCase().includes(name.toUpperCase())) ?? parts[0];
           const name = guess?.[0] ?? parts[0][0];
           entry(name,amount);
-          notes.push(`${where}: the amount is ₦${(amount/100).toLocaleString('en-US')} but the category columns say ${parts.map(([n,v])=>`${n} ₦${(v/100).toLocaleString('en-US')}`).join(', ')}. Saved as ₦${(amount/100).toLocaleString('en-US')} under ${name}.`);
+          const label = n => n===cautionColumn ? 'Caution fee' : n;
+          notes.push(`${where}: the amount is ₦${(amount/100).toLocaleString('en-US')} but the category columns say ${parts.map(([n,v])=>`${label(n)} ₦${(v/100).toLocaleString('en-US')}`).join(', ')}. ${name===cautionColumn ? 'Left out as a caution refund.' : `Saved as ₦${(amount/100).toLocaleString('en-US')} under ${name}.`}`);
         }
       }
     }
   }
+
+  if (cautionBack) notes.push(`EXPENDITURE: ₦${(cautionBack/100).toLocaleString('en-US')} of caution fees given back is left out of spending.`);
 
   // Caution deposits and their refunds.
   const caution = [];
