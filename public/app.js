@@ -1,5 +1,6 @@
 import {blackFridayPromoName, currentOffer, normalDecemberRateName, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
 import {bookingWhatsappNumber} from '/booking-phone.js';
+import {initTracking} from '/tracking.js';
 
 const main = document.querySelector('main');
 const emailHtml = value => esc(value).replace('@','<wbr>@');   // long addresses wrap at the @, not mid-word
@@ -3805,7 +3806,10 @@ async function init() {
   const pageTitle = path==='/stays' ? 'Apartments' : consoleTitles[path] ?? (path==='/join' ? 'Become a member' : path==='/signup' ? 'Create an account' : path.startsWith('/account') ? 'My account' : roomFor(path.split('/')[2])?.name);
   if (pageTitle) document.title = pageTitle+' | MA Luxury';
   if(user){document.getElementById('join-link')?.remove();accountLink.textContent=user.role==='guest'?'Account':'Dashboard';accountLink.href=user.role==='guest'?'/account':'/'+user.role;}
-  if (path==='/' || path==='/stays') return catalog();
+  if (path==='/' || path==='/stays') {
+    initTracking(!user);
+    return catalog();
+  }
   if (path==='/account' || path.startsWith('/account/')) return account();
   if (path==='/join') return joinPage();
   if (path==='/signup') return signupPage();
@@ -3845,6 +3849,7 @@ async function init() {
   let room=roomFor(roomId);
   if (path.startsWith('/room/')) return services(roomId);  // Older per-apartment QR codes still work.
   if (!room) {main.innerHTML='<section class="frame section"><h1>Apartment unavailable</h1><a class="button" href="/stays">Browse apartments</a></section>';return;}
+  if (!room.retired && !room.unlisted) initTracking(!user);
   return apartment(room);
 }
 /* ── Installable app: "Get the app" puts MA Luxury on the home screen ── */

@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {buildPages} from './pages.mjs';
 
 const out = new URL('./dist/server/',import.meta.url);
-const assetFiles = {'styles.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8','pricing.js':'text/javascript; charset=utf-8','booking-phone.js':'text/javascript; charset=utf-8','sw.js':'text/javascript; charset=utf-8','manifest.webmanifest':'application/manifest+json; charset=utf-8'};
+const assetFiles = {'styles.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8','pricing.js':'text/javascript; charset=utf-8','booking-phone.js':'text/javascript; charset=utf-8','tracking.js':'text/javascript; charset=utf-8','sw.js':'text/javascript; charset=utf-8','manifest.webmanifest':'application/manifest+json; charset=utf-8'};
 const assets = Object.fromEntries(await Promise.all(Object.entries(assetFiles).map(async ([file,type])=>['/'+file,[type,await readFile(new URL('./public/'+file,import.meta.url),'utf8')]])));
 assets['/phone-parser.js'] = ['text/javascript; charset=utf-8',
   await readFile(new URL('./node_modules/libphonenumber-js/bundle/libphonenumber-min.js',import.meta.url),'utf8')];
@@ -38,7 +38,7 @@ if (stale.length) throw new Error(`public/media.json is out of date for ${stale.
 // Vercel serves these three straight from public/. They are made here, so edit page.html and pages.mjs instead.
 // Each script and style is asked for under a fingerprint of its contents, so browsers can keep it until it changes.
 const fingerprints = {'/media.json':JSON.stringify(manifest)};
-for (const name of ['/app.js','/styles.css','/pricing.js','/booking-phone.js']) fingerprints[name] = assets[name][1];
+for (const name of ['/app.js','/styles.css','/pricing.js','/booking-phone.js','/tracking.js']) fingerprints[name] = assets[name][1];
 const template = (await readFile(new URL('./page.html',import.meta.url),'utf8')).replace(/(["'])(\/[\w.-]+\.(?:js|css|json))\1(?!:)/g,(match,quote,name)=>
   Object.hasOwn(fingerprints,name) ? `${quote}${name}?v=${createHash('sha1').update(fingerprints[name]).digest('hex').slice(0,10)}${quote}` : match);
 const {pages, shell, robots, sitemap} = buildPages(template,manifest);

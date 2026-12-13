@@ -1598,6 +1598,21 @@ body:has(.ready) .site-footer { margin-top: 0; }
   min-height: 0; padding: 0; border: 0; background: none; color: inherit;
   font: inherit; font-weight: 600; font-size: .92rem; cursor: pointer;
 }
+.cookie-settings {
+  position: fixed; inset: auto max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) auto;
+  width: min(390px, calc(100% - 32px)); max-height: calc(100dvh - 32px); margin: 0;
+  padding: 20px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--white); color: var(--ink); box-shadow: 0 12px 44px rgb(28 20 24 / .2); z-index: 60;
+}
+.cookie-settings h2 { font-size: 1.25rem; margin: 0; }
+.cookie-settings p { margin: 8px 0 14px; font-size: .9rem; }
+.cookie-settings label { display: flex; gap: 8px; align-items: start; margin-block: 10px; font-size: .9rem; }
+.cookie-settings label input { flex: none; width: 18px; height: 18px; margin-top: 2px; }
+.cookie-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.cookie-actions button { flex: 1; }
+@media (min-width: 901px) {
+  .cookie-settings { top: 50%; bottom: auto; transform: translateY(-50%); }
+}
 .app-account button.app-get {
   width: 100%; min-height: 0; justify-content: flex-start; border: 0; background: transparent; box-shadow: none;
   font: inherit; font-weight: 600; font-size: .86rem; color: var(--muted);
