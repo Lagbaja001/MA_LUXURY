@@ -210,19 +210,20 @@ const rateRange = (from,to) => from.slice(0,7)===to.slice(0,7)
   ? `${Number(from.slice(8))}–${rateDay(to)}` : `${rateDay(from)} – ${rateDay(to)}`;
 const priceNow = (current, comparison, label='Previous rate') => `${comparison ? `<s class="rate-was"><span class="visually-hidden">${esc(label)} </span>${esc(naira(comparison.rateKobo))}</s> ` : ''}<strong>${comparison ? '<span class="visually-hidden">Current rate </span>' : ''}${esc(naira(current.rateKobo))}</strong> <span>/ night</span>`;
 const promoNote = offer => `<small class="rate-note rate-offer">${esc(offer.name)} through ${esc(rateDay(offer.lastNight))}</small>`;
-function displayRate(room) {
-  const {current, previous, next} = rateChanges(room,today);
-  const offer = currentOffer(room,today);
+// The price for `day`: today unless a guest has picked a check-in date.
+function displayRate(room, day=today) {
+  const {current, previous, next} = rateChanges(room,day);
+  const offer = currentOffer(room,day);
   const comparison = offer?.regular ?? (previous?.rateKobo > current?.rateKobo ? previous : null);
   return {current, comparison, previous, next, offer};
 }
 const upcomingChip = next => next ? `<span class="rate-chip">${icon.calendar}<span>From ${esc(rateDay(next.from))}</span><strong>${esc(naira(next.rateKobo))}</strong></span>` : '';
-function listingRate(room, showNext=true) {
-  const {current, comparison, previous, next, offer} = displayRate(room);
+function listingRate(room, showNext=true, day=today) {
+  const {current, comparison, previous, next, offer} = displayRate(room,day);
   if (!current) return '<div class="listing-rate"><span>Rates on request</span></div>';
   return `<div class="listing-rate">
     <p class="rate-now">${priceNow(current,comparison,offer ? offer.december ? normalDecemberRateName+' from 16 December' : 'Price without the offer' : undefined)}</p>
-    ${offer ? promoNote(offer) : previous ? `<small class="rate-note">${esc(current.label)} since ${esc(rateDay(previous.since))}</small>` : ''}
+    ${offer ? promoNote(offer) : day!==today ? `<small class="rate-note">${esc(current.label)} on ${esc(rateDay(day))}</small>` : previous ? `<small class="rate-note">${esc(current.label)} since ${esc(rateDay(previous.since))}</small>` : ''}
     ${showNext && !offer ? upcomingChip(next) : ''}</div>`;
 }
 // Frosted label on the card photo, so an upcoming price change is seen before the card is opened.
@@ -956,7 +957,19 @@ async function wireAvailability(room) {
       <div class="calendar-grid">${['Mo','Tu','We','Th','Fr','Sa','Su'].map(day=>`<span class="weekday" aria-hidden="true">${day}</span>`).join('')}${'<span aria-hidden="true"></span>'.repeat(first)}${days}</div>
     </section>`;
   }
+  // The prices at the top, beside the calendar and in the book bar follow the chosen check-in date.
+  let priced = today;
+  const showPrices = () => {
+    const day = arrival || today;
+    if (day===priced) return;
+    priced = day;
+    const swap = (selector,html) => { const old = main.querySelector(selector); if (old && html) old.outerHTML = html; };
+    swap('.walk-toolbar .listing-rate',listingRate(room,day===today,day));
+    swap('.booking-panel .panel-rate',panelRate(room,false,day));
+    swap('#mobile-book-bar .panel-rate',panelRate(room,true,day));
+  };
   function render(focusDate) {
+    showPrices();
     instructions.textContent = activeDate==='arrival' ? 'Select your check-in date.'
       : activeDate==='departure' ? 'Select your checkout date. A stay can be up to 90 nights.'
       : 'Dates selected. Review your stay before reserving.';
@@ -1224,9 +1237,9 @@ function amenityList(room) {
     return `<li>${glyph}<span><strong>${name}</strong><small>${note}</small></span></li>`;
   }).join('')}</ul></section>`;
 }
-function panelRate(room, compact=false) {
+function panelRate(room, compact=false, day=today) {
   if (room.retired) return '';
-  const {current, comparison, next, offer} = displayRate(room);
+  const {current, comparison, next, offer} = displayRate(room,day);
   if (!current) return '';
   return `<div class="panel-rate"><p>${priceNow(current,comparison,offer ? offer.december ? normalDecemberRateName+' from 16 December' : 'Price without the offer' : undefined)}</p>${compact ? '' : offer ? promoNote(offer) : upcomingChip(next)}</div>`;
 }
