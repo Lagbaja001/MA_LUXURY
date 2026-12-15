@@ -6,7 +6,7 @@ Run after adding or changing anything in public/previews (tools/photos.py runs i
 To prepare new originals without cropping, stretching, or zooming:
   python3 tools/media.py --full-frame name.webp=/path/to/photo.jpg ...
 
-First tools/watermark.py puts the small MA Luxury logo on any photo that does not have it yet.
+First tools/watermark.py puts the small MA Luxury logo on any photo or video that does not have it yet.
 Then, for each photo in public/previews, it writes
   public/previews/<width>/<name>.webp for widths 600, 900, 1400 and 1800 (only when the photo is wider)
 and public/media.json, which the site reads to choose the right size for each screen:
@@ -57,7 +57,7 @@ def prepare_full_frame(spec):
 
 
 def main():
-    import watermark; watermark.main()   # small MA Luxury logo on any photo that does not have it yet
+    import watermark; watermark.main()   # small MA Luxury logo on any photo or video that does not have it yet
     manifest, made = {}, 0
     try: previous = json.load(open(os.path.join(ROOT, 'media.json')))
     except (OSError, ValueError): previous = {}

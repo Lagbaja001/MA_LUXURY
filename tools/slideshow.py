@@ -5,7 +5,8 @@
 Photos are names in public/previews, in the order the apartment page shows them. It writes
 public/previews/<room-id>.mp4 in the same format as the filmed clips: 720 × 1280, 30 frames a second,
 H.264, no sound. A tall photo slowly pans across so the whole room is seen; a wide one sits on a
-blurred copy of itself. Each photo fades into the next. Run python3 tools/media.py afterwards.
+blurred copy of itself. Each photo fades into the next. Photos are taken from
+the clean originals without the logo; run python3 tools/media.py afterwards, which puts the logo on the video.
 
 Needs: Pillow (the macOS /usr/bin/python3 has it) and ffmpeg.
 """
@@ -13,6 +14,7 @@ import math, os, subprocess, sys
 from PIL import Image, ImageFilter
 
 PREVIEWS = os.path.join(os.path.dirname(__file__), '..', 'public', 'previews')
+CLEAN = os.path.join(os.path.dirname(__file__), '..', '..', 'MA Luxury Media', 'Photos without logo')   # see tools/watermark.py
 W, H, FPS = 720, 1280, 30
 HOLD, FADE = 3.4, 0.6          # seconds each photo is on screen, and of each crossfade
 
@@ -55,7 +57,9 @@ def shot(path, index):
 
 
 def main(room, names):
-    shots = [shot(os.path.join(PREVIEWS, name), i) for i, name in enumerate(names)]
+    missing = [name for name in names if not os.path.exists(os.path.join(CLEAN, name))]
+    if missing: sys.exit(f'No clean original of {", ".join(missing)}. Run python3 tools/media.py first.')
+    shots = [shot(os.path.join(CLEAN, name), i) for i, name in enumerate(names)]
     out = os.path.join(PREVIEWS, room + '.mp4')
     encoder = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',
         '-c:v', 'libx264', '-preset', 'slow', '-crf', '28', '-pix_fmt', 'yuv420p', '-color_primaries', 'bt709', '-color_trc', 'bt709',
