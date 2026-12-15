@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {quoteBooking, quoteStay, shiftDate} from '../public/pricing.js';
+import {currentOffer, nightlyRate, quoteBooking, quoteStay, shiftDate} from '../public/pricing.js';
 
 const room = {rates:{standard:[{from:'2026-01-01',rate:1000}],december:2000}};
 const arrival = '2026-12-10';
@@ -18,10 +18,19 @@ test('long-stay discount brackets apply to the whole nightly subtotal at the rig
 });
 
 test('the discount is calculated after seasonal rates and applies only on new MA Luxury bookings',()=>{
-  const result = quote(8);
+  const result = quote(8);   // 5 nights at the standard rate, then 3 at the December rate
   assert.equal(result.lines.length,2);
-  assert.equal(result.discountKobo,50_000);
-  assert.equal(result.totalKobo,950_000);
+  assert.equal(result.discountKobo,55_000);
+  assert.equal(result.totalKobo,1_045_000);
   assert.equal(quote(31,{...room,partner:true}).discountKobo,0);
   assert.equal(quote(31,{...room,unlisted:true}).discountKobo,0);
+});
+
+test('the promo ended on 14 December 2026 and December rates started on the 15th, that year only',()=>{
+  assert.deepEqual([nightlyRate(room,'2026-12-14').label,nightlyRate(room,'2026-12-14').rateKobo],['Black Friday Promo',100_000]);
+  for (const night of ['2026-12-15','2026-12-16','2026-12-31','2027-12-16']) {
+    assert.deepEqual([nightlyRate(room,night).label,nightlyRate(room,night).rateKobo],['Normal December Rate',200_000],night);
+    assert.equal(currentOffer(room,night),null,night);
+  }
+  for (const night of ['2027-01-01','2027-12-15']) assert.equal(nightlyRate(room,night).rateKobo,100_000,night);
 });

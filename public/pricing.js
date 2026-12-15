@@ -1,13 +1,13 @@
-// Nightly prices. 16–31 December is the December (peak) rate every year; every other night uses the
-// standard rate in force that night (rooms.mjs lists when standard rates change).
+// Nightly prices. 16–31 December is the December (peak) rate every year, from the 15th in 2026; every other
+// night uses the standard rate in force that night (rooms.mjs lists when standard rates change).
 const dayMs = 86400000;
 export const shiftDate = (date, days) => new Date(Date.parse(date)+days*dayMs).toISOString().slice(0,10);
-const isDecemberPeak = date => date.slice(5) >= '12-16';
 
 export const blackFridayPromoName = 'Black Friday Promo';
 export const normalDecemberRateName = 'Normal December Rate';
 const promoStarts = '2026-12-07';
-const promoEnds = '2026-12-16';
+const promoEnds = '2026-12-15';   // the owner ended the promo a night early, so December rates start here
+const isDecemberPeak = date => date.slice(5) >= '12-16' || date === promoEnds;
 const inDecemberOffer = date => date >= promoStarts && date < promoEnds;
 
 export function decemberOffer(room, date) {
