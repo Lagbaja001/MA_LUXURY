@@ -1767,8 +1767,38 @@ function wireCleaningActions(assignments,owner,refresh) {
   }
 }
 
+// For security at the gate: who is arriving or staying, in which apartment, and their ID to check against.
+const idLabels = {nin:'NIN',passport:'Passport',drivers_license:'Driver’s licence'};
+function gatePanel({guests,today:day}) {
+  const when = g => g.status==='checked_in' ? `Staying until ${rateDay(g.departure)}` : g.arrival<day ? `Due since ${rateDay(g.arrival)}, until ${rateDay(g.departure)}`
+    : `${g.arrival===day ? 'Arrives today' : 'Arrives tomorrow'}, until ${rateDay(g.departure)}`;
+  const idButtons = (g,person,type) => type ? `<span class="gate-id"><span>${esc(idLabels[type])}</span>
+    <button type="button" class="outline small" data-gate-number="${esc(g.id)}" data-person="${person}">Show number</button>
+    <a class="button outline small" href="/api/booking-id?booking=${encodeURIComponent(g.id)}&person=${person}" download>ID photo</a></span>` : '<span class="muted">No ID on file. Ask to see one.</span>';
+  return `<section class="panel" id="gate">${panelHead('Guests to check',`<span class="panel-count">${guests.length}</span>`)}
+    ${guests.length ? `<ul class="list gate-list">${guests.map(g=>`<li>
+      <div class="reservation-row"><strong>${esc(g.guest_name ?? 'Guest')}</strong><strong class="gate-room">${esc(g.roomName ?? roomName(g.room))}</strong></div>
+      <p>${esc(when(g))} · ${esc(plural(g.guest_count,'guest'))}${g.number ? ` · Booking <b class="booking-number">${esc(g.number)}</b>` : ''}${g.phone ? ` · <a href="tel:+${esc(g.phone)}">+${esc(g.phone)}</a>` : ''}</p>
+      ${idButtons(g,1,g.id_type)}
+      ${g.others.map(o=>`<div class="gate-other"><strong>${esc(o.guest_name)}</strong>${idButtons(g,o.person,o.id_type)}</div>`).join('')}</li>`).join('')}</ul>
+      <p class="muted">Check each guest against their ID before they go in. Every ID you open is noted in the log book.</p>`
+      : emptyState('Nobody is arriving today or tomorrow, and nobody is staying now.')}</section>`;
+}
+function wireGate() {
+  document.getElementById('gate')?.addEventListener('click',async event=>{
+    const button = event.target.closest('[data-gate-number]');
+    if (!button) return;
+    button.disabled = true;
+    try {
+      const {number} = await api(`booking-id?view=number&booking=${encodeURIComponent(button.dataset.gateNumber)}&person=${button.dataset.person}`);
+      const shown = document.createElement('strong'); shown.className = 'gate-number'; shown.textContent = number || 'Not typed in';
+      button.replaceWith(shown);
+    } catch (error) { toast(error.message,true); button.disabled = false; }
+  });
+}
 async function staff(feedback='') {
-  const [data,schedule,hours,asked] = await Promise.all([api('dashboard'),api('cleaning'),api('shifts'),api('guest-requests')]);
+  const atGate = ['security','manager'].includes(user.staff_role);
+  const [data,schedule,hours,asked,gate] = await Promise.all([api('dashboard'),api('cleaning'),api('shifts'),api('guest-requests'),atGate ? api('gate').catch(()=>null) : null]);
   const mine = asked.requests.filter(item=>item.status==='open' && (!isManager() || item.staff===user.id));
   today = schedule.today;
   const upcoming = schedule.assignments.filter(shift=>shift.status==='in_progress' || (shift.status==='scheduled' && shift.work_date>=schedule.today));
@@ -1777,6 +1807,7 @@ async function staff(feedback='') {
   const later = upcoming.filter(shift=>!now.includes(shift));
   main.innerHTML = appShell({nav:staffNav(), role:'Staff', title:'Cleaning schedule', actions:isManager() ? newBookingButton() : '', detail:esc(fullDateLabel.format(new Date(schedule.today)))+' · Lagos time', content:`
       ${dayPanel(hours)}
+      ${gate ? gatePanel(gate) : ''}
       ${mine.length ? `<section class="panel" id="my-requests">${panelHead('Guest requests for you',`<span class="panel-count">${mine.length}</span>`)}<ul class="rows request-rows">${mine.map(item=>requestRow(item)).join('')}</ul></section>` : ''}
       <section id="staff-schedule" class="panel">${panelHead('Today',`<span class="panel-count">${now.length}</span>`)}
         ${cleaningList(now,false,'Nothing scheduled for today.')}
@@ -1789,6 +1820,7 @@ async function staff(feedback='') {
   wireLogout();
   toast(feedback);
   wireCleaningActions([...now,...later],false,staff);
+  wireGate();
   const report = document.getElementById('staff-report');
   report.elements.room.onchange = ()=>{
     if (report.elements.room.value==='property-surroundings') report.elements.category.value='Environment';
@@ -2040,6 +2072,7 @@ async function owner(feedback='') {
     [openReports.length, plural(openReports.length,'open report'), '/owner/reports'],
     [data.requests, plural(data.requests,'guest request')+' to give out', '/owner/requests'],
     [blocked.length, plural(blocked.length,'booking')+' from a blocked guest or name', `/owner/bookings?view=all&q=${encodeURIComponent(bookingReference(blocked[0] ?? {}).toLowerCase())}`],
+    [data.receiptsToSend, plural(data.receiptsToSend,'receipt')+' to send on WhatsApp', '/owner/finance#whatsapp-receipts'],
     [data.incidents, plural(data.incidents,'incident')+' logged since yesterday', '/owner/log?view=incidents']
   ].filter(([count])=>count>0);
   main.innerHTML = ownerShell('Today',`
@@ -3525,9 +3558,9 @@ function customerDirectory(customers,start,end) {
   if (!customers.length) return '<p class="muted">Customer accounts will appear here.</p>';
   return `<label class="search finance-search">${icon.search}<span class="visually-hidden">Find a customer</span><input type="search" id="customer-search" placeholder="Search by name or email"></label>
     <div class="table-scroll" tabindex="0" role="region" aria-label="Customer spending"><table class="finance-table">
-      <thead><tr><th scope="col">Customer</th><th scope="col">Spent</th><th scope="col">Points</th><th scope="col">Stays</th><th scope="col">Nights</th><th scope="col">Level</th></tr></thead>
+      <thead><tr><th scope="col">Customer</th><th scope="col">Stayed in</th><th scope="col">Spent</th><th scope="col">Points</th><th scope="col">Stays</th><th scope="col">Nights</th><th scope="col">Level</th></tr></thead>
       <tbody>${customers.map(customer=>`<tr data-customer-email="${esc([customer.name,customer.email,customer.walk_in_name].filter(Boolean).join(' '))}"><th scope="row"><a href="${esc(financeLink({customer:customer.id,from:start,to:end}))}">${esc(customerName(customer))}</a>${customer.name && customer.email ? `<small class="customer-email">${emailHtml(customer.email)}</small>` : ''}</th>
-        <td data-label="Spent">${esc(naira(customer.net_kobo))}</td><td data-label="Points">${customer.joined_at ? pointsText(customer.points) : '–'}</td><td data-label="Stays">${customer.completed}</td><td data-label="Nights">${customer.nights}</td><td data-label="Level">${tierBadge(customer.tier)}</td></tr>`).join('')}</tbody>
+        <td data-label="Stayed in">${esc((customer.stayed_in ?? '').split(',').filter(Boolean).map(id=>roomName(id)).join(', ') || '–')}</td><td data-label="Spent">${esc(naira(customer.net_kobo))}</td><td data-label="Points">${customer.joined_at ? pointsText(customer.points) : '–'}</td><td data-label="Stays">${customer.completed}</td><td data-label="Nights">${customer.nights}</td><td data-label="Level">${tierBadge(customer.tier)}</td></tr>`).join('')}</tbody>
     </table></div><p id="finance-search-empty" class="muted" hidden>No customers match.</p>`;
 }
 function stayHistory(bookings) {
@@ -3628,10 +3661,11 @@ function downloadFile(file) {
 }
 function whatsappQueue(items) {
   if (!items?.length) return '';
-  return `<section class="panel">${panelHead('Receipts to send on WhatsApp')}
-    <p class="muted">Payments from the last 7 days. On your phone, Send PDF on WhatsApp loads the receipt PDF and a thank-you message: choose WhatsApp, then the guest, then Send. On a computer, WhatsApp Web opens on the guest’s chat with the message typed; drag in the downloaded PDF.</p>
+  return `<section class="panel" id="whatsapp-receipts">${panelHead('Receipts to send on WhatsApp',`<span class="panel-count">${items.length}</span>`)}
+    <p class="muted">Payments from the last 7 days not sent on WhatsApp yet. On a phone, tap Send PDF on WhatsApp, then choose the guest.</p>
     <ul class="list">${items.map(item=>`<li><div class="reservation-row"><strong>${esc(item.guest_name || item.email)}</strong><strong>${esc(naira(item.amount_kobo))}</strong></div>
-      <p>${dateLabel.format(new Date(item.paid_on))}${paymentMethodLabels[item.method] ? ' · '+paymentMethodLabels[item.method] : ''}</p>
+      <p><strong>${esc(item.roomName ?? roomName(item.room))}</strong> · ${stayRange(item)}</p>
+      <p class="muted">Paid ${dateLabel.format(new Date(item.paid_on))}${paymentMethodLabels[item.method] ? ' · '+paymentMethodLabels[item.method] : ''}</p>
       ${whatsappRow(item)}</li>`).join('')}</ul></section>`;
 }
 

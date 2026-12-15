@@ -89,7 +89,8 @@ const guestSummary = (scoped=false) => `SELECT a.id,a.email,(SELECT w.guest_name
   (SELECT name FROM guest_profiles WHERE account=a.id) AS name,j.joined_at,${memberKobo} AS member_kobo,
   j.nin_removed_at,(SELECT number FROM booking_numbers WHERE booking=j.booking) AS joined_with,COALESCE(m.paid_kobo,0) AS paid_kobo,
   COALESCE(m.refunded_kobo,0) AS refunded_kobo,COALESCE(m.net_kobo,0) AS net_kobo,
-  COALESCE(s.completed,0) AS completed,COALESCE(s.nights,0) AS nights
+  COALESCE(s.completed,0) AS completed,COALESCE(s.nights,0) AS nights,
+  (SELECT group_concat(DISTINCT room) FROM bookings WHERE account=a.id AND reason='' AND status IN ('confirmed','checked_in','checked_out')) AS stayed_in
   FROM accounts a LEFT JOIN members j ON j.account=a.id
   LEFT JOIN (SELECT b.account,
     SUM(CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE 0 END) AS paid_kobo,
@@ -1749,7 +1750,7 @@ async function api(request, env, url) {
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking
       WHERE b.account=? AND t.paid_on BETWEEN ? AND ? ORDER BY t.paid_on DESC,t.created DESC`,customerId,start,end) : [],
     // Payments from the last 7 days whose receipt hasn't gone out on WhatsApp yet (online ones arrive unattended).
-    customerId ? [] : all(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,a.email,a.id AS account,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp
+    customerId ? [] : all(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,a.email,a.id AS account,b.room,b.arrival,b.departure,(SELECT name FROM partner_listings WHERE id=b.room) AS roomName,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp
       FROM stay_transactions t JOIN bookings b ON b.id=t.booking JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
       WHERE t.kind='payment' AND ${keptMoney} AND t.whatsapp_sent IS NULL AND t.created>? ORDER BY t.created DESC LIMIT 20`,new Date(Date.now()-7*86400000).toISOString())]);
     const summaries = customers.map(shownEmail).map(customer=>({...customer,
@@ -1984,10 +1985,29 @@ async function api(request, env, url) {
     return new Response(document,{headers:{'Content-Type':type,'Content-Disposition':`attachment; filename="member-nin.${{'image/png':'png','image/jpeg':'jpg','application/pdf':'pdf'}[type]}"`,
       'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':'sandbox'}});
   }
+  // Guests to check at the gate: arriving today or tomorrow, or staying now. Security and managers see their IDs.
+  const gateDays = () => [today(),dateShift(today(),1)];
+  const atGate = user.role==='staff' && ['security','manager'].includes(user.staff_role);
+  if (get && path==='/api/gate') {
+    if (user.role!=='owner' && !atGate) fail('Security access required.',403);
+    const [day,tomorrow] = gateDays();
+    const guests = await all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,
+        COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.guest_count,w.guest_count,1) AS guest_count,COALESCE(i.whatsapp,w.phone) AS phone,
+        CASE WHEN i.booking IS NOT NULL AND i.removed_at IS NULL THEN i.id_type END AS id_type
+      FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
+      WHERE b.status IN ('confirmed','checked_in') AND b.reason='' AND b.arrival<=? AND b.departure>=? ORDER BY b.arrival,b.room`,tomorrow,day);
+    const others = guests.length ? await all(`SELECT booking,person,guest_name,id_type FROM additional_booking_guests WHERE booking IN (${placeholders(guests)}) ORDER BY booking,person`,...guests.map(g=>g.id)) : [];
+    return json({today:day,guests:guests.map(guest=>({...guest,others:guest.id_type ? others.filter(o=>o.booking===guest.id) : []}))});
+  }
   if (path==='/api/booking-id') {
-    if (user.role!=='owner') fail('Owner access required.',403);
     const id = get ? url.searchParams.get('booking') : data.booking;
     if (typeof id !== 'string') fail('Booking not found.',404);
+    if (user.role!=='owner') {
+      const [day,tomorrow] = gateDays();
+      const due = get && atGate && await stmt(`SELECT 1 AS ok FROM bookings WHERE id=? AND status IN ('confirmed','checked_in') AND arrival<=? AND departure>=?`,id,tomorrow,day).first();
+      if (!due) fail('Owner access required.',403);
+      await recordBooking(stmt,user,url.searchParams.get('view')==='number' ? 'Checked the guest’s ID number' : 'Opened the guest’s ID',id);
+    }
     const record = await stmt(`SELECT i.removed_at,b.status FROM booking_identity i JOIN bookings b ON b.id=i.booking WHERE i.booking=?`,id).first();
     if (!record || record.removed_at) fail('This ID document is no longer available.',404);
     if (get) {
@@ -2024,6 +2044,7 @@ async function api(request, env, url) {
         LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN accounts s ON s.id=w.recorded_by ORDER BY b.arrival DESC`).then(list=>withNumbers(stmt,list))).then(list=>list.map(shownEmail)),
       notes:all("SELECT booking,kind,details,created FROM log_book WHERE kind<>'activity' AND booking IS NOT NULL ORDER BY created DESC"),
       requests:stmt("SELECT COUNT(*) AS n FROM guest_requests WHERE status='open' AND staff IS NULL").first().then(row=>row.n),
+      receiptsToSend:stmt(`SELECT COUNT(*) AS n FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE t.kind='payment' AND ${keptMoney} AND t.whatsapp_sent IS NULL AND t.created>?`,new Date(Date.now()-7*86400000).toISOString()).first().then(row=>row.n),
       incidents:stmt("SELECT COUNT(*) AS n FROM log_book WHERE kind IN ('incident','emergency') AND created>?",new Date(Date.now()-86400000).toISOString()).first().then(row=>row.n),
       reports:all('SELECT r.*,a.email,a.role,p.name AS roomName FROM reports r JOIN accounts a ON r.account=a.id LEFT JOIN partner_listings p ON p.id=r.room ORDER BY r.created DESC'),
       partnerRooms:operationalRooms(),

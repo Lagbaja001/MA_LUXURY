@@ -330,3 +330,24 @@ test('cancelling a paid booking records its refund; a no-show keeps the money; F
   assert.equal(finance.allTime.in-kept.moneyIn,40000000);
   db.prepare("DELETE FROM business_settings WHERE name='income_records_to'").run();
 });
+
+test('security sees today’s and tomorrow’s guests, where they stay, and their ID; others don’t',async()=>{
+  const security = await join_('gate@example.test','security');
+  const nin = '12345678901';
+  const request = await guest('bookings',online('westmont-studio',day(1),day(3),{idType:'nin',idNumber:nin,guestName:'Gate Guest'}));
+  assert.equal(request.code,201,JSON.stringify(request));
+  const due = (await owner('dashboard')).bookings.find(b=>b.id===request.id).quoted_kobo;
+  await owner('stay-transaction',{booking:request.id,kind:'payment',amount:String(due/100),reference:'GATE-1',paidOn:today,method:'cash',completePayment:'yes'});
+  const far = await owner('walk-in',{guestName:'Far Guest',room:'plydon-hills',arrival:day(20),departure:day(22)});
+
+  assert.equal((await cleaner('gate')).code,403);
+  const {guests} = await security('gate');
+  const mine = guests.find(g=>g.id===request.id);
+  assert.deepEqual([mine.guest_name,mine.roomName ?? mine.room,mine.id_type],['Gate Guest','westmont-studio','nin']);
+  assert.ok(!guests.some(g=>g.id===far.id));            // not due yet
+  assert.equal((await security(`booking-id?view=number&booking=${request.id}`)).number,nin);
+  assert.equal((await cleaner(`booking-id?view=number&booking=${request.id}`)).code,403);
+  assert.equal((await security(`booking-id?view=number&booking=${far.id}`)).code,403);
+  assert.equal((await security('booking-id',{booking:request.id})).code,403);   // only the owner removes IDs
+  assert.ok((await owner('log-book')).entries.some(e=>e.details.startsWith('Checked the guest’s ID number') && e.email==='gate@example.test'));
+});

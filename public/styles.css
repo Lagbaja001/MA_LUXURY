@@ -1881,6 +1881,13 @@ body:has(.ready) .site-footer { margin-top: 0; }
 }
 .month-pick select { min-height: 40px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--white); color: var(--ink); }
 .occupancy-note { margin: 14px 0 0; font-size: .86rem; }
+.gate-list li { display: grid; gap: 6px; }
+.gate-list p { margin: 0; }
+.gate-room { color: var(--accent); }
+.gate-id { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gate-id > span { min-width: 64px; color: var(--muted); font-size: .86rem; font-weight: 650; }
+.gate-number { font-size: 1.05rem; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+.gate-other { display: grid; gap: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
 .spending-entries { margin-top: 18px; }
 .add-spending .form { max-width: 560px; }
 .spending-entries > summary { cursor: pointer; padding: 10px 0; font-weight: 700; }
