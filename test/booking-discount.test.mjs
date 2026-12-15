@@ -29,7 +29,7 @@ test('the discount is calculated after seasonal rates and applies only on new MA
 test('December rates started on 15 December in 2026 and start on the 16th in other years',()=>{
   assert.deepEqual([nightlyRate(room,'2026-12-14').label,nightlyRate(room,'2026-12-14').rateKobo],['Standard rate',100_000]);
   for (const night of ['2026-12-15','2026-12-16','2026-12-31','2027-12-16']) {
-    assert.deepEqual([nightlyRate(room,night).label,nightlyRate(room,night).rateKobo],['December rate',200_000],night);
+    assert.deepEqual([nightlyRate(room,night).label,nightlyRate(room,night).rateKobo],['Nightly rate',200_000],night);
     assert.equal(currentOffer(room,night),null,night);
   }
   for (const night of ['2027-01-01','2027-12-15']) assert.equal(nightlyRate(room,night).rateKobo,100_000,night);

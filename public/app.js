@@ -1,4 +1,4 @@
-import {currentOffer, decemberRateName, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
+import {currentOffer, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
 import {bookingWhatsappNumber} from '/booking-phone.js';
 import {initTracking} from '/tracking.js';
 
@@ -215,7 +215,7 @@ function displayRate(room, day=today) {
   const {current, previous, next} = rateChanges(room,day);
   const offer = currentOffer(room,day);
   // December prices ending is not a price cut, so the December price is not crossed out in January.
-  const comparison = offer?.regular ?? (previous?.rateKobo > current?.rateKobo && previous.label!==decemberRateName ? previous : null);
+  const comparison = offer?.regular ?? (previous?.rateKobo > current?.rateKobo && !previous.december ? previous : null);
   return {current, comparison, previous, next, offer};
 }
 const upcomingChip = next => next ? `<span class="rate-chip">${icon.calendar}<span>From ${esc(rateDay(next.from))}</span><strong>${esc(naira(next.rateKobo))}</strong></span>` : '';
@@ -224,7 +224,7 @@ function listingRate(room, showNext=true, day=today) {
   if (!current) return '<div class="listing-rate"><span>Rates on request</span></div>';
   return `<div class="listing-rate">
     <p class="rate-now">${priceNow(current,comparison,offer ? 'Price without the offer' : undefined)}</p>
-    ${offer ? offerNote(offer) : day!==today ? `<small class="rate-note">${esc(current.label)} on ${esc(rateDay(day))}</small>` : previous ? `<small class="rate-note">${esc(current.label)} since ${esc(rateDay(previous.since))}</small>` : ''}
+    ${offer ? offerNote(offer) : day!==today ? `<small class="rate-note">${esc(current.label)} on ${esc(rateDay(day))}</small>` : previous && !current.december ? `<small class="rate-note">${esc(current.label)} since ${esc(rateDay(previous.since))}</small>` : ''}
     ${showNext && !offer ? upcomingChip(next) : ''}</div>`;
 }
 // Frosted label on the card photo, so an upcoming price change is seen before the card is opened.
@@ -238,7 +238,7 @@ function rateCalendar(room) {
   const periods = ratePeriods(room,today,400).slice(0,3);
   if (periods.length<2) return '';
   const when = (period,i) => {
-    if (i===0 && period.label!==decemberRateName) return `Now – ${rateDay(period.to)}`;
+    if (i===0) return `Now – ${rateDay(period.to)}`;
     if (i===periods.length-1 && period.to!==period.from) return `From ${dateLabel.format(new Date(period.from))}`;
     return rateRange(period.from,period.to);
   };
@@ -246,7 +246,7 @@ function rateCalendar(room) {
     <ol>${periods.map((period,i)=>`<li${i===0?' data-now':''}>
       <span class="rate-when">${esc(when(period,i))}</span>
       <strong>${esc(naira(period.rateKobo))}</strong>
-      <span class="rate-kind">${period.label===decemberRateName || period.regularKobo ? esc(period.label) : i===0 ? 'Today’s price' : 'per night'}</span></li>`).join('')}</ol>
+      <span class="rate-kind">${period.regularKobo ? esc(period.label) : i===0 ? 'Today’s price' : 'per night'}</span></li>`).join('')}</ol>
     <p class="rate-foot">Prices are per night. A stay across dates is priced night by night.</p></section>`;
 }
 function stayQuote(room,arrival,departure) {

@@ -3,7 +3,6 @@
 const dayMs = 86400000;
 export const shiftDate = (date, days) => new Date(Date.parse(date)+days*dayMs).toISOString().slice(0,10);
 
-export const decemberRateName = 'December rate';
 const isDecemberPeak = date => date.slice(5) >= '12-16' || date === '2026-12-15';
 
 // The offer the owner added in the admin for `date`, if there is one.
@@ -24,7 +23,7 @@ export function nightlyRate(room, date) {
 function regularRate(room, date) {
   const rates = room.rates;
   if (!rates) return null;
-  if (isDecemberPeak(date) && rates.december) return {label:decemberRateName, rateKobo:rates.december*100};
+  if (isDecemberPeak(date) && rates.december) return {label:'Nightly rate', rateKobo:rates.december*100, december:true};
   const standard = rates.standard?.filter(entry=>entry.from<=date).at(-1)?.rate;
   return standard ? {label:'Standard rate', rateKobo:standard*100} : null;
 }
