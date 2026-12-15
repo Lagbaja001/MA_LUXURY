@@ -204,6 +204,10 @@ button.glass {
     linear-gradient(to top, rgb(18 10 14 / .82) 0%, rgb(18 10 14 / .42) 34%, rgb(18 10 14 / 0) 64%),
     linear-gradient(to right, rgb(18 10 14 / .55), rgb(18 10 14 / .15) 45%, rgb(18 10 14 / 0) 65%);
 }
+@media (min-width: 1101px) {   /* wide screens crop the photo's own logo off */
+  .hero-cover::before { content: ""; position: absolute; z-index: 1; right: 20px; bottom: 18px; width: 50px; height: 50px; background: url("/icons/photo-mark.png") right bottom / contain no-repeat; pointer-events: none; }
+}
+@media (min-width: 561px) and (max-width: 900px) { .hero-cover > img { object-position: left 58%; } }   /* keeps the photo's logo whole */
 .home-copy { position: relative; padding: clamp(26px, 4.5vw, 60px); max-width: 680px; }
 .home-copy h1 {
   font: 500 clamp(2.9rem, 6.4vw, 5.6rem)/.98 var(--serif); letter-spacing: -.03em;
@@ -269,6 +273,8 @@ button.glass {
   background: var(--canvas-2);
 }
 .card-image::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(28 20 24 / .06); pointer-events: none; }
+/* Photos carry a small logo in two corners (tools/watermark.py). Cards crop those corners off, so they get their own. */
+.card-image:has(img)::after { background: url("/icons/photo-mark.png") right 8px bottom 7px / auto 32px no-repeat; }
 .card-image img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 55%; }
 .listing-link[href="/apartment/streamwood-studio"] .card-image img[src^="/previews/streamwood-studio-bedroom-full.webp"] {
   transform: scaleX(-1);
@@ -1222,7 +1228,8 @@ button.danger { color: var(--danger); }
 .story-link { margin-top: 24px; color: var(--white); font-weight: 650; text-decoration: none; border-bottom: 1px solid rgb(255 255 255 / .3); align-self: flex-start; padding-bottom: 2px; transition: border-color 150ms ease; }
 .story-figure { display: none; }
 .story-stage {
-  position: sticky; top: calc(var(--header-h) + 5vh); height: min(84vh, 800px);
+  --stage-h: min(84vh, 800px);   /* as wide as a 3:4 photo of this height, so the whole photo shows */
+  position: sticky; top: calc(var(--header-h) + 5vh); width: min(100%, var(--stage-h) * .75); aspect-ratio: 3 / 4; justify-self: end;
   border-radius: 22px; overflow: hidden; background: #000; margin-block: 9vh;
   box-shadow: 0 40px 80px -30px rgb(0 0 0 / .7);
 }
@@ -1232,7 +1239,7 @@ button.danger { color: var(--danger); }
 }
 .story-stage img.on { opacity: 1; }
 .osd { position: absolute; z-index: 1; font-size: .78rem; font-weight: 650; letter-spacing: .06em; color: rgb(255 255 255 / .9); text-shadow: 0 1px 8px rgb(0 0 0 / .5); font-variant-numeric: tabular-nums; }
-.osd-top { top: 18px; left: 20px; display: inline-flex; align-items: center; gap: 8px; }
+.osd-top { top: 18px; left: 14%;   /* beside the photo's logo */ display: inline-flex; align-items: center; gap: 8px; }
 .osd-name { top: 18px; right: 20px; }
 .osd-room { left: 20px; bottom: 18px; font: 500 1.4rem/1 var(--serif); letter-spacing: -.01em; }
 .rec { width: 8px; height: 8px; border-radius: 50%; background: #e5484d; animation: rec 1.6s ease-in-out infinite; }
@@ -1256,7 +1263,7 @@ button.danger { color: var(--danger); }
 .walk-actions .button { min-height: 44px; padding: 9px 18px; font-size: .95rem; }
 .walk-actions svg { width: 16px; height: 16px; }
 .walk-toolbar > p { color: rgb(255 255 255 / .72); }
-.walk .story-stage { top: calc(var(--header-h) + env(safe-area-inset-top, 0px) + 24px); height: min(76svh, 760px); margin: 0; }
+.walk .story-stage { top: calc(var(--header-h) + env(safe-area-inset-top, 0px) + 24px); --stage-h: min(76svh, 760px); margin: 0; }
 .walk .story-step { min-height: min(76svh, 760px); opacity: .72; }
 .walk .story-step.active { opacity: 1; }
 .walk .story-step p { color: rgb(255 255 255 / .8); }
