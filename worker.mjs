@@ -2079,7 +2079,7 @@ async function api(request, env, url) {
     return new Response(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="360" height="360" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path d="${pixels}"/></svg>`,{headers:{'Content-Type':'image/svg+xml','Cache-Control':'no-store'}});
   }
   if (!get && path === '/api/repair-blocks') {
-    if (user.role !== 'owner') fail('Owner access required.',403);
+    if (!canRunDesk(user)) fail('Owner or manager access required.',403);
     const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
     if (!reason || reason.length > 300) fail('Enter a repair reason of up to 300 characters.');
     const id = await reserveDates(stmt,user.id,await operationalRoom(stmt,data.room),data.arrival,data.departure,'blocked',reason);
@@ -2087,8 +2087,8 @@ async function api(request, env, url) {
     return json({id},201);
   }
   if (!get && path === '/api/booking-action') {
-    // Managers look after every guest's booking. Repair blocks stay with the owner.
-    if (user.role !== 'owner' && !(canRunDesk(user) && data.action!=='remove-block')) fail('Owner access required.',403);
+    // Managers look after every guest's booking and the repair blocks, the same as the owner.
+    if (!canRunDesk(user)) fail('Owner or manager access required.',403);
     // The guest never came: the dates are freed, and can be taken back if the guest turns up late.
     if (data.action==='no-show' || data.action==='undo-no-show') {
       const undo = data.action==='undo-no-show';

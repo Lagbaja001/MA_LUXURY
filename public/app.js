@@ -2876,12 +2876,23 @@ function wireRoomBoard(refresh) {
     catch (error) { toast(error.message,true); button.disabled = false; }
   });
 }
+// The same for the owner and managers.
+const repairForm = partnerRooms => `<section class="panel">${panelHead('Block dates for repairs')}
+    <p class="panel-note">Blocked dates can’t be booked until the block is removed.</p>
+    ${form('repair-block',`<label>Apartment<select name="room" required>${options(partnerRooms)}</select></label><div class="fields">${input('Block from','arrival','date',`min="${today}"`)}${input('Reopens on','departure','date',`min="${today}"`)}</div><label>Reason<textarea name="reason" maxlength="300" required placeholder="e.g. Replacing the kitchen tap"></textarea></label>`,'Block dates')}
+  </section>`;
+const repairList = blocks => `<section class="panel">${panelHead('Repair blocks',`<span class="panel-count">${blocks.length}</span>`)}${bookingRows(blocks,'No repair blocks.',null,['Apartment and reason','Dates','','Status',''])}</section>`;
+const wireRepairForm = refresh => wire('repair-block',async values=>{ await api('repair-blocks',values); await refresh('Repair dates blocked.'); });
 async function staffRooms(feedback='') {
   const data = await api('room-status');
   today = data.today;
-  main.innerHTML = deskShell('Rooms',roomBoard(data),{detail:esc(fullDateLabel.format(new Date(today)))});
+  main.innerHTML = deskShell('Rooms',`${roomBoard(data)}
+    ${repairForm(data.partnerRooms)}
+    ${repairList(data.blocks)}`,{detail:esc(fullDateLabel.format(new Date(today)))});
   wireLogout();
+  wireBookingActions(main.querySelector('.app-main'),staffRooms);
   wireRoomBoard(staffRooms);
+  wireRepairForm(staffRooms);
   toast(feedback);
 }
 
@@ -3235,21 +3246,18 @@ async function ownerRooms(feedback='') {
   main.innerHTML = ownerShell('Rooms',`
     ${roomBoard(board)}
     <div class="split">
-      <section class="panel">${panelHead('Block dates for repairs')}
-        <p class="panel-note">Blocked dates can’t be booked until the block is removed.</p>
-        ${form('repair-block',`<label>Apartment<select name="room" required>${options(data.partnerRooms)}</select></label><div class="fields">${input('Block from','arrival','date',`min="${today}"`)}${input('Reopens on','departure','date',`min="${today}"`)}</div><label>Reason<textarea name="reason" maxlength="300" required placeholder="e.g. Replacing the kitchen tap"></textarea></label>`,'Block dates')}
-      </section>
+      ${repairForm(data.partnerRooms)}
       <section class="panel" id="owner-qr">${panelHead('Room services QR code')}
         <p class="panel-note">One code for every apartment. Guests who scan it see the apartment they booked; staff see their schedule and can report an issue in any apartment.</p>
         <div id="qr-card" class="qr-card"><img src="/api/qr" alt="Room services QR code"><div><h3>Room services</h3><p><a href="https://www.maluxuryapartments.com/services">www.maluxuryapartments.com/services</a></p>
           <div class="qr-actions"><a class="outline button small" href="/api/qr" download="ma-luxury-room-services.svg">Download</a><button type="button" class="outline small" id="print">Print</button></div></div></div>
       </section>
     </div>
-    <section class="panel">${panelHead('Repair blocks',`<span class="panel-count">${data.blocks.length}</span>`)}${bookingRows(data.blocks,'No repair blocks.',null,['Apartment and reason','Dates','','Status',''])}</section>`);
+    ${repairList(data.blocks)}`);
   wireLogout();
   wireBookingActions(main.querySelector('.app-main'),ownerRooms);
   wireRoomBoard(ownerRooms);
-  wire('repair-block',async values=>{ await api('repair-blocks',values); await ownerRooms('Repair dates blocked.'); });
+  wireRepairForm(ownerRooms);
   document.getElementById('print').onclick = ()=>window.print();
   toast(feedback);
 }

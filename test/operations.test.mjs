@@ -187,7 +187,7 @@ test('a manager moves any guest and settles the money without the owner',async()
   assert.deepEqual([cancelled.code,cancelled.refunded,kobo(id)],[200,due+6000000,0]);
 });
 
-test('a manager checks online guests in and out and marks no-shows, but leaves repair blocks to the owner',async()=>{
+test('a manager checks online guests in and out and marks no-shows, and adds and removes repair blocks',async()=>{
   const account = db.prepare("SELECT id FROM accounts WHERE email='guest@example.test'").get().id;
   const add = (id,room,arrival,departure)=>db.prepare("INSERT INTO bookings (id,account,room,arrival,departure,status) VALUES (?,?,?,?,?,'confirmed')").run(id,account,room,arrival,departure);
   const act = (id,action,who=manager)=>who('booking-action',{id,action});
@@ -203,9 +203,18 @@ test('a manager checks online guests in and out and marks no-shows, but leaves r
   assert.equal((await listed('desk-late')).status,'checked_in');   // overdue guests stay on the list
   assert.equal((await act('desk-late','check-out')).code,200);
   assert.equal(await listed('desk-late'),undefined);
-  const repair = await owner('repair-blocks',{room:'countryside-max',arrival:day(60),departure:day(61),reason:'Paint'});
-  assert.equal((await act(repair.id,'remove-block')).code,403);
-  assert.equal((await act(repair.id,'remove-block',owner)).code,200);
+  const paint = {room:'countryside-max',arrival:day(60),departure:day(61),reason:'Paint'};
+  const blocks = async ()=>(await manager('room-status')).blocks.map(block=>[block.id,block.reason]);
+  assert.equal((await cleaner('repair-blocks',paint)).code,403);
+  const repair = await manager('repair-blocks',paint);
+  assert.equal(repair.code,201);
+  assert.deepEqual(await blocks(),[[repair.id,'Paint']]);
+  assert.equal((await manager('repair-blocks',paint)).code,409);   // already blocked
+  assert.equal((await act(repair.id,'remove-block',cleaner)).code,403);
+  assert.equal((await act(repair.id,'remove-block')).code,200);
+  assert.deepEqual(await blocks(),[]);
+  const byOwner = await owner('repair-blocks',paint);
+  assert.equal((await act(byOwner.id,'remove-block')).code,200);   // the owner's blocks too
   // Leave nothing behind for the tests that follow.
   for (const table of ['checkout_cleaning','log_book']) db.prepare(`DELETE FROM ${table} WHERE booking='desk-late'`).run();
   db.prepare("DELETE FROM bookings WHERE id='desk-late'").run();

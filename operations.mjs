@@ -256,10 +256,12 @@ export async function operations(ctx) {
       FROM checkout_cleaning t JOIN bookings b ON b.id=t.booking LEFT JOIN cleaning_assignments c ON c.turnover=t.booking AND c.status<>'cancelled'
       LEFT JOIN accounts a ON a.id=c.staff LEFT JOIN reports d ON d.id=c.damage_report
       WHERE t.ready_at IS NULL AND COALESCE(c.outcome,'')<>'ready' ORDER BY b.departure DESC`),
-    all("SELECT room,arrival FROM bookings WHERE status IN ('checked_in','checked_out')"),operationalRooms()];
-    const [calendar,cleaning,later,partners] = await Promise.all(read);
+    all("SELECT room,arrival FROM bookings WHERE status IN ('checked_in','checked_out')"),operationalRooms(),
+    all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,b.reason,p.name AS roomName FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room
+      WHERE b.status='blocked' AND b.departure>? ORDER BY b.arrival`,day)];
+    const [calendar,cleaning,later,partners,blocks] = await Promise.all(read);
     const list = [...rooms.filter(room=>!room.unlisted),...partners];
-    return json({today:day,rooms:list.map(room=>{
+    return json({today:day,blocks,partnerRooms:partners,rooms:list.map(room=>{
       const linked = conflictingRooms(room);
       const rowsHere = calendar.filter(row=>linked.includes(row.room));
       const staying = rowsHere.find(row=>row.status==='checked_in' && row.arrival<=day);
