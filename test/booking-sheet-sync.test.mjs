@@ -132,6 +132,10 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
   await read(endpoint,{action:'connect',link,previewToken:reopen.previewToken});
   assert.equal((await read(external,change)).room,'derry-max');
   assert.equal((await send(external,{...change,external:true})).status,409);
+  sqlite.prepare('INSERT INTO imported_booking_holds (id,room,arrival,departure,guest_name,imported_at) VALUES (?,?,?,?,?,?)')
+    .run('second-import','streamwood-studio',next(5),next(6),'Fixture Guest A',new Date().toISOString());
+  assert.equal((await read(external,{...change,from:'streamwood-studio'})).room,'derry-max');
+  assert.equal((await read(external)).holds.filter(hold=>hold.guest_name==='Fixture Guest A').length,1);
   assert.deepEqual((await read(cron,undefined,cronHeaders)).added,0);
   assert.deepEqual((await read(availability)).blocked,[{arrival:next(8),departure:next(10)}]);
   assert.deepEqual((await read('/api/availability?room=derry-max')).blocked,[{arrival:next(5),departure:next(6)}]);

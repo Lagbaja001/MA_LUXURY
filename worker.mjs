@@ -2066,7 +2066,12 @@ async function api(request, env, url) {
     const matches = sourceHolds.filter(row=>externalGuestKey(row.guest_name)===guestKey);
     if (matches.some(row=>row.arrival<arrival || row.departure>departure)) fail('Move the full stay shown in Reservations.');
     if (!matches.length && data.external!==true) fail('That calendar reservation is no longer here. Refresh and try again.',409);
+    // A guest recorded in two units may now have one reservation. Keep the destination hold
+    // when the owner moves their second source record to the same apartment and dates.
+    const destination = matches.length ? (await all(`SELECT id,guest_name FROM imported_booking_holds
+      WHERE room=? AND arrival=? AND departure=?`,to.id,arrival,departure)).find(row=>externalGuestKey(row.guest_name)===guestKey) : null;
     const ids = JSON.stringify(matches.map(row=>row.id));
+    const allowed = JSON.stringify([...matches.map(row=>row.id),...(destination ? [destination.id] : [])]);
     const related = conflictingRooms(to), id = 'desk-'+crypto.randomUUID();
     const time = new Date().toISOString();
     const saved = 'EXISTS (SELECT 1 FROM external_booking_moves WHERE id=?)';
@@ -2076,6 +2081,7 @@ async function api(request, env, url) {
         (SELECT COUNT(*) FROM imported_booking_holds WHERE id IN (SELECT value FROM json_each(?)) AND room=?)=?
         AND NOT EXISTS (SELECT 1 FROM imported_booking_holds WHERE room=? AND arrival<? AND departure>?
           AND id NOT IN (SELECT value FROM json_each(?)))
+        AND (? IS NULL OR EXISTS (SELECT 1 FROM imported_booking_holds WHERE id=? AND room=? AND arrival=? AND departure=?))
         AND NOT EXISTS (SELECT 1 FROM external_booking_moves WHERE from_room=? AND guest_key=? AND arrival<? AND departure>?)
         AND NOT EXISTS (SELECT 1 FROM bookings b LEFT JOIN booking_identity i ON i.booking=b.id
           LEFT JOIN walk_in_bookings w ON w.booking=b.id WHERE b.room=? AND b.arrival<? AND b.departure>?
@@ -2084,11 +2090,12 @@ async function api(request, env, url) {
           AND id NOT IN (SELECT value FROM json_each(?)) AND arrival<=?
           AND (departure>? OR (departure=? AND status<>'blocked')))`,
         id,from.id,guestKey,arrival,departure,user.id,ids,from.id,matches.length,
-        from.id,departure,arrival,JSON.stringify(sourceHolds.map(row=>row.id)),from.id,guestKey,departure,arrival,
-        from.id,departure,arrival,guestKey,...related,ids,departure,arrival,arrival),
+        from.id,departure,arrival,JSON.stringify(sourceHolds.map(row=>row.id)),destination?.id ?? null,destination?.id ?? null,
+        to.id,arrival,departure,from.id,guestKey,departure,arrival,
+        from.id,departure,arrival,guestKey,...related,allowed,departure,arrival,arrival),
       stmt(`DELETE FROM imported_booking_holds WHERE id IN (SELECT value FROM json_each(?)) AND ${saved}`,ids,id),
-      stmt(`INSERT INTO imported_booking_holds (id,room,arrival,departure,guest_name,imported_at)
-        SELECT ?,?,?,?,?,? WHERE ${saved}`,id,to.id,arrival,departure,guest,time,id),
+      ...(!destination ? [stmt(`INSERT INTO imported_booking_holds (id,room,arrival,departure,guest_name,imported_at)
+        SELECT ?,?,?,?,?,? WHERE ${saved}`,id,to.id,arrival,departure,guest,time,id)] : []),
       stmt(`UPDATE booking_sheet_sync SET revision=? WHERE id=1 AND ${saved}`,crypto.randomUUID(),id)
     ]);
     if (!result.meta.changes) fail('The apartment is unavailable, or this reservation already exists or was moved. Refresh and check the Reservations list.',409);
