@@ -123,6 +123,35 @@ test('an online booking is confirmed by email once, can be moved, and the guest 
   await owner('booking-action',{id:other.id,action:'cancel'});
 });
 
+test('moving a guest leaves the money alone unless they paid extra',async()=>{
+  const money = id=>({...db.prepare("SELECT COUNT(*) AS n,COALESCE(SUM(amount_kobo),0) AS kobo FROM stay_transactions WHERE booking=? AND kind='payment'").get(id)});
+  const price = id=>({...db.prepare('SELECT total_kobo AS total,priced_through AS through FROM booking_prices WHERE booking=?').get(id)});
+  const made = await owner('walk-in',{guestName:'Moved Guest',room:'derry-studio',arrival:day(40),departure:day(42),total:'100000',paid:'100000',method:'cash'});
+  assert.equal(made.code,201);
+  const change = data=>owner('booking-change',{id:made.id,...data});
+  // No: another apartment and another night, same price, no money, even if the page also sends a price.
+  assert.equal((await change({extra:'no',room:'streamwood-studio',departure:day(43),total:'999999'})).code,200);
+  assert.deepEqual([money(made.id),price(made.id)],[{n:1,kobo:10000000},{total:10000000,through:day(43)}]);
+  assert.equal(await taken('derry-studio',day(40)),false);
+  assert.equal(await taken('streamwood-studio',day(42)),true);
+  // Yes: needs an amount and how it was paid. A refused or repeated change records nothing.
+  assert.equal((await change({extra:'yes',room:'westmont-studio',departure:day(43),method:'cash'})).code,400);
+  assert.equal((await change({extra:'yes',room:'westmont-studio',departure:day(43),extraPaid:'25000'})).code,400);
+  assert.equal((await change({extra:'maybe',room:'westmont-studio',departure:day(43)})).code,400);
+  const way = await owner('walk-in',{guestName:'Already Here',room:'plydon-hills',arrival:day(40),departure:day(43)});
+  assert.equal((await change({extra:'yes',room:'plydon-hills',departure:day(43),extraPaid:'25000',method:'pos'})).code,409);
+  assert.equal(money(made.id).n,1);
+  const move = {extra:'yes',room:'westmont-studio',departure:day(43),extraPaid:'25000',method:'pos'};
+  const twice = await Promise.all([change(move),change(move)]);
+  assert.equal(twice.filter(result=>result.code===200).length,1);
+  assert.deepEqual([money(made.id),price(made.id)],[{n:2,kobo:12500000},{total:12500000,through:day(43)}]);
+  // Not yet: only the price changes, so the difference is left to pay.
+  assert.equal((await change({extra:'later',departure:day(43)})).code,400);
+  assert.equal((await change({extra:'later',departure:day(44),total:'160000'})).code,200);
+  assert.deepEqual([money(made.id).kobo,price(made.id).total],[12500000,16000000]);
+  for (const id of [made.id,way.id]) await owner('booking-action',{id,action:'cancel'});
+});
+
 test('guests arriving tomorrow get one reminder, and a failed one is tried again',async()=>{
   const cron = secret=>fetchLocal(new Request(origin+'/api/reminders/cron',{headers:{Authorization:'Bearer '+secret}}));
   assert.equal((await cron('wrong')).status,401);

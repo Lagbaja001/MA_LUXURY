@@ -153,6 +153,8 @@ export async function frontDesk(ctx) {
   }
 
   // Moves a booking to other dates or another apartment, or changes its price. Managers change walk-ins; the owner changes any booking.
+  // `extra` answers "Did the guest pay extra?": no = the price and the money recorded stay as they are, yes = the extra is added to
+  // the price and recorded as a payment, later = the price becomes `total` and the difference is left to pay.
   if (!get && path==='/api/booking-change') {
     if (!runsDesk(user)) fail('Owner or manager access required.',403);
     const booking = typeof data.id==='string' ? await stmt(`SELECT b.*,w.booking IS NOT NULL AS walk_in,COALESCE(i.guest_count,w.guest_count) AS guests
@@ -169,19 +171,33 @@ export async function frontDesk(ctx) {
     if (arrival!==booking.arrival && arrival<(booking.walk_in ? earliestArrival(day) : day)) fail('Check-in can’t be in the past.');
     if (departure<day) fail('Checkout can’t be in the past.');
     if (room.id!==booking.room && room.capacity && booking.guests>room.capacity) fail(`${room.name} accommodates up to ${room.capacity} guests. This booking is for ${booking.guests}.`);
-    const total = String(data.total ?? '').trim() ? amountInKobo(String(data.total).trim()) : null;
+    const answer = data.extra ?? 'later';
+    if (!['no','yes','later'].includes(answer)) fail('Say whether the guest paid extra.');
+    const total = answer==='later' && String(data.total ?? '').trim() ? amountInKobo(String(data.total).trim()) : null;
+    if (data.extra==='later' && !total) fail('Enter the new price for the stay.');
+    const extra = answer==='yes' ? amountInKobo(String(data.extraPaid ?? '').trim()) : 0;
+    if (extra && (!Object.hasOwn(paymentMethods,data.method ?? '') || data.method==='online')) fail('Choose how the guest paid.');
+    const transaction = crypto.randomUUID();
     const before = await stmt('SELECT total_kobo FROM booking_prices WHERE booking=?',booking.id).first();
     const moved = room.id!==booking.room || arrival!==booking.arrival || departure!==booking.departure;
     if (!moved && (!total || total===before?.total_kobo)) fail('Change the dates, the apartment or the price first.');
     const quote = quoteBooking(room,arrival,departure);
     const ids = conflictingRooms(room);
     const saved = 'FROM bookings WHERE id=? AND room=? AND arrival=? AND departure=?', values = [booking.id,room.id,arrival,departure];
+    if (!moved && answer!=='later') fail('Change the dates or the apartment first.');
     const [result] = await env.DB.batch([
       stmt(`UPDATE bookings SET room=?,arrival=?,departure=? WHERE id=? AND room=? AND arrival=? AND departure=? AND status=?
         ${moved ? `AND NOT EXISTS (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(ids)}) AND ${occupying} AND id<>? AND arrival<=?
          AND (departure>? OR (departure=? AND status<>'blocked')))` : ''}`,
         room.id,arrival,departure,booking.id,booking.room,booking.arrival,booking.departure,booking.status,
         ...(moved ? [...ids,booking.id,departure,arrival,arrival] : [])),
+      // Straight after the move and only if it happened, so pressing Save twice never records the money twice.
+      ...(extra ? [stmt(`INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method)
+          SELECT ?,id,'payment',?,?,?,?,?,? ${saved} AND changes()>0`,transaction,extra,day,'EXTRA-'+transaction.slice(0,8).toUpperCase(),user.id,now(),data.method,...values),
+        stmt(`UPDATE booking_prices SET total_kobo=total_kobo+?,priced_through=? WHERE booking=? AND EXISTS (SELECT 1 FROM stay_transactions WHERE id=?)`,
+          extra,departure,booking.id,transaction)] : []),
+      // The same price now covers the new dates.
+      ...(answer==='no' ? [stmt(`UPDATE booking_prices SET priced_through=? WHERE booking IN (SELECT id ${saved})`,departure,...values)] : []),
       ...(total ? [stmt(`INSERT INTO booking_prices (booking,total_kobo,priced_through,discount_kobo) SELECT id,?,?,? ${saved}
         ON CONFLICT(booking) DO UPDATE SET total_kobo=excluded.total_kobo,priced_through=excluded.priced_through,discount_kobo=excluded.discount_kobo`,
         total,departure,total===quote?.totalKobo ? quote.discountKobo : 0,...values)] : []),
@@ -192,9 +208,11 @@ export async function frontDesk(ctx) {
     if (!result.meta.changes) fail(await clash(room,arrival,departure,booking.id),409);
     const said = [room.id!==booking.room && `moved from ${rooms.find(r=>r.id===booking.room)?.name ?? booking.room}`,
       (arrival!==booking.arrival || departure!==booking.departure) && `dates changed from ${booking.arrival} – ${booking.departure} to ${arrival} – ${departure}`,
-      total && total!==before?.total_kobo && `price set to ${naira(total)}`].filter(Boolean).join(', ');
+      total && total!==before?.total_kobo && `price set to ${naira(total)}`,
+      extra && `guest paid ${naira(extra)} extra`, answer==='no' && 'no extra payment'].filter(Boolean).join(', ');
     await recordBooking(stmt,user,said[0].toUpperCase()+said.slice(1),booking.id);
-    return json({emailed:data.notify==='yes' ? await bookingMail(booking.id,'changed') : null});
+    const receipts = extra ? await sendReceipts(transaction) : {receipt:null,whatsapp:null};
+    return json({emailed:data.notify==='yes' ? await bookingMail(booking.id,'changed') : null, extra, ...receipts});
   }
 
   if (path==='/api/log-book') {

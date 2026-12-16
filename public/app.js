@@ -2119,6 +2119,8 @@ function wireAmounts(root) {
   });
 }
 
+const choice = (name,options,picked,extra='') => `<div class="choice" role="radiogroup" ${extra}>${options.map(([value,label])=>
+  `<label><input type="radio" name="${name}" value="${value}" required ${value===picked?'checked':''}><span>${label}</span></label>`).join('')}</div>`;
 async function newBooking(saved) {
   const desk = await api('walk-in');
   today = desk.today;
@@ -2132,8 +2134,6 @@ async function newBooking(saved) {
     const next = holdsFor.get(room.id).find(hold=>hold.arrival>today);
     return ['free',next ? `Free until ${dayMonth.format(new Date(next.arrival))}` : 'Free'];
   };
-  const choice = (name,options,picked) => `<div class="choice" role="radiogroup">${options.map(([value,label])=>
-    `<label><input type="radio" name="${name}" value="${value}" ${value===picked?'checked':''}><span>${label}</span></label>`).join('')}</div>`;
   const manager = user.role!=='owner';
 
   main.innerHTML = deskShell('New booking',`
@@ -2389,13 +2389,19 @@ function bookingChange(b) {
   if (!['confirmed','checked_in'].includes(b.status) || !(b.walk_in || user.role==='owner')) return '';
   const list = rooms.some(room=>room.id===b.room) ? rooms : [{id:b.room,name:b.roomName ?? roomName(b.room)},...rooms];
   const here = b.status==='checked_in';
-  return `<details class="walk-in-change"><summary>Change dates, apartment or price</summary>
-    <form class="form" data-change="${esc(b.id)}" data-room="${esc(b.room)}" data-arrival="${esc(b.arrival)}" data-departure="${esc(b.departure)}">
+  return `<details class="walk-in-change"><summary class="button outline small">Move guest or change booking</summary>
+    <form class="form" data-change="${esc(b.id)}" data-room="${esc(b.room)}" data-arrival="${esc(b.arrival)}" data-departure="${esc(b.departure)}" data-quoted="${b.quoted_kobo ?? ''}">
       <label>Apartment<select name="room">${list.map(room=>`<option value="${esc(room.id)}" ${room.id===b.room?'selected':''}>${esc(room.name)}</option>`).join('')}</select></label>
       <div class="fields"><label>Check-in<input name="arrival" type="date" required value="${esc(b.arrival)}" min="${b.walk_in ? addDays(today,-14) : b.arrival<today ? b.arrival : today}" ${here?'disabled':''}></label>
         <label>Checkout<input name="departure" type="date" required value="${esc(b.departure)}" min="${addDays(b.arrival,1)>today ? addDays(b.arrival,1) : today}"></label></div>
-      <label>Stay price (₦)<input name="total" data-amount inputmode="decimal" value="${b.quoted_kobo ? amountText(b.quoted_kobo) : ''}"></label>
       <p class="change-hint muted" aria-live="polite"></p>
+      <div class="desk-field"><span class="desk-label" id="extra-${esc(b.id)}">Did the guest pay extra?</span>${choice('extra',[['no','No'],['yes','Yes'],['later','Not yet']],'',`aria-labelledby="extra-${esc(b.id)}"`)}</div>
+      <p class="muted change-answer" data-answer="no" hidden>${b.quoted_kobo ? `The price stays ${esc(naira(b.quoted_kobo))}. ` : ''}Nothing changes in Finances.</p>
+      <fieldset class="change-answer" data-answer="yes" hidden disabled><div class="fields"><label>Extra paid (₦)<input name="extraPaid" data-amount inputmode="decimal" required></label>
+        <label>Paid by<select name="method"><option value="bank_transfer">Bank transfer</option><option value="pos">POS</option><option value="card">Card</option><option value="cash">Cash</option></select></label></div>
+        <p class="muted">This is added to Finances as a payment today${b.email ? ', and the guest gets a receipt' : ''}.</p></fieldset>
+      <fieldset class="change-answer" data-answer="later" hidden disabled><label>New price for the whole stay (₦)<input name="total" data-amount inputmode="decimal" required value="${b.quoted_kobo ? amountText(b.quoted_kobo) : ''}"></label>
+        <p class="muted">Anything not paid yet shows as left to pay.</p></fieldset>
       ${b.email ? '<label class="payment-checkbox"><input type="checkbox" name="notify" value="yes" checked><span>Email the new details to the guest</span></label>' : ''}
       <button class="small">Save changes</button>${note}</form></details>`;
 }
@@ -2405,15 +2411,21 @@ function wireBookingChanges(root, refresh) {
     const room = roomFor(form.elements.room.value), arrival = form.elements.arrival.value, departure = form.elements.departure.value;
     return room && validDate(arrival) && validDate(departure) ? quoteBooking(room,arrival,departure)?.totalKobo ?? null : null;
   };
+  // The website price for the new stay, next to what this booking costs now, so the desk knows what to ask for.
   const hint = form => {
-    const price = priceFor(form), box = form.querySelector('.change-hint');
+    const price = priceFor(form), quoted = Number(form.dataset.quoted), later = form.elements.extra.value==='later';
     const days = nightsBetween(form.elements.arrival.value,form.elements.departure.value);
-    box.innerHTML = !price ? '' : koboIn(form.elements.total.value)===price ? `Website price for ${nightLabel(days)}.`
-      : `Website price for ${nightLabel(days)}: ${esc(naira(price))} <button type="button" class="text-button" data-use-price="${price}">Use this price</button>`;
+    const gap = price && quoted ? price-quoted : 0;
+    form.querySelector('.change-hint').innerHTML = !price ? '' : `Website price for ${nightLabel(days)}: ${esc(naira(price))}${gap ? `, ${esc(naira(Math.abs(gap)))} ${gap>0 ? 'more' : 'less'} than this booking` : ''}.${
+      later && koboIn(form.elements.total.value)!==price ? ` <button type="button" class="text-button" data-use-price="${price}">Use this price</button>` : ''}`;
+  };
+  const answer = form => {
+    for (const part of form.querySelectorAll('[data-answer]')) part.hidden = part.disabled = part.dataset.answer!==form.elements.extra.value;
+    hint(form);
   };
   root.addEventListener('toggle',event=>{
     const form = event.target.querySelector?.(':scope > form[data-change]');
-    if (form && event.target.open) { form.dataset.price = priceFor(form) ?? ''; hint(form); }
+    if (form && event.target.open) answer(form);
   },true);
   root.addEventListener('click',event=>{
     const use = event.target.closest('[data-use-price]');
@@ -2430,13 +2442,7 @@ function wireBookingChanges(root, refresh) {
       if (departure.value===form.dataset.departure || departure.value<=event.target.value) departure.value = addDays(event.target.value,length);   // the stay keeps its length
       departure.min = addDays(event.target.value,1);
     }
-    if (event.target.name!=='total') {
-      // Follows the website price unless a different price was agreed.
-      const price = priceFor(form);
-      if (price && String(koboIn(form.elements.total.value))===form.dataset.price) form.elements.total.value = amountText(price);
-      form.dataset.price = price ?? '';
-    }
-    hint(form);
+    answer(form);
   });
   root.addEventListener('submit',async event=>{
     const form = event.target.closest('form[data-change]');
@@ -2446,9 +2452,9 @@ function wireBookingChanges(root, refresh) {
     button.disabled = true;
     notice.textContent = '';
     try {
-      const {emailed} = await api('booking-change',{id:form.dataset.change,room:form.elements.room.value,arrival:form.elements.arrival.value,departure:form.elements.departure.value,
-        total:plainAmount(form.elements.total.value),notify:form.elements.notify?.checked ? 'yes' : 'no'});
-      await refresh(`Booking changed.${emailed ? ` ${emailed} has been emailed.` : ''}`);
+      const {emailed,extra,receipt,whatsapp} = await api('booking-change',{id:form.dataset.change,room:form.elements.room.value,arrival:form.elements.arrival.value,departure:form.elements.departure.value,
+        extra:form.elements.extra.value,total:plainAmount(form.elements.total.value),extraPaid:plainAmount(form.elements.extraPaid.value),method:form.elements.method.value,notify:form.elements.notify?.checked ? 'yes' : 'no'});
+      await refresh(`Booking changed.${extra ? ` ${naira(extra)} added to Finances.` : ''}${receipt ? ` Receipt emailed to ${receipt}.` : ''}${whatsapp ? ` Receipt sent on WhatsApp to +${whatsapp}.` : ''}${emailed ? ` ${emailed} has been emailed.` : ''}`);
     } catch (error) { notice.setAttribute('data-error',''); notice.textContent = error.message; button.disabled = false; }
   });
 }
