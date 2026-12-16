@@ -117,11 +117,12 @@ test('walk-ins, the log book, working hours and paused staff', async t=>{
   assert.equal((await owner('walk-in',{guestName:'Eno',room:'westmont',arrival:day(9),departure:day(10)})).status,201);
   assert.equal((await manager('booking-change',{id:ada.id,departure:day(9)})).status,409);
 
-  // Managers act on walk-ins only. One saved by mistake can be cancelled, which frees the dates.
+  // One saved by mistake can be cancelled, which frees the dates. Managers act on bookings made online too.
   assert.equal((await manager('booking-action',{id:ada.id,action:'cancel'})).status,200);
   assert.equal(await taken('westmont-max',day(1)),false);
   db.prepare("INSERT INTO bookings (id,account,room,arrival,departure,status) VALUES ('web',?,'plydon-hills',?,?,'confirmed')").run(chi.account,day(1),day(2));
-  assert.equal((await manager('booking-action',{id:'web',action:'cancel'})).status,403);
+  assert.equal((await cleaner('booking-action',{id:'web',action:'cancel'})).status,403);
+  assert.equal((await manager('booking-action',{id:'web',action:'cancel'})).status,200);
 
   // Late entry: the guest arrived two days ago. Never after the stay is over.
   assert.equal((await owner('walk-in',{...stay,guestName:'Femi',arrival:day(-2),departure:day(1)})).status,201);

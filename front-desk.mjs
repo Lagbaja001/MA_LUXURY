@@ -76,19 +76,20 @@ export async function frontDesk(ctx) {
         LEFT JOIN imported_booking_holds h ON h.id=r.id
         WHERE r.${occupying} AND r.departure>=? ORDER BY r.arrival`,earliest);
       const partnerRooms = operationalRooms();
-      const latest = all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,w.guest_name,w.phone,w.guest_count,w.note,w.created,${countedRooms},
+      const latest = all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,b.no_show_at,w.guest_name,w.phone,w.guest_count,w.note,w.created,${countedRooms},
           a.email,COALESCE(s.name,s.email) AS recorded_by,n.number,q.total_kobo AS quoted_kobo,q.priced_through,
           COALESCE((SELECT SUM(CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
         FROM walk_in_bookings w JOIN bookings b ON b.id=w.booking JOIN accounts a ON a.id=b.account JOIN accounts s ON s.id=w.recorded_by
         LEFT JOIN booking_prices q ON q.booking=b.id LEFT JOIN booking_numbers n ON n.booking=b.id
         WHERE b.status IN ('confirmed','checked_in') OR b.departure>=? ORDER BY w.created DESC LIMIT 60`,shiftDate(day,-7));
-      // Every other confirmed guest, so a manager can move them too.
-      const online = user.role==='owner' ? [] : all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,i.guest_name,i.guest_count,i.whatsapp,${countedRooms},
+      // Every other guest booked or staying, and no-shows that can still be undone, so a manager can look after them too.
+      const online = user.role==='owner' ? [] : all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,b.no_show_at,p.name AS roomName,i.guest_name,i.guest_count,i.whatsapp,${countedRooms},
           a.email,n.number,q.total_kobo AS quoted_kobo,q.priced_through,
           COALESCE((SELECT SUM(CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
         FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN partner_listings p ON p.id=b.room
         LEFT JOIN booking_prices q ON q.booking=b.id LEFT JOIN booking_numbers n ON n.booking=b.id
-        WHERE b.status IN ('confirmed','checked_in') AND b.departure>=? AND NOT EXISTS (SELECT 1 FROM walk_in_bookings WHERE booking=b.id) ORDER BY b.arrival`,day);
+        WHERE (b.status='checked_in' OR (b.status='confirmed' AND b.departure>=?) OR (b.no_show_at IS NOT NULL AND b.departure>?))
+          AND NOT EXISTS (SELECT 1 FROM walk_in_bookings WHERE booking=b.id) ORDER BY b.arrival`,day,day);
       const [holds,partners,walkIns,others] = await Promise.all([held,partnerRooms,latest,online]);
       const recent = [...walkIns.map(b=>({...b,walk_in:1})),...others];
       const apartments = [...rooms,...partners].filter(room=>!room.retired);

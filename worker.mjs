@@ -2087,8 +2087,8 @@ async function api(request, env, url) {
     return json({id},201);
   }
   if (!get && path === '/api/booking-action') {
-    // Managers look after the walk-ins; every other booking stays with the owner.
-    if (user.role !== 'owner' && !(canRunDesk(user) && typeof data.id==='string' && await stmt('SELECT 1 AS ok FROM walk_in_bookings WHERE booking=?',data.id).first())) fail('Owner access required.',403);
+    // Managers look after every guest's booking. Repair blocks stay with the owner.
+    if (user.role !== 'owner' && !(canRunDesk(user) && data.action!=='remove-block')) fail('Owner access required.',403);
     // The guest never came: the dates are freed, and can be taken back if the guest turns up late.
     if (data.action==='no-show' || data.action==='undo-no-show') {
       const undo = data.action==='undo-no-show';

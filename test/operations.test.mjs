@@ -182,8 +182,33 @@ test('a manager moves any guest and settles the money without the owner',async()
   assert.equal((await answer(manager)).code,403);
   assert.deepEqual((await Promise.all([answer(owner),answer(owner)])).map(result=>result.code).sort(),[200,409]);
   assert.equal(kobo(id),due+6000000);
-  assert.equal((await manager('booking-action',{id,action:'cancel'})).code,403);
-  await owner('booking-action',{id,action:'cancel'});
+  // Cancelling gives back whatever was paid, the same as when the owner does it.
+  const cancelled = await manager('booking-action',{id,action:'cancel'});
+  assert.deepEqual([cancelled.code,cancelled.refunded,kobo(id)],[200,due+6000000,0]);
+});
+
+test('a manager checks online guests in and out and marks no-shows, but leaves repair blocks to the owner',async()=>{
+  const account = db.prepare("SELECT id FROM accounts WHERE email='guest@example.test'").get().id;
+  const add = (id,room,arrival,departure)=>db.prepare("INSERT INTO bookings (id,account,room,arrival,departure,status) VALUES (?,?,?,?,?,'confirmed')").run(id,account,room,arrival,departure);
+  const act = (id,action,who=manager)=>who('booking-action',{id,action});
+  const listed = async id=>(await manager('walk-in')).recent.find(b=>b.id===id);
+  add('desk-late','countryside-max',today,day(2));
+  assert.equal((await act('desk-late','no-show',cleaner)).code,403);
+  assert.equal((await act('desk-late','no-show')).code,200);
+  assert.ok((await listed('desk-late')).no_show_at);
+  assert.equal((await act('desk-late','undo-no-show')).code,200);
+  assert.equal((await act('desk-late','check-in')).code,200);
+  assert.equal((await act('desk-late','check-out')).code,409);   // not before the checkout day
+  db.prepare("UPDATE bookings SET arrival=?,departure=? WHERE id='desk-late'").run(day(-3),day(-1));
+  assert.equal((await listed('desk-late')).status,'checked_in');   // overdue guests stay on the list
+  assert.equal((await act('desk-late','check-out')).code,200);
+  assert.equal(await listed('desk-late'),undefined);
+  const repair = await owner('repair-blocks',{room:'countryside-max',arrival:day(60),departure:day(61),reason:'Paint'});
+  assert.equal((await act(repair.id,'remove-block')).code,403);
+  assert.equal((await act(repair.id,'remove-block',owner)).code,200);
+  // Leave nothing behind for the tests that follow.
+  for (const table of ['checkout_cleaning','log_book']) db.prepare(`DELETE FROM ${table} WHERE booking='desk-late'`).run();
+  db.prepare("DELETE FROM bookings WHERE id='desk-late'").run();
 });
 
 test('guests arriving tomorrow get one reminder, and a failed one is tried again',async()=>{

@@ -1886,10 +1886,7 @@ async function loadOwnerBookings() {
   const all = data.bookings.map(booking=>({...booking,additionalGuests:guests.get(booking.id) ?? [],notes:data.notes.filter(entry=>entry.booking===booking.id)}));
   return {...data, all, stays:all.filter(b=>b.status!=='blocked'), blocks:all.filter(b=>b.status==='blocked')};
 }
-// Managers move any guest, but check in, cancel and mark no-shows on walk-ins only.
-const mayAct = b => user.role==='owner' || Boolean(b.walk_in);
 function ownerPrimary(b) {
-  if (!mayAct(b)) return '';
   const small = 'small';
   if (b.status==='pending' && b.departure>today) return `<a class="button ${small}" href="${esc(financeLink({customer:b.account,booking:b.id}))}">Record payment</a>`;
   if (b.status==='confirmed' && b.arrival<=today && b.departure>today) return `<button type="button" class="${small}" data-booking-id="${esc(b.id)}" data-booking-action="check-in">Check in</button>`;
@@ -1909,9 +1906,9 @@ function ownerMore(b) {
     b.guest_name && !b.walk_in && ['Staying guest', b.guest_name+(b.booked_for==='someone_else' ? ' (booked for them)' : '')],
     b.quoted_kobo && ['Priced', b.priced_through===b.departure ? naira(b.quoted_kobo)+' for the full stay' : naira(b.quoted_kobo)+' through '+dateLabel.format(new Date(b.priced_through))],
   ].filter(Boolean);
-  const cancel = !mayAct(b) ? '' : ['pending','confirmed'].includes(b.status) || (b.walk_in && b.status==='checked_in')
+  const cancel = ['pending','confirmed'].includes(b.status) || (b.walk_in && b.status==='checked_in')
     ? `<button type="button" class="outline small danger" data-booking-id="${esc(b.id)}" data-booking-action="cancel" data-paid="${b.paid_kobo ?? 0}">Cancel booking</button>` : '';
-  const noShow = !mayAct(b) ? '' : b.status==='confirmed' && b.arrival<=today ? `<button type="button" class="outline small" data-booking-id="${esc(b.id)}" data-booking-action="no-show">Guest didn’t come</button>`
+  const noShow = b.status==='confirmed' && b.arrival<=today ? `<button type="button" class="outline small" data-booking-id="${esc(b.id)}" data-booking-action="no-show">Guest didn’t come</button>`
     : b.no_show_at && b.departure>today ? `<button type="button" class="outline small" data-booking-id="${esc(b.id)}" data-booking-action="undo-no-show">Undo no-show</button>` : '';
   const block = user.role==='owner' && b.guest_name && !b.blocked?.sure ? `<a class="button outline small" href="/owner/blocked?${esc(new URLSearchParams(Object.entries({name:b.guest_name,phone:b.phone ?? b.whatsapp,email:b.email}).filter(([,value])=>value)))}">Block guest</a>` : '';
   const pay = balanceDue(b) && user.role==='owner' ? `<a class="button outline small" href="${esc(financeLink({customer:b.account,booking:b.id}))}">Record payment</a>` : '';
