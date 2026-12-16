@@ -70,27 +70,27 @@ export async function frontDesk(ctx) {
     if (!runsDesk(user)) fail('Owner or manager access required.',403);
     const day = today(), earliest = earliestArrival(day);
     if (get) {
+      const countedRooms = '(SELECT GROUP_CONCAT(DISTINCT COALESCE(counted_room,b.room)) FROM stay_transactions WHERE booking=b.id) AS counted_rooms';
       const held = all(`SELECT r.id,r.room,r.arrival,r.departure,r.status,COALESCE(i.guest_name,w.guest_name,h.guest_name) AS guest
         FROM calendar_reservations r LEFT JOIN booking_identity i ON i.booking=r.id LEFT JOIN walk_in_bookings w ON w.booking=r.id
         LEFT JOIN imported_booking_holds h ON h.id=r.id
         WHERE r.${occupying} AND r.departure>=? ORDER BY r.arrival`,earliest);
       const partnerRooms = operationalRooms();
-      const latest = all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,w.guest_name,w.phone,w.guest_count,w.note,w.created,
+      const latest = all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,w.guest_name,w.phone,w.guest_count,w.note,w.created,${countedRooms},
           a.email,COALESCE(s.name,s.email) AS recorded_by,n.number,q.total_kobo AS quoted_kobo,q.priced_through,
           COALESCE((SELECT SUM(CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
         FROM walk_in_bookings w JOIN bookings b ON b.id=w.booking JOIN accounts a ON a.id=b.account JOIN accounts s ON s.id=w.recorded_by
         LEFT JOIN booking_prices q ON q.booking=b.id LEFT JOIN booking_numbers n ON n.booking=b.id
         WHERE b.status IN ('confirmed','checked_in') OR b.departure>=? ORDER BY w.created DESC LIMIT 60`,shiftDate(day,-7));
       // Every other confirmed guest, so a manager can move them too.
-      const online = user.role==='owner' ? [] : all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,i.guest_name,i.guest_count,i.whatsapp,
+      const online = user.role==='owner' ? [] : all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,i.guest_name,i.guest_count,i.whatsapp,${countedRooms},
           a.email,n.number,q.total_kobo AS quoted_kobo,q.priced_through,
           COALESCE((SELECT SUM(CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
         FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN partner_listings p ON p.id=b.room
         LEFT JOIN booking_prices q ON q.booking=b.id LEFT JOIN booking_numbers n ON n.booking=b.id
         WHERE b.status IN ('confirmed','checked_in') AND b.departure>=? AND NOT EXISTS (SELECT 1 FROM walk_in_bookings WHERE booking=b.id) ORDER BY b.arrival`,day);
-      const asked = user.role==='owner' ? [] : all("SELECT booking,extra_kobo,total_kobo FROM booking_moves WHERE price_state='open' ORDER BY created");
-      const [holds,partners,walkIns,others,waiting] = await Promise.all([held,partnerRooms,latest,online,asked]);
-      const recent = [...walkIns.map(b=>({...b,walk_in:1})),...others].map(b=>({...b,waiting:waiting.filter(move=>move.booking===b.id)}));
+      const [holds,partners,walkIns,others] = await Promise.all([held,partnerRooms,latest,online]);
+      const recent = [...walkIns.map(b=>({...b,walk_in:1})),...others];
       const apartments = [...rooms,...partners].filter(room=>!room.retired);
       return json({today:day, earliest, recent:(await withNumbers(stmt,recent)).map(shownEmail), holds:apartments.flatMap(room=>{
         const ids = conflictingRooms(room);
@@ -173,8 +173,8 @@ export async function frontDesk(ctx) {
   // Moves a booking to other dates or another apartment, or changes its price.
   // `extra` answers "Did the guest pay extra?": no = the price and the money recorded stay as they are, yes = the extra is added to
   // the price and recorded as a payment, later = the price becomes `total` and the difference is left to pay.
-  // From a manager, money waits in booking_moves until the owner approves it. Money already paid stays under the old apartment
-  // until the owner says otherwise: `money` is the owner's answer (old or new) when the owner makes the move.
+  // `money` says which apartment the money already paid counts under, old or new. Whoever makes the move, owner or manager, answers
+  // and it counts at once: the owner asked for no approvals (16 Dec 2026).
   if (!get && path==='/api/booking-change') {
     if (!runsDesk(user)) fail('Owner or manager access required.',403);
     const booking = typeof data.id==='string' ? await stmt(`SELECT b.*,w.booking IS NOT NULL AS walk_in,COALESCE(i.guest_count,w.guest_count) AS guests
@@ -196,7 +196,7 @@ export async function frontDesk(ctx) {
     if (data.extra==='later' && !total) fail('Enter the new price for the stay.');
     const extra = answer==='yes' ? amountInKobo(String(data.extraPaid ?? '').trim()) : 0;
     if (extra && (!Object.hasOwn(paymentMethods,data.method ?? '') || data.method==='online')) fail('Choose how the guest paid.');
-    const transaction = crypto.randomUUID(), move = crypto.randomUUID(), isOwner = user.role==='owner';
+    const transaction = crypto.randomUUID(), move = crypto.randomUUID();
     const [before,counted] = await Promise.all([stmt('SELECT total_kobo FROM booking_prices WHERE booking=?',booking.id).first(),
       all('SELECT DISTINCT COALESCE(counted_room,?) AS room FROM stay_transactions WHERE booking=?',booking.room,booking.id)]);
     const moved = room.id!==booking.room || arrival!==booking.arrival || departure!==booking.departure;
@@ -206,9 +206,8 @@ export async function frontDesk(ctx) {
     const saved = 'FROM bookings WHERE id=? AND room=? AND arrival=? AND departure=?', values = [booking.id,room.id,arrival,departure];
     if (!moved && answer!=='later') fail('Change the dates or the apartment first.');
     const priced = total && total!==before?.total_kobo ? total : null;
-    const waits = !isOwner && Boolean(extra || priced);   // the owner approves it first
     const otherRoom = room.id!==booking.room, asksMoney = otherRoom && counted.some(entry=>entry.room!==room.id);
-    const moneyState = !asksMoney ? 'none' : isOwner && ['old','new'].includes(data.money) ? data.money : 'open';
+    const moneyState = !asksMoney ? 'none' : data.money==='new' ? 'new' : 'old';
     const now_ = now(), done = 'EXISTS (SELECT 1 FROM booking_moves WHERE id=?)';
     const [result] = await env.DB.batch([
       stmt(`UPDATE bookings SET room=?,arrival=?,departure=? WHERE id=? AND room=? AND arrival=? AND departure=? AND status=?
@@ -219,17 +218,17 @@ export async function frontDesk(ctx) {
       // Straight after the change and only if it happened. Everything about money below needs this row, so pressing Save twice never counts twice.
       stmt(`INSERT INTO booking_moves (id,booking,from_room,to_room,moved_by,created,extra_kobo,method,total_kobo,price_state,money_state)
         SELECT ?,id,?,?,?,?,?,?,?,?,? ${saved} AND changes()>0`,move,booking.room,room.id,user.id,now_,extra || null,extra ? data.method : '',priced,
-        waits ? 'open' : extra || priced ? 'approved' : 'none',moneyState,...values),
+        extra || priced ? 'approved' : 'none',moneyState,...values),
       ...(otherRoom ? [stmt(`UPDATE booking_moves SET money_state='replaced' WHERE booking=? AND id<>? AND money_state='open' AND ${done}`,booking.id,move,move),
         moneyState==='new' ? stmt(`UPDATE stay_transactions SET counted_room=NULL WHERE booking=? AND ${done}`,booking.id,move)
           : stmt(`UPDATE stay_transactions SET counted_room=? WHERE booking=? AND counted_room IS NULL AND ${done}`,booking.room,booking.id,move)] : []),
       ...(priced ? [stmt(`UPDATE booking_moves SET price_state='replaced' WHERE booking=? AND id<>? AND price_state='open' AND total_kobo IS NOT NULL AND ${done}`,booking.id,move,move)] : []),
-      ...(extra && !waits ? [stmt(`INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method)
+      ...(extra ? [stmt(`INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method)
           SELECT ?,booking,'payment',?,?,?,?,?,? FROM booking_moves WHERE id=?`,transaction,extra,day,'EXTRA-'+transaction.slice(0,8).toUpperCase(),user.id,now_,data.method,move),
         stmt(`UPDATE booking_prices SET total_kobo=total_kobo+?,priced_through=? WHERE booking=? AND ${done}`,extra,departure,booking.id,move)] : []),
       // The same price now covers the new dates.
-      ...(answer==='no' || waits ? [stmt(`UPDATE booking_prices SET priced_through=? WHERE booking=? AND ${done}`,departure,booking.id,move)] : []),
-      ...(total && !waits ? [stmt(`INSERT INTO booking_prices (booking,total_kobo,priced_through,discount_kobo) SELECT id,?,?,? ${saved}
+      ...(answer==='no' ? [stmt(`UPDATE booking_prices SET priced_through=? WHERE booking=? AND ${done}`,departure,booking.id,move)] : []),
+      ...(total ? [stmt(`INSERT INTO booking_prices (booking,total_kobo,priced_through,discount_kobo) SELECT id,?,?,? ${saved}
         ON CONFLICT(booking) DO UPDATE SET total_kobo=excluded.total_kobo,priced_through=excluded.priced_through,discount_kobo=excluded.discount_kobo`,
         total,departure,total===quote?.totalKobo ? quote.discountKobo : 0,...values)] : []),
       // The new dates and price replace an extension the guest has not paid for yet.
@@ -239,13 +238,14 @@ export async function frontDesk(ctx) {
     if (!result.meta.changes) fail(await clash(room,arrival,departure,booking.id),409);
     const said = [room.id!==booking.room && `moved from ${rooms.find(r=>r.id===booking.room)?.name ?? booking.room}`,
       (arrival!==booking.arrival || departure!==booking.departure) && `dates changed from ${booking.arrival} – ${booking.departure} to ${arrival} – ${departure}`,
-      priced && `price ${waits ? 'to become' : 'set to'} ${naira(priced)}`, extra && `guest paid ${naira(extra)} extra`, waits && 'waiting for the owner', answer==='no' && 'no extra payment'].filter(Boolean).join(', ');
+      priced && `price set to ${naira(priced)}`, extra && `guest paid ${naira(extra)} extra`, answer==='no' && 'no extra payment',
+      asksMoney && `money already paid counts under ${moneyState==='new' ? 'the new' : 'the earlier'} apartment`].filter(Boolean).join(', ');
     await recordBooking(stmt,user,said[0].toUpperCase()+said.slice(1),booking.id);
-    const receipts = extra && !waits ? await sendReceipts(transaction) : {receipt:null,whatsapp:null};
-    return json({emailed:data.notify==='yes' ? await bookingMail(booking.id,'changed') : null, extra:waits ? 0 : extra, waits, asksMoney:moneyState==='open', ...receipts});
+    const receipts = extra ? await sendReceipts(transaction) : {receipt:null,whatsapp:null};
+    return json({emailed:data.notify==='yes' ? await bookingMail(booking.id,'changed') : null, extra, ...receipts});
   }
 
-  // The owner's answers about a moved booking: approve the extra payment or new price, and choose where money already paid counts.
+  // Only for moves saved on 16 Dec 2026, when managers' answers still waited for the owner: approve the extra payment or new price, and choose where money already paid counts.
   if (!get && path==='/api/booking-move-answer') {
     if (user.role!=='owner') fail('Owner access required.',403);
     const answers = {price:['approve','decline'],money:['old','new']};

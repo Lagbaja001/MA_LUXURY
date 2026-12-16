@@ -152,54 +152,38 @@ test('moving a guest leaves the money alone unless they paid extra',async()=>{
   for (const id of [made.id,way.id]) await owner('booking-action',{id,action:'cancel'});
 });
 
-test('a manager moves any guest; the owner decides about the money',async()=>{
+test('a manager moves any guest and settles the money without the owner',async()=>{
   const kobo = id=>db.prepare("SELECT COALESCE(SUM(CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END),0) AS n FROM stay_transactions WHERE booking=?").get(id).n;
   const price = id=>db.prepare('SELECT total_kobo AS n FROM booking_prices WHERE booking=?').get(id).n;
   const roomMoney = id=>db.prepare('SELECT COALESCE(t.counted_room,b.room) AS room,SUM(t.amount_kobo) AS n FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE b.id=? GROUP BY 1 ORDER BY 1').all(id).map(row=>[row.room,row.n/100]);
-  const asked = async id=>(await owner('dashboard')).moves.filter(move=>move.booking===id);
-  const answer = (id,part,reply,who=owner)=>who('booking-move-answer',{id,part,answer:reply});
-  const online_ = await guest('bookings',online('derry',day(50),day(52)));
-  const due = price(online_.id);
-  await owner('stay-transaction',{booking:online_.id,kind:'payment',amount:String(due/100),reference:'MOVE-1',paidOn:today,method:'cash',completePayment:'yes'});
-  assert.ok((await manager('walk-in')).recent.some(b=>b.id===online_.id && !b.walk_in));
-  // The guest moves at once; no money changes until the owner answers.
-  const moved = await manager('booking-change',{id:online_.id,room:'westmont',departure:day(52),extra:'yes',extraPaid:'50000',method:'pos'});
-  assert.deepEqual([moved.code,moved.waits,moved.extra,moved.asksMoney],[200,true,0,true]);
+  const booked = await guest('bookings',online('derry',day(50),day(52)));
+  const id = booked.id, due = price(id), change = (who,data)=>who('booking-change',{id,departure:day(52),...data});
+  await owner('stay-transaction',{booking:id,kind:'payment',amount:String(due/100),reference:'MOVE-1',paidOn:today,method:'cash',completePayment:'yes'});
+  const listed = (await manager('walk-in')).recent.find(b=>b.id===id);
+  assert.deepEqual([listed.walk_in,listed.counted_rooms],[undefined,'derry']);
+  // Extra paid: recorded at once, under the new apartment. What was paid before stays where the manager says.
+  const moved = await change(manager,{room:'westmont',extra:'yes',extraPaid:'50000',method:'pos',money:'old'});
+  assert.deepEqual([moved.code,moved.extra],[200,5000000]);
   assert.equal(await taken('westmont',day(51)),true);
-  assert.deepEqual([kobo(online_.id),price(online_.id),roomMoney(online_.id)],[due,due,[['derry',due/100]]]);
-  const [question] = await asked(online_.id);
-  assert.deepEqual([question.extra_kobo,question.price_state,question.money_state,question.from_room,question.room],[5000000,'open','open','derry','westmont']);
-  assert.equal((await answer(question.id,'price','approve',manager)).code,403);
-  assert.equal((await answer(question.id,'price','old')).code,400);
-  const both = await Promise.all([answer(question.id,'price','approve'),answer(question.id,'price','approve')]);
-  assert.equal(both.filter(result=>result.code===200).length,1);
-  assert.deepEqual([kobo(online_.id),price(online_.id)],[due+5000000,due+5000000]);
-  assert.deepEqual(roomMoney(online_.id),[['derry',due/100],['westmont',50000]]);
-  const [left] = await asked(online_.id);
-  assert.deepEqual([left.counted_rooms,left.earlier_kobo],['derry',due]);   // only the money paid before the move
-  assert.equal((await answer(question.id,'money','new')).code,200);
-  assert.deepEqual(roomMoney(online_.id),[['westmont',due/100+50000]]);
-  assert.equal((await asked(online_.id)).length,0);
-  // A new price from a manager waits too, the latest replaces the one before, and declining changes nothing.
-  for (const total of ['900000','950000']) assert.equal((await manager('booking-change',{id:online_.id,departure:day(52),extra:'later',total})).waits,true);
-  const prices = await asked(online_.id);
-  assert.deepEqual(prices.map(move=>[move.total_kobo,move.money_state]),[[95000000,'none']]);
-  assert.equal((await answer(prices[0].id,'price','decline')).code,200);
-  assert.equal(price(online_.id),due+5000000);
-  // The owner is asked while moving, so nothing waits.
-  const own = await owner('booking-change',{id:online_.id,room:'streamwood',departure:day(52),extra:'no',money:'old'});
-  assert.deepEqual([own.code,own.asksMoney],[200,false]);
-  assert.deepEqual(roomMoney(online_.id),[['westmont',due/100+50000]]);
-  assert.equal((await owner('booking-change',{id:online_.id,room:'derry',departure:day(52),extra:'no',money:'new'})).code,200);
-  assert.deepEqual(roomMoney(online_.id),[['derry',due/100+50000]]);
-  // A plain move by a manager asks only where the money counts.
-  await manager('booking-change',{id:online_.id,room:'westmont',departure:day(52),extra:'no'});
-  const [last] = await asked(online_.id);
-  assert.deepEqual([last.price_state,last.money_state],['none','open']);
-  assert.equal((await answer(last.id,'money','old')).code,200);
-  assert.deepEqual(roomMoney(online_.id),[['derry',due/100+50000]]);
-  assert.equal((await manager('booking-action',{id:online_.id,action:'cancel'})).code,403);
-  await owner('booking-action',{id:online_.id,action:'cancel'});
+  assert.deepEqual([kobo(id),price(id),roomMoney(id)],[due+5000000,due+5000000,[['derry',due/100],['westmont',50000]]]);
+  // No extra, and all of it counts under the new apartment.
+  assert.equal((await change(manager,{room:'streamwood',extra:'no',money:'new'})).code,200);
+  assert.deepEqual([price(id),roomMoney(id)],[due+5000000,[['streamwood',due/100+50000]]]);
+  // A new price is used at once too, and no money moves.
+  assert.equal((await change(manager,{extra:'later',total:'950000'})).code,200);
+  assert.deepEqual([price(id),kobo(id)],[95000000,due+5000000]);
+  // The owner's own move works the same, and nothing is ever left waiting.
+  assert.equal((await change(owner,{room:'derry',extra:'no',money:'old'})).code,200);
+  assert.deepEqual(roomMoney(id),[['streamwood',due/100+50000]]);
+  assert.equal((await owner('dashboard')).moves.length,0);
+  // A move left waiting for the owner on the day approvals existed can still be answered, once.
+  db.prepare("INSERT INTO booking_moves (id,booking,from_room,to_room,moved_by,created,extra_kobo,method,price_state) SELECT 'left',id,room,room,account,?,1000000,'cash','open' FROM bookings WHERE id=?").run(new Date().toISOString(),id);
+  const answer = who=>who('booking-move-answer',{id:'left',part:'price',answer:'approve'});
+  assert.equal((await answer(manager)).code,403);
+  assert.deepEqual((await Promise.all([answer(owner),answer(owner)])).map(result=>result.code).sort(),[200,409]);
+  assert.equal(kobo(id),due+6000000);
+  assert.equal((await manager('booking-action',{id,action:'cancel'})).code,403);
+  await owner('booking-action',{id,action:'cancel'});
 });
 
 test('guests arriving tomorrow get one reminder, and a failed one is tried again',async()=>{
