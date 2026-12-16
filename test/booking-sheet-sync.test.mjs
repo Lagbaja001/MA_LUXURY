@@ -53,7 +53,7 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
     const sheet = workbook.addWorksheet('Booking Record');
     sheet.getCell('A1').value = 'MA Booking Management Sheet '+first.toLocaleString('en',{month:'long',timeZone:'UTC'})+' '+month.slice(0,4);
     const days = new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+1,0)).getUTCDate();
-    for (let day=1;day<=days;day++) sheet.getRow(2).getCell(day+3).value=day;
+    for (let day=1;day<=days;day++) sheet.getRow(2).getCell(day+3).value={formula:'COLUMN()-3',...(day%2 ? {result:day} : {})};
     sheet.getCell('C3').value = room.name;
     function cell(day,value,argb) {
       const entry = sheet.getRow(3).getCell(day+3);

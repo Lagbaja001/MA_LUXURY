@@ -114,7 +114,9 @@ function parseBookingMonth(sheet, theme, month, rooms, includeUndated) {
   const columns = new Map();
   sheet.getRow(heading+1).eachCell((cell,col)=>{
     if (col<4 || col>34 || cell.value===null) return;
-    const day = Number(cell.value);
+    const formula = cell.formula;
+    const value = formula ? cell.result ?? (/^COLUMN\(\)\s*-\s*3$/i.test(formula) ? col-3 : undefined) : cell.value;
+    const day = Number(value);
     if (!Number.isInteger(day) || day<1 || day>daysInMonth || columns.has(day)) {
       throw new Error(`Invalid or duplicate day in the ${monthName.toLowerCase()} heading at ${cell.address}.`);
     }
