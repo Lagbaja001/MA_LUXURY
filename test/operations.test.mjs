@@ -149,6 +149,11 @@ test('moving a guest leaves the money alone unless they paid extra',async()=>{
   assert.equal((await change({extra:'later',departure:day(43)})).code,400);
   assert.equal((await change({extra:'later',departure:day(44),total:'160000'})).code,200);
   assert.deepEqual([money(made.id).kobo,price(made.id).total],[12500000,16000000]);
+  const payment = {extra:'payment',departure:day(44),extraPaid:'10000',method:'cash',requestId:crypto.randomUUID()};
+  const results = await Promise.all([change(payment),change(payment)]);
+  assert.equal(results.filter(result=>result.alreadySaved).length,1);
+  assert.deepEqual([money(made.id).kobo,price(made.id).total],[13500000,16000000]);
+  assert.equal((await change({...payment,requestId:crypto.randomUUID(),extraPaid:'25001'})).code,409);
   for (const id of [made.id,way.id]) await owner('booking-action',{id,action:'cancel'});
 });
 

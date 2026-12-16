@@ -8,6 +8,7 @@ import parsePhoneNumber from 'libphonenumber-js/min';
 import { openMoves, canRunDesk, frontDesk, hasEmail, record, recordBooking, shownEmail, together } from './front-desk.mjs';
 import { findBlocked, flagBlocked, operations, withPrices } from './operations.mjs';
 import { historyNights, recordedStays, recordsFrom, saveHistory, upcomingNights } from './booking-history.mjs';
+import { externalGuestKey, movedNight } from './google-booking-sheet.mjs';
 import { bookingNumber, checkJoinable, failNotYours, keptMoney, memberKobo, memberRoutes, membership, membershipRules, numberInsert, pointsFor, saveProfile, stayByNumber, withNumbers } from './membership.mjs';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, {status, headers: {'Cache-Control':'no-store', ...headers}});
@@ -259,6 +260,18 @@ async function importBookings(request, env, stmt, all, url, user) {
   let parsed, onRecord;
   try { ({parsed,onRecord} = await readBookingWorkbook(bytes,month,rooms,current)); }
   catch (error) { fail(error.message); }
+  const moves = await all('SELECT from_room,guest_key,arrival,departure FROM external_booking_moves WHERE departure>?',current);
+  parsed.bookings = parsed.bookings.flatMap(stay=>{
+    const segments = [];
+    for (let night=stay.arrival; night<stay.departure; night=dateShift(night,1)) {
+      if (night>=current && movedNight(moves,stay.room,night,stay.guest)) continue;
+      const departure = dateShift(night,1);
+      const last = segments.at(-1);
+      if (last?.departure===night) last.departure = departure;
+      else segments.push({...stay,arrival:night,departure});
+    }
+    return segments;
+  });
   const relevant = parsed.bookings.filter(stay=>stay.departure>current);
   const first = relevant.reduce((first,stay)=>stay.arrival < first ? stay.arrival : first,current);
   const last = relevant.reduce((last,stay)=>stay.departure > last ? stay.departure : last,current);
@@ -309,8 +322,10 @@ async function importBookings(request, env, stmt, all, url, user) {
         SELECT CASE WHEN NOT EXISTS (
           SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(related)}) AND ${occupying}
           AND arrival<? AND (departure>? OR (departure=? AND status<>'blocked'))
-        ) THEN ? END,?,?,?,?,?`,
-        ...related,stay.departure,arrival,arrival,'import-'+crypto.randomUUID(),stay.room,stay.arrival,stay.departure,stay.guest,importedAt);
+        ) AND NOT EXISTS (SELECT 1 FROM external_booking_moves WHERE from_room=? AND guest_key=? AND arrival<? AND departure>?)
+        THEN ? END,?,?,?,?,?`,
+        ...related,stay.departure,arrival,arrival,stay.room,externalGuestKey(stay.guest),stay.departure,arrival,
+        'import-'+crypto.randomUUID(),stay.room,stay.arrival,stay.departure,stay.guest,importedAt);
     }),...(history.length ? [saveHistory(stmt,history)] : [])]);
   } catch (error) {
     if (String(error.message).includes('imported_booking_holds.id')) fail('Availability changed while publishing. Preview again.',409);
@@ -422,7 +437,8 @@ async function buildSheetPreview(settings, sheet, account, fileId, monthYear, al
     FROM calendar_reservations r LEFT JOIN imported_booking_holds i ON i.id=r.id LEFT JOIN walk_in_bookings w ON w.booking=r.id
     WHERE r.${occupying} AND r.departure>=? AND r.arrival<? ORDER BY r.room,r.arrival,r.id`,current,end);
   const roomsById = new Map(rooms.map(room=>[room.id,room]));
-  const plan = sheet.planSheetUpdates(months,reservations,current,id=>conflictingRooms(roomsById.get(id)));
+  const moves = await all('SELECT from_room,guest_key,arrival,departure FROM external_booking_moves WHERE departure>?',current);
+  const plan = sheet.planSheetUpdates(months,reservations,current,id=>conflictingRooms(roomsById.get(id)),moves);
   plan.history = historyNights(onRecord,await recordedStays(all,current),current,id=>conflictingRooms(roomsById.get(id)));
   return {plan,months,previewData:{revision:settings.revision,fileId,monthYear,current,months,plan}};
 }
@@ -2034,6 +2050,49 @@ async function api(request, env, url) {
       env.IDENTITY_BUCKET.delete(identityPath(guestIdentity(id,person)))));
     await stmt('UPDATE booking_identity SET removed_at=? WHERE booking=? AND removed_at IS NULL',new Date().toISOString(),id).run();
     return json({});
+  }
+  if (path === '/api/external-reservations') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    if (get) return json({holds:await all(`SELECT room,arrival,departure,guest_name FROM imported_booking_holds
+      WHERE departure>? ORDER BY room,guest_name,arrival`,today())});
+    const guest = requiredText(data.guest,'Guest name',120), guestKey = externalGuestKey(guest);
+    const {arrival,departure} = data;
+    dates(arrival,departure);
+    if (departure<=today()) fail('Choose a stay that has not ended.');
+    const [from,to] = await Promise.all([operationalRoom(stmt,data.from),operationalRoom(stmt,data.room)]);
+    if (from.id===to.id || to.retired || to.unlisted) fail('Choose a different apartment that is available to book.');
+    const sourceHolds = await all(`SELECT id,arrival,departure,guest_name FROM imported_booking_holds
+      WHERE room=? AND arrival<? AND departure>?`,from.id,departure,arrival);
+    const matches = sourceHolds.filter(row=>externalGuestKey(row.guest_name)===guestKey);
+    if (matches.some(row=>row.arrival<arrival || row.departure>departure)) fail('Move the full stay shown in Reservations.');
+    if (!matches.length && data.external!==true) fail('That calendar reservation is no longer here. Refresh and try again.',409);
+    const ids = JSON.stringify(matches.map(row=>row.id));
+    const related = conflictingRooms(to), id = 'desk-'+crypto.randomUUID();
+    const time = new Date().toISOString();
+    const saved = 'EXISTS (SELECT 1 FROM external_booking_moves WHERE id=?)';
+    const [result] = await env.DB.batch([
+      stmt(`INSERT INTO external_booking_moves (id,from_room,guest_key,arrival,departure,moved_by)
+        SELECT ?,?,?,?,?,? WHERE
+        (SELECT COUNT(*) FROM imported_booking_holds WHERE id IN (SELECT value FROM json_each(?)) AND room=?)=?
+        AND NOT EXISTS (SELECT 1 FROM imported_booking_holds WHERE room=? AND arrival<? AND departure>?
+          AND id NOT IN (SELECT value FROM json_each(?)))
+        AND NOT EXISTS (SELECT 1 FROM external_booking_moves WHERE from_room=? AND guest_key=? AND arrival<? AND departure>?)
+        AND NOT EXISTS (SELECT 1 FROM bookings b LEFT JOIN booking_identity i ON i.booking=b.id
+          LEFT JOIN walk_in_bookings w ON w.booking=b.id WHERE b.room=? AND b.arrival<? AND b.departure>?
+          AND b.status IN ('pending','confirmed','checked_in') AND UPPER(TRIM(COALESCE(i.guest_name,w.guest_name)))=?)
+        AND NOT EXISTS (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(related)}) AND ${occupying}
+          AND id NOT IN (SELECT value FROM json_each(?)) AND arrival<=?
+          AND (departure>? OR (departure=? AND status<>'blocked')))`,
+        id,from.id,guestKey,arrival,departure,user.id,ids,from.id,matches.length,
+        from.id,departure,arrival,JSON.stringify(sourceHolds.map(row=>row.id)),from.id,guestKey,departure,arrival,
+        from.id,departure,arrival,guestKey,...related,ids,departure,arrival,arrival),
+      stmt(`DELETE FROM imported_booking_holds WHERE id IN (SELECT value FROM json_each(?)) AND ${saved}`,ids,id),
+      stmt(`INSERT INTO imported_booking_holds (id,room,arrival,departure,guest_name,imported_at)
+        SELECT ?,?,?,?,?,? WHERE ${saved}`,id,to.id,arrival,departure,guest,time,id),
+      stmt(`UPDATE booking_sheet_sync SET revision=? WHERE id=1 AND ${saved}`,crypto.randomUUID(),id)
+    ]);
+    if (!result.meta.changes) fail('The apartment is unavailable, or this reservation already exists or was moved. Refresh and check the Reservations list.',409);
+    return json({room:to.id,arrival,departure,guest});
   }
   if (get && path === '/api/dashboard') {
     const reminders = user.role==='guest' ? null : sendReminders(env,stmt,5);

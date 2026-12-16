@@ -132,7 +132,8 @@ function parseBookingMonth(sheet, theme, month, rooms, includeUndated) {
     const label = normalize(stringValue(row.getCell(3).value));
     if (!label) continue;
     const room = byName.get(label);
-    if (!room || seen.has(room.id)) throw new Error(`Check the apartment name on row ${index}. Each apartment should appear once in the selected month.`);
+    if (!room) throw new Error(`The apartment name in C${index} is unrecognised: “${label.slice(0,80)}”. Use its name from the apartments list.`);
+    if (seen.has(room.id)) throw new Error(`${room.name} appears more than once in the ${monthName.toLowerCase()} section. Check C${index}.`);
     seen.add(room.id);
     let stay = null;
     for (const day of days) {

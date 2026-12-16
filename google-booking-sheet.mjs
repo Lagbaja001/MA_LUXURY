@@ -7,6 +7,9 @@ const providerPath = /^projects\/\d+\/locations\/global\/workloadIdentityPools\/
 const normalName = name => String(name ?? '').trim().replace(/\s+/g,' ').toUpperCase();
 const slotKey = (room,night) => room+'|'+night;
 const linkedHold = row => row.id.startsWith('sheet-');
+export const externalGuestKey = normalName;
+export const movedNight = (moves, room, night, guest) =>
+  moves.some(move=>move.from_room===room && move.guest_key===normalName(guest) && move.arrival<=night && move.departure>night);
 
 export function sheetServiceAccount(env, request) {
   const {BOOKING_SHEET_WIF_PROVIDER:provider, BOOKING_SHEET_VIEWER_EMAIL:email} = env;
@@ -90,7 +93,7 @@ export async function googleBookingMonths(id, account, year, current, rooms) {
   return readLinkedBookingWorkbook(bytes,year,current,rooms);
 }
 
-export function planSheetUpdates(months, reservations, current, relatedRooms) {
+export function planSheetUpdates(months, reservations, current, relatedRooms, moves=[]) {
   const coverage = new Set();
   const desired = new Map();
   const byRoom = new Map();
@@ -116,6 +119,7 @@ export function planSheetUpdates(months, reservations, current, relatedRooms) {
     for (const stay of month.bookings) {
       const related = relatedRooms(stay.room);
       for (let night = stay.arrival < current ? current : stay.arrival; night<stay.departure; night = shiftDate(night,1)) {
+        if (movedNight(moves,stay.room,night,stay.guest)) continue;
         // Already on the calendar: added by hand, or typed in at the front desk as a walk-in.
         const sameManualHold = row => row.room===stay.room && (row.status==='blocked' || row.walk_in) &&
           row.departure>night && !linkedHold(row) && normalName(row.guest_name)===normalName(stay.guest);

@@ -126,4 +126,17 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
   await read(endpoint,{action:'pause'});
   assert.equal((await read(cron,undefined,cronHeaders)).status,'paused');
   assert.equal((await read(availability)).blocked.length,2);
+  const external = '/api/external-reservations';
+  const change = {guest:'Fixture Guest A',from:room.id,room:'derry-max',arrival:next(5),departure:next(6)};
+  const reopen = await read(endpoint,{action:'preview',link});
+  await read(endpoint,{action:'connect',link,previewToken:reopen.previewToken});
+  assert.equal((await read(external,change)).room,'derry-max');
+  assert.equal((await send(external,{...change,external:true})).status,409);
+  assert.deepEqual((await read(cron,undefined,cronHeaders)).added,0);
+  assert.deepEqual((await read(availability)).blocked,[{arrival:next(8),departure:next(10)}]);
+  assert.deepEqual((await read('/api/availability?room=derry-max')).blocked,[{arrival:next(5),departure:next(6)}]);
+  const absent = {...change,guest:'External Guest',arrival:next(10),departure:next(11),room:'countryside-max'};
+  assert.equal((await send(external,absent)).status,409);
+  assert.equal((await read(external,{...absent,external:true})).room,'countryside-max');
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM stay_transactions').get().n,0);
 });

@@ -1916,25 +1916,25 @@ function ownerMore(b) {
   return `${b.blocked ? `<p class="blocked-note">${icon.ban}<span><strong>${b.blocked.sure ? 'This guest is blocked' : 'A blocked guest has this name'}</strong> ${esc(b.blocked.reason)}</span></p>` : ''}<dl class="row-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
     ${notes}${identityControls(b)}${bookingChange(b)}${pay || noShow || block || cancel ? `<div class="row-danger">${pay}${noShow}${cancel}${block}</div>` : ''}`;
 }
-function bookingRow(b, groups='') {
+function bookingRow(b, groups='', directory=false) {
   const name = b.roomName ?? roomName(b.room);
   const block = b.status==='blocked';
   const more = ownerMore(b);
   const search = [name,b.email,b.guest_name,bookingReference(b),oldReference(b.id),b.reason,b.phone,b.walk_in && 'walk-in'].filter(Boolean).join(' ').toLowerCase();
   return `<li class="row" data-groups="${groups}" data-search="${esc(search)}">
-    <div class="row-main"><strong>${esc(name)}${b.walk_in ? ' <span class="tag">Walk-in</span>' : ''}${b.blocked ? ` <span class="tag tag-warn">${b.blocked.sure ? 'Blocked guest' : 'Check name'}</span>` : ''}</strong><span class="row-sub">${block ? esc(b.reason) : esc(b.guest_name ?? b.email)}</span>${b.number ? `<span class="row-number">Booking number <b class="booking-number">${esc(b.number)}</b></span>` : ''}</div>
+    <div class="row-main"><strong>${esc(directory ? b.guest_name ?? name : name)}${b.walk_in ? ' <span class="tag">Walk-in</span>' : ''}${b.blocked ? ` <span class="tag tag-warn">${b.blocked.sure ? 'Blocked guest' : 'Check name'}</span>` : ''}</strong><span class="row-sub">${esc(directory ? b.guest_name ? name : '' : block ? b.reason : b.guest_name ?? b.email)}</span>${directory && b.email ? `<span class="row-sub">${emailHtml(b.email)}</span>` : ''}${b.number ? `<span class="row-number">Booking number <b class="booking-number">${esc(b.number)}</b></span>` : ''}</div>
     <div class="row-dates"><span>${stayRange(b)}</span><small>${nightLabel(nightsBetween(b.arrival,b.departure))}${b.guest_count?' · '+guestLabel(b.guest_count):''}</small></div>
-    <div class="row-amount">${b.quoted_kobo ? `<span>${esc(naira(b.quoted_kobo))}</span><small>${balanceDue(b) ? esc(naira(balanceDue(b)))+' to pay' : b.priced_through===b.departure?'Stay total':'Partly priced'}</small>` : (block ? '' : '<small>No quote</small>')}</div>
+    <div class="row-amount">${b.quoted_kobo ? `<span>${esc(naira(b.quoted_kobo))}</span><small>${balanceDue(b) ? esc(naira(balanceDue(b)))+' to pay' : b.priced_through===b.departure?'Stay total':'Partly priced'}</small>` : (block ? '' : '<small>No quote</small>')}${directory ? `<small>${esc(naira(b.paid_kobo ?? 0))} recorded</small>` : ''}</div>
     <div class="row-status"><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span>${b.status==='pending' && b.hold_until ? `<small>Held until ${esc(holdLabel(b.hold_until))}</small>` : ''}</div>
-    <div class="row-actions">${ownerPrimary(b)}${more ? `<button type="button" class="icon-button row-toggle" aria-expanded="false" aria-label="Details for ${esc(name)}, ${esc(stayRange(b))}">${icon.down}</button>` : ''}</div>
+    <div class="row-actions">${ownerPrimary(b)}${more ? `<button type="button" class="${directory ? 'button outline small' : 'icon-button'} row-toggle" aria-expanded="false" aria-label="${directory ? 'Manage' : 'Details for'} ${esc(name)}, ${esc(stayRange(b))}">${directory ? 'Manage' : icon.down}</button>` : ''}</div>
     ${more ? `<div class="row-more" hidden>${more}</div>` : ''}
   </li>`;
 }
 const rowsHead = cols => `<div class="rows-head" aria-hidden="true">${cols.map(c=>`<span>${c}</span>`).join('')}</div>`;
-function bookingRows(list, empty, groupsFor, head=['Apartment and guest','Dates','Amount','Status','']) {
+function bookingRows(list, empty, groupsFor, head=['Apartment and guest','Dates','Amount','Status',''], directory=false) {
   if (!list.length) return emptyState(empty);
   return `<div class="rows-wrap">${rowsHead(head)}
-    <ul class="rows">${list.map(b=>bookingRow(b,groupsFor?.(b) ?? '')).join('')}</ul></div>`;
+    <ul class="rows">${list.map(b=>bookingRow(b,groupsFor?.(b) ?? '',directory)).join('')}</ul></div>`;
 }
 function wireBookingActions(root, refresh) {
   wireBookingChanges(root,refresh);
@@ -1946,6 +1946,10 @@ function wireBookingActions(root, refresh) {
       const open = toggle.getAttribute('aria-expanded')!=='true';
       toggle.setAttribute('aria-expanded',String(open));
       panel.hidden = !open;
+      if (open && toggle.classList.contains('button')) {
+        const editor = panel.querySelector('.walk-in-change');
+        if (editor) editor.open = true;
+      }
       return;
     }
     const identity = event.target.closest('[data-identity-action]');
@@ -2433,16 +2437,16 @@ function bookingChange(b) {
       <div class="fields"><label>Check-in<input name="arrival" type="date" required value="${esc(b.arrival)}" min="${b.walk_in ? addDays(today,-14) : b.arrival<today ? b.arrival : today}" ${here?'disabled':''}></label>
         <label>Checkout<input name="departure" type="date" required value="${esc(b.departure)}" min="${addDays(b.arrival,1)>today ? addDays(b.arrival,1) : today}"></label></div>
       <p class="change-hint muted" aria-live="polite"></p>
-      <div class="desk-field"><span class="desk-label" id="extra-${esc(b.id)}">Did the guest pay extra?</span>${choice('extra',[['no','No'],['yes','Yes'],['later','Not yet']],'',`aria-labelledby="extra-${esc(b.id)}"`)}</div>
+      <div class="desk-field"><span class="desk-label" id="extra-${esc(b.id)}">Price and payment</span>${choice('extra',[['no','Keep as is'],...(balanceDue(b) ? [['payment','Record payment']] : []),['yes','Add paid extra'],['later','Change total']],'no',`aria-labelledby="extra-${esc(b.id)}"`)}</div>
       <p class="muted change-answer" data-answer="no" hidden>${b.quoted_kobo ? `The price stays ${esc(naira(b.quoted_kobo))}. ` : ''}Nothing changes in Finances.</p>
-      <fieldset class="change-answer" data-answer="yes" hidden disabled><div class="fields"><label>Extra paid (₦)<input name="extraPaid" data-amount inputmode="decimal" required></label>
+      <fieldset class="change-answer" data-answer="yes payment" hidden disabled><div class="fields"><label>Amount paid (₦)<input name="extraPaid" data-amount inputmode="decimal" required></label>
         <label>Paid by<select name="method"><option value="bank_transfer">Bank transfer</option><option value="pos">POS</option><option value="card">Card</option><option value="cash">Cash</option></select></label></div>
         <p class="muted">This is added to Finances as a payment today${b.email ? ', and the guest gets a receipt' : ''}.</p></fieldset>
       <fieldset class="change-answer" data-answer="later" hidden disabled><label>New price for the whole stay (₦)<input name="total" data-amount inputmode="decimal" required value="${b.quoted_kobo ? amountText(b.quoted_kobo) : ''}"></label>
         <p class="muted">Anything not paid yet shows as left to pay.</p></fieldset>
       ${b.paid_kobo>0 ? `<fieldset data-money hidden disabled><div class="desk-field"><span class="desk-label" id="money-${esc(b.id)}">Which apartment should the ${esc(naira(b.paid_kobo))} already paid count under?</span>
         ${choice('money',[['old',esc(countedNames(counted))],['new','']],'',`aria-labelledby="money-${esc(b.id)}"`)}</div></fieldset>` : ''}
-      ${b.email ? '<label class="payment-checkbox"><input type="checkbox" name="notify" value="yes" checked><span>Email the new details to the guest</span></label>' : ''}
+      ${b.email ? '<label class="payment-checkbox"><input type="checkbox" name="notify" value="yes"><span>Email the new details to the guest</span></label>' : ''}
       <button class="small">Save changes</button>${note}</form></details>`;
 }
 function wireBookingChanges(root, refresh) {
@@ -2460,7 +2464,7 @@ function wireBookingChanges(root, refresh) {
       later && koboIn(form.elements.total.value)!==price ? ` <button type="button" class="text-button" data-use-price="${price}">Use this price</button>` : ''}`;
   };
   const answer = form => {
-    for (const part of form.querySelectorAll('[data-answer]')) part.hidden = part.disabled = part.dataset.answer!==form.elements.extra.value;
+    for (const part of form.querySelectorAll('[data-answer]')) part.hidden = part.disabled = !part.dataset.answer.split(' ').includes(form.elements.extra.value);
     const money = form.querySelector('[data-money]');
     if (money) {
       const room = form.elements.room.value;
@@ -2498,7 +2502,8 @@ function wireBookingChanges(root, refresh) {
     button.disabled = true;
     notice.textContent = '';
     try {
-      const {emailed,extra,receipt,whatsapp} = await api('booking-change',{id:form.dataset.change,room:form.elements.room.value,arrival:form.elements.arrival.value,departure:form.elements.departure.value,
+      form.dataset.requestId ??= crypto.randomUUID();
+      const {emailed,extra,receipt,whatsapp} = await api('booking-change',{id:form.dataset.change,requestId:form.dataset.requestId,room:form.elements.room.value,arrival:form.elements.arrival.value,departure:form.elements.departure.value,
         extra:form.elements.extra.value,total:plainAmount(form.elements.total.value),extraPaid:plainAmount(form.elements.extraPaid.value),method:form.elements.method.value,money:form.elements.money?.value,notify:form.elements.notify?.checked ? 'yes' : 'no'});
       await refresh(`Booking changed.${extra ? ` ${naira(extra)} added to Finances.` : ''}${receipt ? ` Receipt emailed to ${receipt}.` : ''}${whatsapp ? ` Receipt sent on WhatsApp to +${whatsapp}.` : ''}${emailed ? ` ${emailed} has been emailed.` : ''}`);
     } catch (error) { notice.setAttribute('data-error',''); notice.textContent = error.message; button.disabled = false; }
@@ -3172,8 +3177,39 @@ function wireWorkbookImport() {
   });
 }
 
+function externalReservationsPanel(holds) {
+  const stays = [];
+  for (const hold of holds) {
+    const last = stays.at(-1);
+    if (last?.room===hold.room && last.guest_name===hold.guest_name && last.departure===hold.arrival) last.departure = hold.departure;
+    else stays.push({...hold});
+  }
+  const options = `<option value="">Choose apartment</option>${rooms.filter(room=>!room.unlisted && !room.retired).map(room=>
+    `<option value="${esc(room.id)}">${esc(room.name)}</option>`).join('')}`;
+  return `<section class="panel" id="external-reservations">${panelHead('Calendar reservations')}
+    <p class="muted">Reservations from the sheet or desk calendar. Guest emails and payments are only available for bookings with a guest account.</p>
+    ${stays.length ? `<ul class="list">${stays.map(stay=>`<li><details class="walk-in-change">
+      <summary>${esc(stay.guest_name)} · ${esc(roomName(stay.room))} · ${esc(stayRange(stay))}</summary>
+      <form class="form" data-calendar-move>
+        <input type="hidden" name="guest" value="${esc(stay.guest_name)}"><input type="hidden" name="from" value="${esc(stay.room)}">
+        <input type="hidden" name="arrival" value="${esc(stay.arrival)}"><input type="hidden" name="departure" value="${esc(stay.departure)}">
+        <label>Move to<select name="room" required>${options}</select></label>
+        <button class="small">Move reservation</button>${note}
+      </form></details></li>`).join('')}</ul>` : ''}
+    <details class="walk-in-change"><summary class="button outline small">Move a reservation from the workbook</summary>
+      <p class="muted">Use this for a reservation missing from the site. Enter the original guest name and dates from the workbook.</p>
+      <form class="form" data-calendar-move data-external>
+        <label>Guest name<input name="guest" required maxlength="120"></label>
+        <div class="fields"><label>Original apartment<select name="from" required>${options}</select></label>
+        <label>Move to<select name="room" required>${options}</select></label></div>
+        <div class="fields"><label>Check-in<input name="arrival" type="date" required></label>
+        <label>Checkout<input name="departure" type="date" required></label></div>
+        <button class="small">Move reservation</button>${note}
+      </form></details></section>`;
+}
+
 async function ownerBookings(feedback='') {
-  const [data,sheetSettings] = await Promise.all([loadOwnerBookings(),api('booking-sheet-sync').catch(()=>null)]);
+  const [data,sheetSettings,external] = await Promise.all([loadOwnerBookings(),api('booking-sheet-sync').catch(()=>null),api('external-reservations')]);
   const tabs = [['all','All'],['walk-in','Walk-ins'],['pending','Awaiting payment'],['upcoming','Upcoming'],['in-house','In house'],['past','Checked out'],['cancelled','Cancelled']];
   const groupOf = b => ({pending:'pending',confirmed:'upcoming',checked_in:'in-house',checked_out:'past',cancelled:'cancelled'})[b.status];
   const counts = {all:data.stays.length};
@@ -3181,8 +3217,6 @@ async function ownerBookings(feedback='') {
   counts['walk-in'] = data.stays.filter(b=>b.walk_in).length;
   const tests = data.stays.filter(b => b.room==='test-apartment');
   main.innerHTML = ownerShell('Reservations',`
-    ${bookingSheetPanel(sheetSettings)}
-    ${workbookImportPanel()}
     ${data.marketplaceBookings?.length ? `<section class="panel">
       ${panelHead('Make It Sell reservations','<a class="back" href="https://www.makeitsell.ng/vendor/stays">Manage on Make It Sell</a>')}
       <ul class="list">${data.marketplaceBookings.map(row=>`<li><div><strong>${esc(roomName(row.room))}</strong>
@@ -3192,9 +3226,24 @@ async function ownerBookings(feedback='') {
       <button type="button" class="outline small" id="clear-tests">Clear test records</button></section>` : ''}
     <section class="panel filtered-panel">
       <div class="toolbar">${filterTabs(tabs,counts)}${searchBox('Guest, email or booking number',params.get('q') ?? '')}</div>
-      ${bookingRows(data.stays,'No reservations yet. New bookings appear here.',b=>'all '+groupOf(b)+(b.walk_in ? ' walk-in' : ''))}
+      ${bookingRows(data.stays,'No reservations yet. New bookings appear here.',b=>'all '+groupOf(b)+(b.walk_in ? ' walk-in' : ''),['Guest and apartment','Dates','Amount','Status',''],true)}
       <p class="filter-empty" id="bookings-empty" hidden>No reservations match.</p>
-    </section>`,{detail:plural(data.stays.length,'reservation'),actions:newBookingButton()});
+    </section>
+    ${externalReservationsPanel(external.holds)}
+    ${bookingSheetPanel(sheetSettings)}
+    ${workbookImportPanel()}`,{detail:plural(data.stays.length,'reservation'),actions:newBookingButton()});
+  for (const form of document.querySelectorAll('[data-calendar-move]')) {
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const button = form.querySelector('button'), notice = form.querySelector('.notice');
+      button.disabled = true;
+      notice.textContent = '';
+      try {
+        const moved = await api('external-reservations',{...Object.fromEntries(new FormData(form)),external:form.hasAttribute('data-external')});
+        await ownerBookings(`${moved.guest} moved to ${roomName(moved.room)}.`);
+      } catch (error) { notice.setAttribute('data-error',''); notice.textContent = error.message; button.disabled = false; }
+    });
+  }
   wireLogout();
   wireFilter(main.querySelector('.filtered-panel'),params.get('view') ?? 'all','bookings-empty');
   wireBookingSheet();
