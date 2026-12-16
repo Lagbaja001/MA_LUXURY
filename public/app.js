@@ -1886,7 +1886,10 @@ async function loadOwnerBookings() {
   const all = data.bookings.map(booking=>({...booking,additionalGuests:guests.get(booking.id) ?? [],notes:data.notes.filter(entry=>entry.booking===booking.id)}));
   return {...data, all, stays:all.filter(b=>b.status!=='blocked'), blocks:all.filter(b=>b.status==='blocked')};
 }
+// Managers move any guest, but check in, cancel and mark no-shows on walk-ins only.
+const mayAct = b => user.role==='owner' || Boolean(b.walk_in);
 function ownerPrimary(b) {
+  if (!mayAct(b)) return '';
   const small = 'small';
   if (b.status==='pending' && b.departure>today) return `<a class="button ${small}" href="${esc(financeLink({customer:b.account,booking:b.id}))}">Record payment</a>`;
   if (b.status==='confirmed' && b.arrival<=today && b.departure>today) return `<button type="button" class="${small}" data-booking-id="${esc(b.id)}" data-booking-action="check-in">Check in</button>`;
@@ -1904,11 +1907,12 @@ function ownerMore(b) {
     ['Paid', naira(b.paid_kobo ?? 0)],
     b.walk_in && b.note && ['Note', b.note],
     b.guest_name && !b.walk_in && ['Staying guest', b.guest_name+(b.booked_for==='someone_else' ? ' (booked for them)' : '')],
-    b.quoted_kobo && ['Priced', b.priced_through===b.departure ? naira(b.quoted_kobo)+' for the full stay' : naira(b.quoted_kobo)+' through '+dateLabel.format(new Date(b.priced_through))]
+    b.quoted_kobo && ['Priced', b.priced_through===b.departure ? naira(b.quoted_kobo)+' for the full stay' : naira(b.quoted_kobo)+' through '+dateLabel.format(new Date(b.priced_through))],
+    b.waiting?.length && ['Waiting for the owner', b.waiting.map(move=>move.extra_kobo ? `${naira(move.extra_kobo)} extra` : `New price ${naira(move.total_kobo)}`).join(', ')]
   ].filter(Boolean);
-  const cancel = ['pending','confirmed'].includes(b.status) || (b.walk_in && b.status==='checked_in')
+  const cancel = !mayAct(b) ? '' : ['pending','confirmed'].includes(b.status) || (b.walk_in && b.status==='checked_in')
     ? `<button type="button" class="outline small danger" data-booking-id="${esc(b.id)}" data-booking-action="cancel" data-paid="${b.paid_kobo ?? 0}">Cancel booking</button>` : '';
-  const noShow = b.status==='confirmed' && b.arrival<=today ? `<button type="button" class="outline small" data-booking-id="${esc(b.id)}" data-booking-action="no-show">Guest didn’t come</button>`
+  const noShow = !mayAct(b) ? '' : b.status==='confirmed' && b.arrival<=today ? `<button type="button" class="outline small" data-booking-id="${esc(b.id)}" data-booking-action="no-show">Guest didn’t come</button>`
     : b.no_show_at && b.departure>today ? `<button type="button" class="outline small" data-booking-id="${esc(b.id)}" data-booking-action="undo-no-show">Undo no-show</button>` : '';
   const block = user.role==='owner' && b.guest_name && !b.blocked?.sure ? `<a class="button outline small" href="/owner/blocked?${esc(new URLSearchParams(Object.entries({name:b.guest_name,phone:b.phone ?? b.whatsapp,email:b.email}).filter(([,value])=>value)))}">Block guest</a>` : '';
   const pay = balanceDue(b) && user.role==='owner' ? `<a class="button outline small" href="${esc(financeLink({customer:b.account,booking:b.id}))}">Record payment</a>` : '';
@@ -2046,6 +2050,33 @@ function occupancyChart(all, roomList, days=14) {
 }
 const tapeLegend = `<div class="legend"><span data-status="confirmed">Confirmed</span><span data-status="pending">Awaiting payment</span><span data-status="blocked">Repair</span></div>`;
 
+// Questions about money after a booking was moved: the extra payment or new price a manager entered, and where money already paid counts.
+function movedPanel(moves) {
+  if (!moves.length) return '';
+  const ask = (move,part,text,answers) => `<div class="move-ask" data-move="${esc(move.id)}" data-part="${part}"><p>${text}</p>
+    <div>${answers.map(([answer,label,kind])=>`<button type="button" class="${kind} small" data-answer-move="${answer}">${esc(label)}</button>`).join('')}</div></div>`;
+  return `<section class="panel" id="moved">${panelHead('Moved bookings',`<span class="panel-count">${moves.length}</span>`)}
+    <ul class="list">${moves.map(move=>`<li><strong>${esc(move.guest)}</strong>
+      <p>${move.from_room===move.to_room ? `${esc(roomName(move.room))}, booking changed` : `Moved from ${esc(roomName(move.from_room))} to ${esc(roomName(move.to_room))}`} by ${esc(move.moved_by)}. ${stayRange(move)}</p>
+      ${move.price_state!=='open' ? '' : move.extra_kobo
+        ? ask(move,'price',`Guest paid <strong>${esc(naira(move.extra_kobo))}</strong> extra by ${esc((paymentMethodLabels[move.method] ?? '').replace(/^[BC]/,c=>c.toLowerCase()))}. Add it to Finances?`,[['approve','Approve',''],['decline','Decline','outline']])
+        : ask(move,'price',`New price <strong>${esc(naira(move.total_kobo))}</strong>${move.quoted_kobo ? `, now ${esc(naira(move.quoted_kobo))}` : ''}. Use it?`,[['approve','Approve',''],['decline','Decline','outline']])}
+      ${move.money_state!=='open' ? '' : ask(move,'money',`Which apartment should the <strong>${esc(naira(move.earlier_kobo))}</strong> already paid count under?`,
+        [['old',countedNames(move.counted_rooms ?? move.from_room),'outline'],['new',roomName(move.room),'outline']])}</li>`).join('')}</ul></section>`;
+}
+function wireMoved(refresh) {
+  document.getElementById('moved')?.addEventListener('click',async event=>{
+    const button = event.target.closest('[data-answer-move]');
+    if (!button) return;
+    const box = button.closest('[data-move]'), answer = button.dataset.answerMove;
+    for (const other of box.querySelectorAll('button')) other.disabled = true;
+    try {
+      const {receipt,whatsapp} = await api('booking-move-answer',{id:box.dataset.move,part:box.dataset.part,answer});
+      await refresh({approve:'Approved.',decline:'Declined. Nothing was added.'}[answer] ?? `The money counts under ${button.textContent}.`);
+      if (receipt || whatsapp) toast(`Approved. Receipt sent to ${receipt ?? '+'+whatsapp}.`);
+    } catch (error) { toast(error.message,true); for (const other of box.querySelectorAll('button')) other.disabled = false; }
+  });
+}
 async function owner(feedback='') {
   const [data, cleaning, fees] = await Promise.all([loadOwnerBookings(), api('cleaning').catch(()=>null), api('caution-fees').catch(()=>null)]);
   const roomList = ownedRooms(data.partnerRooms);
@@ -2059,6 +2090,7 @@ async function owner(feedback='') {
   const openReports = data.reports.filter(r=>r.status==='Open');
   const blocked = data.stays.filter(b=>b.blocked && ['pending','confirmed','checked_in'].includes(b.status));
   const attention = [
+    [data.moves.length, plural(data.moves.length,'moved booking')+' to answer', '#moved'],
     [pending.length, plural(pending.length,'booking')+' awaiting payment', '/owner/bookings?view=pending'],
     [toCheckIn.length, plural(toCheckIn.length,'guest')+' to check in', '#moves'],
     [toCheckOut.length, plural(toCheckOut.length,'guest')+' to check out', '#moves'],
@@ -2077,6 +2109,7 @@ async function owner(feedback='') {
       ['Departures today',live.filter(b=>b.departure===today).length],
       ['Awaiting payment',pending.length]
     ])}
+    ${movedPanel(data.moves)}
     <div class="today-grid">
       <section class="panel attention" aria-labelledby="attention-heading">${panelHead('<span id="attention-heading">Needs attention</span>')}
         ${attention.length ? `<ul class="attention-list">${attention.map(([count,text,href])=>`<li><a href="${href}"><span class="attention-count">${count}</span><span>${esc(text.replace(/^\d+ /,''))}</span>${icon.arrow}</a></li>`).join('')}</ul>`
@@ -2099,6 +2132,7 @@ async function owner(feedback='') {
   day.onchange = renderMoves;
   renderMoves();
   wireBookingActions(main.querySelector('.app-main'),owner);
+  wireMoved(owner);
   toast(feedback);
 }
 
@@ -2201,10 +2235,12 @@ async function newBooking(saved) {
         ${note}
       </aside>
     </form>
-    ${manager ? `<section class="panel" id="walk-ins">${panelHead('Walk-ins',`<span class="panel-count">${desk.recent.length}</span>`)}
-      ${bookingRows(desk.recent.map(b=>({...b,walk_in:1})),'Bookings you add appear here.')}</section>` : ''}`,
+    ${manager ? `<section class="panel filtered-panel" id="desk-bookings">${panelHead('Bookings')}
+      <div class="toolbar">${filterTabs([['walk-in','Walk-ins'],['online','Booked online']],{'walk-in':desk.recent.filter(b=>b.walk_in).length,online:desk.recent.filter(b=>!b.walk_in).length})}${searchBox('Guest, email or booking number','')}</div>
+      ${bookingRows(desk.recent,'Confirmed bookings appear here.',b=>b.walk_in ? 'walk-in' : 'online')}
+      <p class="filter-empty" id="desk-empty" hidden>No bookings match.</p></section>` : ''}`,
     {detail:'For guests who walk in or call. The dates show as booked on the website as soon as you save.',
-      actions:'<a class="button outline" href="/stays">See apartments</a>'+(manager ? '' : '<a class="button outline" href="/owner/bookings">All reservations</a>')});
+      actions:'<a class="button outline" href="/stays">See apartments</a>'+(manager ? '<a class="button outline" href="#desk-bookings">Move a guest</a>' : '<a class="button outline" href="/owner/bookings">All reservations</a>')});
   wireLogout();
 
   const form = document.getElementById('walk-in');
@@ -2374,7 +2410,11 @@ async function newBooking(saved) {
     await newBooking({...result,name:values.guestName.trim(),room:room().name,roomId:room().id,arrival,departure});
     scrollTo({top:0});
   });
-  if (manager) wireBookingActions(document.getElementById('walk-ins'),async text=>{ await newBooking(); toast(text); });
+  if (manager) {
+    const panel = document.getElementById('desk-bookings');
+    wireFilter(panel,new URL(location.href).searchParams.get('view') ?? 'walk-in','desk-empty');
+    wireBookingActions(panel,async text=>{ await newBooking(); toast(text); });
+  }
 }
 const guestOptions = (limit,picked) => Array.from({length:limit},(_,i)=>`<option value="${i+1}" ${i+1===picked?'selected':''}>${guestLabel(i+1)}</option>`).join('');
 function savedBooking(b) {
@@ -2384,13 +2424,15 @@ function savedBooking(b) {
     <p class="desk-number"><span>Booking number</span><strong class="booking-number">${esc(b.number)}</strong>${b.member ? '' : '<small>Give it to the guest. They need it to become a member.</small>'}</p><p>${b.receipt ? ` Receipt emailed to ${esc(b.receipt)}.` : ''}${b.whatsapp ? ` Receipt sent on WhatsApp to +${esc(b.whatsapp)}.` : ''}</p>
     <p class="banner-links"><a href="/apartment/${esc(b.roomId)}" target="_blank" rel="noopener">See the customer calendar</a>${user.role==='owner' ? ` <a href="${esc(financeLink({customer:b.account,booking:b.id}))}">Payments and receipts</a>` : ''}</p></div></section>`;
 }
-// In the details of a booking: other dates, another apartment or another price. Managers see it on walk-ins only.
+// In the details of a booking: other dates, another apartment or another price. Money a manager enters waits for the owner.
+const countedNames = ids => ids.split(',').map(roomName).join(' and ');
 function bookingChange(b) {
-  if (!['confirmed','checked_in'].includes(b.status) || !(b.walk_in || user.role==='owner')) return '';
+  if (!['confirmed','checked_in'].includes(b.status)) return '';
+  const asOwner = user.role==='owner', counted = b.counted_rooms || b.room;
   const list = rooms.some(room=>room.id===b.room) ? rooms : [{id:b.room,name:b.roomName ?? roomName(b.room)},...rooms];
   const here = b.status==='checked_in';
   return `<details class="walk-in-change"><summary class="button outline small">Move guest or change booking</summary>
-    <form class="form" data-change="${esc(b.id)}" data-room="${esc(b.room)}" data-arrival="${esc(b.arrival)}" data-departure="${esc(b.departure)}" data-quoted="${b.quoted_kobo ?? ''}">
+    <form class="form" data-change="${esc(b.id)}" data-room="${esc(b.room)}" data-arrival="${esc(b.arrival)}" data-departure="${esc(b.departure)}" data-quoted="${b.quoted_kobo ?? ''}" data-counted="${asOwner && b.paid_kobo>0 ? esc(counted) : ''}">
       <label>Apartment<select name="room">${list.map(room=>`<option value="${esc(room.id)}" ${room.id===b.room?'selected':''}>${esc(room.name)}</option>`).join('')}</select></label>
       <div class="fields"><label>Check-in<input name="arrival" type="date" required value="${esc(b.arrival)}" min="${b.walk_in ? addDays(today,-14) : b.arrival<today ? b.arrival : today}" ${here?'disabled':''}></label>
         <label>Checkout<input name="departure" type="date" required value="${esc(b.departure)}" min="${addDays(b.arrival,1)>today ? addDays(b.arrival,1) : today}"></label></div>
@@ -2399,9 +2441,11 @@ function bookingChange(b) {
       <p class="muted change-answer" data-answer="no" hidden>${b.quoted_kobo ? `The price stays ${esc(naira(b.quoted_kobo))}. ` : ''}Nothing changes in Finances.</p>
       <fieldset class="change-answer" data-answer="yes" hidden disabled><div class="fields"><label>Extra paid (₦)<input name="extraPaid" data-amount inputmode="decimal" required></label>
         <label>Paid by<select name="method"><option value="bank_transfer">Bank transfer</option><option value="pos">POS</option><option value="card">Card</option><option value="cash">Cash</option></select></label></div>
-        <p class="muted">This is added to Finances as a payment today${b.email ? ', and the guest gets a receipt' : ''}.</p></fieldset>
+        <p class="muted">${asOwner ? `This is added to Finances as a payment today${b.email ? ', and the guest gets a receipt' : ''}.` : 'The guest is moved now. The owner approves the payment before it goes into Finances.'}</p></fieldset>
       <fieldset class="change-answer" data-answer="later" hidden disabled><label>New price for the whole stay (₦)<input name="total" data-amount inputmode="decimal" required value="${b.quoted_kobo ? amountText(b.quoted_kobo) : ''}"></label>
-        <p class="muted">Anything not paid yet shows as left to pay.</p></fieldset>
+        <p class="muted">${asOwner ? 'Anything not paid yet shows as left to pay.' : 'The guest is moved now. The owner approves the new price.'}</p></fieldset>
+      ${asOwner && b.paid_kobo>0 ? `<fieldset data-money hidden disabled><div class="desk-field"><span class="desk-label" id="money-${esc(b.id)}">Which apartment should the ${esc(naira(b.paid_kobo))} already paid count under?</span>
+        ${choice('money',[['old',esc(countedNames(counted))],['new','']],'',`aria-labelledby="money-${esc(b.id)}"`)}</div></fieldset>` : ''}
       ${b.email ? '<label class="payment-checkbox"><input type="checkbox" name="notify" value="yes" checked><span>Email the new details to the guest</span></label>' : ''}
       <button class="small">Save changes</button>${note}</form></details>`;
 }
@@ -2421,6 +2465,12 @@ function wireBookingChanges(root, refresh) {
   };
   const answer = form => {
     for (const part of form.querySelectorAll('[data-answer]')) part.hidden = part.disabled = part.dataset.answer!==form.elements.extra.value;
+    const money = form.querySelector('[data-money]');
+    if (money) {
+      const room = form.elements.room.value;
+      money.hidden = money.disabled = room===form.dataset.room || room===form.dataset.counted;
+      money.querySelector('[value=new] + span').textContent = roomName(room);
+    }
     hint(form);
   };
   root.addEventListener('toggle',event=>{
@@ -2452,9 +2502,9 @@ function wireBookingChanges(root, refresh) {
     button.disabled = true;
     notice.textContent = '';
     try {
-      const {emailed,extra,receipt,whatsapp} = await api('booking-change',{id:form.dataset.change,room:form.elements.room.value,arrival:form.elements.arrival.value,departure:form.elements.departure.value,
-        extra:form.elements.extra.value,total:plainAmount(form.elements.total.value),extraPaid:plainAmount(form.elements.extraPaid.value),method:form.elements.method.value,notify:form.elements.notify?.checked ? 'yes' : 'no'});
-      await refresh(`Booking changed.${extra ? ` ${naira(extra)} added to Finances.` : ''}${receipt ? ` Receipt emailed to ${receipt}.` : ''}${whatsapp ? ` Receipt sent on WhatsApp to +${whatsapp}.` : ''}${emailed ? ` ${emailed} has been emailed.` : ''}`);
+      const {emailed,extra,waits,receipt,whatsapp} = await api('booking-change',{id:form.dataset.change,room:form.elements.room.value,arrival:form.elements.arrival.value,departure:form.elements.departure.value,
+        extra:form.elements.extra.value,total:plainAmount(form.elements.total.value),extraPaid:plainAmount(form.elements.extraPaid.value),method:form.elements.method.value,money:form.elements.money?.value,notify:form.elements.notify?.checked ? 'yes' : 'no'});
+      await refresh(`Booking changed.${extra ? ` ${naira(extra)} added to Finances.` : ''}${waits ? ' The owner has been asked to approve the money.' : ''}${receipt ? ` Receipt emailed to ${receipt}.` : ''}${whatsapp ? ` Receipt sent on WhatsApp to +${whatsapp}.` : ''}${emailed ? ` ${emailed} has been emailed.` : ''}`);
     } catch (error) { notice.setAttribute('data-error',''); notice.textContent = error.message; button.disabled = false; }
   });
 }

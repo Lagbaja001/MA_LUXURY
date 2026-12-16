@@ -5,7 +5,7 @@ import { business as BUSINESS, site as SITE } from './business.mjs';
 import { receiptFromLink, whatsappNumber, whatsappReceipt } from './whatsapp.mjs';
 import { bookingWhatsappNumber } from './booking-phone.js';
 import parsePhoneNumber from 'libphonenumber-js/min';
-import { canRunDesk, frontDesk, hasEmail, record, recordBooking, shownEmail, together } from './front-desk.mjs';
+import { openMoves, canRunDesk, frontDesk, hasEmail, record, recordBooking, shownEmail, together } from './front-desk.mjs';
 import { findBlocked, flagBlocked, operations, withPrices } from './operations.mjs';
 import { historyNights, recordedStays, recordsFrom, saveHistory, upcomingNights } from './booking-history.mjs';
 import { bookingNumber, checkJoinable, failNotYours, keptMoney, memberKobo, memberRoutes, membership, membershipRules, numberInsert, pointsFor, saveProfile, stayByNumber, withNumbers } from './membership.mjs';
@@ -330,7 +330,7 @@ async function businessMoney(all, start, end) {
       UNION ALL
       SELECT t.paid_on,CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE 0 END,CASE WHEN t.kind='refund' THEN t.amount_kobo ELSE 0 END,0
         FROM stay_transactions t JOIN bookings b ON b.id=t.booking
-        WHERE ${keptMoney} AND b.room NOT IN (${placeholders(left)}) AND t.paid_on BETWEEN ? AND ? AND t.paid_on>COALESCE((SELECT value FROM business_settings WHERE name='income_records_to'),'')
+        WHERE ${keptMoney} AND COALESCE(t.counted_room,b.room) NOT IN (${placeholders(left)}) AND t.paid_on BETWEEN ? AND ? AND t.paid_on>COALESCE((SELECT value FROM business_settings WHERE name='income_records_to'),'')
       UNION ALL
       SELECT spent_on,0,0,amount_kobo FROM expenses WHERE spent_on BETWEEN ? AND ?
     ) GROUP BY day ORDER BY day DESC`,from,to,...left,from,to,from,to);
@@ -1774,8 +1774,9 @@ async function api(request, env, url) {
     }
     const transaction = crypto.randomUUID();
     const insert = stmt(`INSERT INTO stay_transactions
-      (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method)
-      SELECT ?,b.id,?,?,?,?,?,?,? FROM bookings b JOIN accounts a ON a.id=b.account
+      (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method,counted_room)
+      SELECT ?,b.id,?,?,?,?,?,?,?,${data.kind==='refund' ? "(SELECT counted_room FROM stay_transactions WHERE booking=b.id AND kind='payment' ORDER BY created LIMIT 1)" : 'NULL'}
+      FROM bookings b JOIN accounts a ON a.id=b.account
       WHERE b.id=? AND a.role='guest' AND b.reason=''
         AND (?='payment' OR ?<=COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0))
         ${settlesBooking?`AND b.status='pending' AND b.departure>?
@@ -1856,6 +1857,7 @@ async function api(request, env, url) {
         stmt(`DELETE FROM bachs_checkouts WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM stay_extensions WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM caution_fees WHERE booking ${where}`, ...ids),
+        stmt(`DELETE FROM booking_moves WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM stay_transactions WHERE booking ${where}`, ...ids),
         stmt(`DELETE FROM bookings WHERE id ${where}`, ...ids)
       ]);
@@ -2038,11 +2040,13 @@ async function api(request, env, url) {
     if (user.role === 'owner') return json(await together({
       bookings:flagBlocked(stmt,all(`SELECT b.*,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,a.email,p.name AS roomName,i.whatsapp,COALESCE(i.guest_name,w.guest_name) AS guest_name,i.booked_for,i.id_type,COALESCE(i.guest_count,w.guest_count) AS guest_count,i.removed_at,
         w.booking IS NOT NULL AS walk_in,w.phone,w.note,COALESCE(s.name,s.email) AS recorded_by,
-        COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,q.total_kobo AS quoted_kobo,q.priced_through
+        COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,q.total_kobo AS quoted_kobo,q.priced_through,
+        (SELECT GROUP_CONCAT(DISTINCT COALESCE(counted_room,b.room)) FROM stay_transactions WHERE booking=b.id) AS counted_rooms
         FROM bookings b JOIN accounts a ON b.account=a.id LEFT JOIN partner_listings p ON p.id=b.room
         LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id
         LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN accounts s ON s.id=w.recorded_by ORDER BY b.arrival DESC`).then(list=>withNumbers(stmt,list))).then(list=>list.map(shownEmail)),
       notes:all("SELECT booking,kind,details,created FROM log_book WHERE kind<>'activity' AND booking IS NOT NULL ORDER BY created DESC"),
+      moves:openMoves(all),
       requests:stmt("SELECT COUNT(*) AS n FROM guest_requests WHERE status='open' AND staff IS NULL").first().then(row=>row.n),
       receiptsToSend:stmt(`SELECT COUNT(*) AS n FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE t.kind='payment' AND ${keptMoney} AND t.whatsapp_sent IS NULL AND t.created>?`,new Date(Date.now()-7*86400000).toISOString()).first().then(row=>row.n),
       incidents:stmt("SELECT COUNT(*) AS n FROM log_book WHERE kind IN ('incident','emergency') AND created>?",new Date(Date.now()-86400000).toISOString()).first().then(row=>row.n),

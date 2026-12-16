@@ -3,7 +3,7 @@
 // and checkout cleaning treat it like any other stay. Only the guest's details live in walk_in_bookings.
 import {quoteBooking, shiftDate} from './pricing.js';
 import {workTimes} from './operations.mjs';
-import {bookingNumber, numberInsert, withNumbers} from './membership.mjs';
+import {bookingNumber, keptMoney, numberInsert, withNumbers} from './membership.mjs';
 
 // Bookings belong to a guest account with an email address. A walk-in who gives none gets an account at an
 // address that can't exist (.invalid is reserved), which is never shown or written to.
@@ -34,6 +34,15 @@ export async function recordBooking(stmt, user, action, booking) {
     if (row) await logInsert(stmt,user,`${action} · ${row.reason || row.guest || row.email}`,{room:row.room,booking}).run();
   } catch (error) { console.error('Log book entry failed',error); }
 }
+
+/** Moved bookings with a question about money the owner has not answered yet. counted_rooms and earlier_kobo: the money under another apartment than the guest's. */
+export const openMoves = all => all(`SELECT m.id,m.booking,m.from_room,m.to_room,m.created,m.extra_kobo,m.method,m.total_kobo,m.price_state,m.money_state,
+    b.room,b.arrival,b.departure,COALESCE(i.guest_name,w.guest_name,a.email) AS guest,COALESCE(s.name,s.email) AS moved_by,q.total_kobo AS quoted_kobo,
+    (SELECT GROUP_CONCAT(DISTINCT counted_room) FROM stay_transactions WHERE booking=b.id AND counted_room<>b.room) AS counted_rooms,
+    COALESCE((SELECT SUM(CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END) FROM stay_transactions WHERE booking=b.id AND counted_room<>b.room),0) AS earlier_kobo
+  FROM booking_moves m JOIN bookings b ON b.id=m.booking JOIN accounts a ON a.id=b.account JOIN accounts s ON s.id=m.moved_by
+  LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN booking_prices q ON q.booking=b.id
+  WHERE (m.price_state='open' OR m.money_state='open') AND ${keptMoney} ORDER BY m.created`);
 
 /** Answers the front-desk routes, or returns null so the caller carries on. */
 export async function frontDesk(ctx) {
@@ -72,7 +81,16 @@ export async function frontDesk(ctx) {
         FROM walk_in_bookings w JOIN bookings b ON b.id=w.booking JOIN accounts a ON a.id=b.account JOIN accounts s ON s.id=w.recorded_by
         LEFT JOIN booking_prices q ON q.booking=b.id LEFT JOIN booking_numbers n ON n.booking=b.id
         WHERE b.status IN ('confirmed','checked_in') OR b.departure>=? ORDER BY w.created DESC LIMIT 60`,shiftDate(day,-7));
-      const [holds,partners,recent] = await Promise.all([held,partnerRooms,latest]);
+      // Every other confirmed guest, so a manager can move them too.
+      const online = user.role==='owner' ? [] : all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,i.guest_name,i.guest_count,i.whatsapp,
+          a.email,n.number,q.total_kobo AS quoted_kobo,q.priced_through,
+          COALESCE((SELECT SUM(CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo
+        FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN partner_listings p ON p.id=b.room
+        LEFT JOIN booking_prices q ON q.booking=b.id LEFT JOIN booking_numbers n ON n.booking=b.id
+        WHERE b.status IN ('confirmed','checked_in') AND b.departure>=? AND NOT EXISTS (SELECT 1 FROM walk_in_bookings WHERE booking=b.id) ORDER BY b.arrival`,day);
+      const asked = user.role==='owner' ? [] : all("SELECT booking,extra_kobo,total_kobo FROM booking_moves WHERE price_state='open' ORDER BY created");
+      const [holds,partners,walkIns,others,waiting] = await Promise.all([held,partnerRooms,latest,online,asked]);
+      const recent = [...walkIns.map(b=>({...b,walk_in:1})),...others].map(b=>({...b,waiting:waiting.filter(move=>move.booking===b.id)}));
       const apartments = [...rooms,...partners].filter(room=>!room.retired);
       return json({today:day, earliest, recent:(await withNumbers(stmt,recent)).map(shownEmail), holds:apartments.flatMap(room=>{
         const ids = conflictingRooms(room);
@@ -152,16 +170,17 @@ export async function frontDesk(ctx) {
     return json({id, number:await bookingNumber(stmt,id), member:Boolean(member), status:here?'checked_in':'confirmed', total, paid, caution, account:account.id, ...receipts},201);
   }
 
-  // Moves a booking to other dates or another apartment, or changes its price. Managers change walk-ins; the owner changes any booking.
+  // Moves a booking to other dates or another apartment, or changes its price.
   // `extra` answers "Did the guest pay extra?": no = the price and the money recorded stay as they are, yes = the extra is added to
   // the price and recorded as a payment, later = the price becomes `total` and the difference is left to pay.
+  // From a manager, money waits in booking_moves until the owner approves it. Money already paid stays under the old apartment
+  // until the owner says otherwise: `money` is the owner's answer (old or new) when the owner makes the move.
   if (!get && path==='/api/booking-change') {
     if (!runsDesk(user)) fail('Owner or manager access required.',403);
     const booking = typeof data.id==='string' ? await stmt(`SELECT b.*,w.booking IS NOT NULL AS walk_in,COALESCE(i.guest_count,w.guest_count) AS guests
       FROM bookings b LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id
       WHERE b.id=? AND b.status IN ('confirmed','checked_in')`,data.id).first() : null;
     if (!booking) fail('Only a confirmed or checked-in booking can be changed.',404);
-    if (user.role!=='owner' && !booking.walk_in) fail('Managers can change walk-in bookings. Ask the owner to change this one.',403);
     const day = today();
     const room = await operationalRoom(stmt,data.room || booking.room);
     const arrival = data.arrival || booking.arrival, departure = data.departure;
@@ -177,28 +196,40 @@ export async function frontDesk(ctx) {
     if (data.extra==='later' && !total) fail('Enter the new price for the stay.');
     const extra = answer==='yes' ? amountInKobo(String(data.extraPaid ?? '').trim()) : 0;
     if (extra && (!Object.hasOwn(paymentMethods,data.method ?? '') || data.method==='online')) fail('Choose how the guest paid.');
-    const transaction = crypto.randomUUID();
-    const before = await stmt('SELECT total_kobo FROM booking_prices WHERE booking=?',booking.id).first();
+    const transaction = crypto.randomUUID(), move = crypto.randomUUID(), isOwner = user.role==='owner';
+    const [before,counted] = await Promise.all([stmt('SELECT total_kobo FROM booking_prices WHERE booking=?',booking.id).first(),
+      all('SELECT DISTINCT COALESCE(counted_room,?) AS room FROM stay_transactions WHERE booking=?',booking.room,booking.id)]);
     const moved = room.id!==booking.room || arrival!==booking.arrival || departure!==booking.departure;
     if (!moved && (!total || total===before?.total_kobo)) fail('Change the dates, the apartment or the price first.');
     const quote = quoteBooking(room,arrival,departure);
     const ids = conflictingRooms(room);
     const saved = 'FROM bookings WHERE id=? AND room=? AND arrival=? AND departure=?', values = [booking.id,room.id,arrival,departure];
     if (!moved && answer!=='later') fail('Change the dates or the apartment first.');
+    const priced = total && total!==before?.total_kobo ? total : null;
+    const waits = !isOwner && Boolean(extra || priced);   // the owner approves it first
+    const otherRoom = room.id!==booking.room, asksMoney = otherRoom && counted.some(entry=>entry.room!==room.id);
+    const moneyState = !asksMoney ? 'none' : isOwner && ['old','new'].includes(data.money) ? data.money : 'open';
+    const now_ = now(), done = 'EXISTS (SELECT 1 FROM booking_moves WHERE id=?)';
     const [result] = await env.DB.batch([
       stmt(`UPDATE bookings SET room=?,arrival=?,departure=? WHERE id=? AND room=? AND arrival=? AND departure=? AND status=?
         ${moved ? `AND NOT EXISTS (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(ids)}) AND ${occupying} AND id<>? AND arrival<=?
          AND (departure>? OR (departure=? AND status<>'blocked')))` : ''}`,
         room.id,arrival,departure,booking.id,booking.room,booking.arrival,booking.departure,booking.status,
         ...(moved ? [...ids,booking.id,departure,arrival,arrival] : [])),
-      // Straight after the move and only if it happened, so pressing Save twice never records the money twice.
-      ...(extra ? [stmt(`INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method)
-          SELECT ?,id,'payment',?,?,?,?,?,? ${saved} AND changes()>0`,transaction,extra,day,'EXTRA-'+transaction.slice(0,8).toUpperCase(),user.id,now(),data.method,...values),
-        stmt(`UPDATE booking_prices SET total_kobo=total_kobo+?,priced_through=? WHERE booking=? AND EXISTS (SELECT 1 FROM stay_transactions WHERE id=?)`,
-          extra,departure,booking.id,transaction)] : []),
+      // Straight after the change and only if it happened. Everything about money below needs this row, so pressing Save twice never counts twice.
+      stmt(`INSERT INTO booking_moves (id,booking,from_room,to_room,moved_by,created,extra_kobo,method,total_kobo,price_state,money_state)
+        SELECT ?,id,?,?,?,?,?,?,?,?,? ${saved} AND changes()>0`,move,booking.room,room.id,user.id,now_,extra || null,extra ? data.method : '',priced,
+        waits ? 'open' : extra || priced ? 'approved' : 'none',moneyState,...values),
+      ...(otherRoom ? [stmt(`UPDATE booking_moves SET money_state='replaced' WHERE booking=? AND id<>? AND money_state='open' AND ${done}`,booking.id,move,move),
+        moneyState==='new' ? stmt(`UPDATE stay_transactions SET counted_room=NULL WHERE booking=? AND ${done}`,booking.id,move)
+          : stmt(`UPDATE stay_transactions SET counted_room=? WHERE booking=? AND counted_room IS NULL AND ${done}`,booking.room,booking.id,move)] : []),
+      ...(priced ? [stmt(`UPDATE booking_moves SET price_state='replaced' WHERE booking=? AND id<>? AND price_state='open' AND total_kobo IS NOT NULL AND ${done}`,booking.id,move,move)] : []),
+      ...(extra && !waits ? [stmt(`INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method)
+          SELECT ?,booking,'payment',?,?,?,?,?,? FROM booking_moves WHERE id=?`,transaction,extra,day,'EXTRA-'+transaction.slice(0,8).toUpperCase(),user.id,now_,data.method,move),
+        stmt(`UPDATE booking_prices SET total_kobo=total_kobo+?,priced_through=? WHERE booking=? AND ${done}`,extra,departure,booking.id,move)] : []),
       // The same price now covers the new dates.
-      ...(answer==='no' ? [stmt(`UPDATE booking_prices SET priced_through=? WHERE booking IN (SELECT id ${saved})`,departure,...values)] : []),
-      ...(total ? [stmt(`INSERT INTO booking_prices (booking,total_kobo,priced_through,discount_kobo) SELECT id,?,?,? ${saved}
+      ...(answer==='no' || waits ? [stmt(`UPDATE booking_prices SET priced_through=? WHERE booking=? AND ${done}`,departure,booking.id,move)] : []),
+      ...(total && !waits ? [stmt(`INSERT INTO booking_prices (booking,total_kobo,priced_through,discount_kobo) SELECT id,?,?,? ${saved}
         ON CONFLICT(booking) DO UPDATE SET total_kobo=excluded.total_kobo,priced_through=excluded.priced_through,discount_kobo=excluded.discount_kobo`,
         total,departure,total===quote?.totalKobo ? quote.discountKobo : 0,...values)] : []),
       // The new dates and price replace an extension the guest has not paid for yet.
@@ -208,11 +239,43 @@ export async function frontDesk(ctx) {
     if (!result.meta.changes) fail(await clash(room,arrival,departure,booking.id),409);
     const said = [room.id!==booking.room && `moved from ${rooms.find(r=>r.id===booking.room)?.name ?? booking.room}`,
       (arrival!==booking.arrival || departure!==booking.departure) && `dates changed from ${booking.arrival} – ${booking.departure} to ${arrival} – ${departure}`,
-      total && total!==before?.total_kobo && `price set to ${naira(total)}`,
-      extra && `guest paid ${naira(extra)} extra`, answer==='no' && 'no extra payment'].filter(Boolean).join(', ');
+      priced && `price ${waits ? 'to become' : 'set to'} ${naira(priced)}`, extra && `guest paid ${naira(extra)} extra`, waits && 'waiting for the owner', answer==='no' && 'no extra payment'].filter(Boolean).join(', ');
     await recordBooking(stmt,user,said[0].toUpperCase()+said.slice(1),booking.id);
-    const receipts = extra ? await sendReceipts(transaction) : {receipt:null,whatsapp:null};
-    return json({emailed:data.notify==='yes' ? await bookingMail(booking.id,'changed') : null, extra, ...receipts});
+    const receipts = extra && !waits ? await sendReceipts(transaction) : {receipt:null,whatsapp:null};
+    return json({emailed:data.notify==='yes' ? await bookingMail(booking.id,'changed') : null, extra:waits ? 0 : extra, waits, asksMoney:moneyState==='open', ...receipts});
+  }
+
+  // The owner's answers about a moved booking: approve the extra payment or new price, and choose where money already paid counts.
+  if (!get && path==='/api/booking-move-answer') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    const answers = {price:['approve','decline'],money:['old','new']};
+    if (typeof data.id!=='string' || !Object.hasOwn(answers,data.part ?? '') || !answers[data.part].includes(data.answer)) fail('Choose an answer.');
+    const move = await stmt(`SELECT m.*,b.room,b.arrival,b.departure FROM booking_moves m JOIN bookings b ON b.id=m.booking
+      WHERE m.id=? AND m.${data.part}_state='open' AND ${keptMoney}`,data.id).first();
+    if (!move) fail('This has already been answered, or the booking has changed.',409);
+    const still = `EXISTS (SELECT 1 FROM booking_moves WHERE id=? AND ${data.part}_state='open')`;
+    const transaction = crypto.randomUUID(), statements = [];
+    const approved = data.part==='price' && data.answer==='approve';
+    if (approved && move.extra_kobo) {
+      const paidOn = new Date(Date.parse(move.created)+3600000).toISOString().slice(0,10);   // the day in Lagos when the manager entered it
+      statements.push(stmt(`INSERT INTO stay_transactions (id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created,method)
+          SELECT ?,booking,'payment',extra_kobo,?,?,moved_by,?,method FROM booking_moves WHERE id=? AND price_state='open'`,
+          transaction,paidOn,'EXTRA-'+transaction.slice(0,8).toUpperCase(),now(),move.id),
+        stmt(`UPDATE booking_prices SET total_kobo=total_kobo+? WHERE booking=? AND ${still}`,move.extra_kobo,move.booking,move.id));
+    } else if (approved) {
+      const quote = quoteBooking(await operationalRoom(stmt,move.room),move.arrival,move.departure);
+      statements.push(stmt(`INSERT INTO booking_prices (booking,total_kobo,priced_through,discount_kobo) SELECT booking,total_kobo,?,? FROM booking_moves WHERE id=? AND price_state='open'
+        ON CONFLICT(booking) DO UPDATE SET total_kobo=excluded.total_kobo,priced_through=excluded.priced_through,discount_kobo=excluded.discount_kobo`,
+        move.departure,move.total_kobo===quote?.totalKobo ? quote.discountKobo : 0,move.id));
+    } else if (data.answer==='new') statements.push(stmt(`UPDATE stay_transactions SET counted_room=NULL WHERE booking=? AND ${still}`,move.booking,move.id));
+    const state = {approve:'approved',decline:'declined'}[data.answer] ?? data.answer;
+    const results = await env.DB.batch([...statements,stmt(`UPDATE booking_moves SET ${data.part}_state=?,answered_at=? WHERE id=? AND ${data.part}_state='open'`,state,now(),move.id)]);
+    if (!results.at(-1).meta.changes) fail('This has already been answered.',409);
+    const what = move.extra_kobo ? `extra payment of ${naira(move.extra_kobo)}` : `new price of ${naira(move.total_kobo ?? 0)}`;
+    const nameOf = id => rooms.find(other=>other.id===id)?.name ?? 'the apartment';
+    await recordBooking(stmt,user,data.part==='price' ? `${approved ? 'Approved' : 'Declined'} the ${what}`
+      : data.answer==='new' ? `Money already paid now counts under ${nameOf(move.room)}` : 'Money already paid stays under the earlier apartment',move.booking);
+    return json(approved && move.extra_kobo ? await sendReceipts(transaction) : {});
   }
 
   if (path==='/api/log-book') {

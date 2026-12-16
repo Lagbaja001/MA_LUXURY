@@ -105,7 +105,7 @@ test('an online booking is confirmed by email once, can be moved, and the guest 
   assert.equal(subjects().filter(s=>s==='Your booking is confirmed: Westmont').length,1);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM booking_messages WHERE booking=? AND kind='confirmed'").get(stay).n,1);
 
-  assert.equal((await manager('booking-change',{id:stay,departure:day(6)})).code,403);
+  assert.equal((await cleaner('booking-change',{id:stay,departure:day(6)})).code,403);
   const other = await owner('walk-in',{guestName:'In The Way',room:'streamwood',arrival:day(4),departure:day(6)});
   const clash = await owner('booking-change',{id:stay,room:'streamwood',arrival:day(3),departure:day(5),total:'1000'});
   assert.equal(clash.code,409);
@@ -150,6 +150,56 @@ test('moving a guest leaves the money alone unless they paid extra',async()=>{
   assert.equal((await change({extra:'later',departure:day(44),total:'160000'})).code,200);
   assert.deepEqual([money(made.id).kobo,price(made.id).total],[12500000,16000000]);
   for (const id of [made.id,way.id]) await owner('booking-action',{id,action:'cancel'});
+});
+
+test('a manager moves any guest; the owner decides about the money',async()=>{
+  const kobo = id=>db.prepare("SELECT COALESCE(SUM(CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END),0) AS n FROM stay_transactions WHERE booking=?").get(id).n;
+  const price = id=>db.prepare('SELECT total_kobo AS n FROM booking_prices WHERE booking=?').get(id).n;
+  const roomMoney = id=>db.prepare('SELECT COALESCE(t.counted_room,b.room) AS room,SUM(t.amount_kobo) AS n FROM stay_transactions t JOIN bookings b ON b.id=t.booking WHERE b.id=? GROUP BY 1 ORDER BY 1').all(id).map(row=>[row.room,row.n/100]);
+  const asked = async id=>(await owner('dashboard')).moves.filter(move=>move.booking===id);
+  const answer = (id,part,reply,who=owner)=>who('booking-move-answer',{id,part,answer:reply});
+  const online_ = await guest('bookings',online('derry',day(50),day(52)));
+  const due = price(online_.id);
+  await owner('stay-transaction',{booking:online_.id,kind:'payment',amount:String(due/100),reference:'MOVE-1',paidOn:today,method:'cash',completePayment:'yes'});
+  assert.ok((await manager('walk-in')).recent.some(b=>b.id===online_.id && !b.walk_in));
+  // The guest moves at once; no money changes until the owner answers.
+  const moved = await manager('booking-change',{id:online_.id,room:'westmont',departure:day(52),extra:'yes',extraPaid:'50000',method:'pos'});
+  assert.deepEqual([moved.code,moved.waits,moved.extra,moved.asksMoney],[200,true,0,true]);
+  assert.equal(await taken('westmont',day(51)),true);
+  assert.deepEqual([kobo(online_.id),price(online_.id),roomMoney(online_.id)],[due,due,[['derry',due/100]]]);
+  const [question] = await asked(online_.id);
+  assert.deepEqual([question.extra_kobo,question.price_state,question.money_state,question.from_room,question.room],[5000000,'open','open','derry','westmont']);
+  assert.equal((await answer(question.id,'price','approve',manager)).code,403);
+  assert.equal((await answer(question.id,'price','old')).code,400);
+  const both = await Promise.all([answer(question.id,'price','approve'),answer(question.id,'price','approve')]);
+  assert.equal(both.filter(result=>result.code===200).length,1);
+  assert.deepEqual([kobo(online_.id),price(online_.id)],[due+5000000,due+5000000]);
+  assert.deepEqual(roomMoney(online_.id),[['derry',due/100],['westmont',50000]]);
+  const [left] = await asked(online_.id);
+  assert.deepEqual([left.counted_rooms,left.earlier_kobo],['derry',due]);   // only the money paid before the move
+  assert.equal((await answer(question.id,'money','new')).code,200);
+  assert.deepEqual(roomMoney(online_.id),[['westmont',due/100+50000]]);
+  assert.equal((await asked(online_.id)).length,0);
+  // A new price from a manager waits too, the latest replaces the one before, and declining changes nothing.
+  for (const total of ['900000','950000']) assert.equal((await manager('booking-change',{id:online_.id,departure:day(52),extra:'later',total})).waits,true);
+  const prices = await asked(online_.id);
+  assert.deepEqual(prices.map(move=>[move.total_kobo,move.money_state]),[[95000000,'none']]);
+  assert.equal((await answer(prices[0].id,'price','decline')).code,200);
+  assert.equal(price(online_.id),due+5000000);
+  // The owner is asked while moving, so nothing waits.
+  const own = await owner('booking-change',{id:online_.id,room:'streamwood',departure:day(52),extra:'no',money:'old'});
+  assert.deepEqual([own.code,own.asksMoney],[200,false]);
+  assert.deepEqual(roomMoney(online_.id),[['westmont',due/100+50000]]);
+  assert.equal((await owner('booking-change',{id:online_.id,room:'derry',departure:day(52),extra:'no',money:'new'})).code,200);
+  assert.deepEqual(roomMoney(online_.id),[['derry',due/100+50000]]);
+  // A plain move by a manager asks only where the money counts.
+  await manager('booking-change',{id:online_.id,room:'westmont',departure:day(52),extra:'no'});
+  const [last] = await asked(online_.id);
+  assert.deepEqual([last.price_state,last.money_state],['none','open']);
+  assert.equal((await answer(last.id,'money','old')).code,200);
+  assert.deepEqual(roomMoney(online_.id),[['derry',due/100+50000]]);
+  assert.equal((await manager('booking-action',{id:online_.id,action:'cancel'})).code,403);
+  await owner('booking-action',{id:online_.id,action:'cancel'});
 });
 
 test('guests arriving tomorrow get one reminder, and a failed one is tried again',async()=>{

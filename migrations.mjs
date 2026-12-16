@@ -41,4 +41,5 @@ export const migrations = [
   ['0037_records.sql', "SELECT name FROM sqlite_master WHERE name='caution_records'"],
   ['0038_refunds_on_cancel.sql', "SELECT value FROM business_settings WHERE name='refunds_on_cancel'"],
   ['0039_spending_categories.sql', "SELECT value FROM business_settings WHERE name='spending_categories_2'"],
+  ['0040_booking_moves.sql', "SELECT name FROM pragma_table_info('stay_transactions') WHERE name='counted_room'"],
 ];

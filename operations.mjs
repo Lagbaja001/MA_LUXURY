@@ -50,7 +50,7 @@ export async function flagBlocked(stmt, bookings) {
 export const moneyReceived = (all, from) => all(`SELECT room,month,SUM(kobo) AS kobo FROM (
     SELECT room,substr(received_on,1,7) AS month,amount_kobo AS kobo FROM income_records WHERE received_on>=?
     UNION ALL
-    SELECT b.room,substr(t.paid_on,1,7),CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END FROM stay_transactions t JOIN bookings b ON b.id=t.booking
+    SELECT COALESCE(t.counted_room,b.room),substr(t.paid_on,1,7),CASE WHEN t.kind='payment' THEN t.amount_kobo ELSE -t.amount_kobo END FROM stay_transactions t JOIN bookings b ON b.id=t.booking
       WHERE ${keptMoney} AND t.paid_on>=? AND t.paid_on>COALESCE((SELECT value FROM business_settings WHERE name='income_records_to'),'')
   ) GROUP BY room,month`,from,from);
 export const recordsTo = async all => (await all("SELECT value FROM business_settings WHERE name='income_records_to'"))[0]?.value ?? null;
