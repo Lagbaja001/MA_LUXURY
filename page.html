@@ -83,11 +83,18 @@
   </footer>
   <dialog class="cookie-settings" id="cookie-dialog" aria-labelledby="cookie-title">
     <form method="dialog">
-      <h2 id="cookie-title">Cookie choices</h2>
-      <p>MA Luxury uses essential cookies to keep the site working. You can allow either of the optional tools below or decline both. Change your choice any time under Cookie settings.</p>
-      <label><input type="checkbox" name="analytics"> <span><strong>Google Analytics</strong><br>Measures how visitors use the site.</span></label>
-      <label><input type="checkbox" name="advertising"> <span><strong>Meta Pixel</strong><br>Measures and helps improve Facebook and Instagram ads.</span></label>
-      <div class="cookie-actions"><button type="submit" class="outline" value="decline">Decline both</button><button type="submit" value="save">Save choices</button></div>
+      <h2 id="cookie-title">Cookie preferences</h2>
+      <p>We use essential cookies to run the site. Optional cookies help us understand site visits and measure ads.</p>
+      <div class="cookie-actions" data-cookie-summary>
+        <button type="submit" class="outline" value="decline">Reject optional</button>
+        <button type="submit" class="outline" value="accept">Accept optional</button>
+        <button type="button" class="outline" data-cookie-manage>Manage choices</button>
+      </div>
+      <div data-cookie-details hidden>
+        <label><input type="checkbox" name="analytics"> <span><strong>Analytics</strong><br>Google Analytics measures how visitors use the site.</span></label>
+        <label><input type="checkbox" name="advertising"> <span><strong>Advertising</strong><br>Meta Pixel measures Facebook and Instagram ads.</span></label>
+        <div class="cookie-actions"><button type="submit" class="outline" value="decline">Reject optional</button><button type="submit" class="outline" value="save">Save choices</button></div>
+      </div>
     </form>
   </dialog>
 </body>

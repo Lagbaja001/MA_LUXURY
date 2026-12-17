@@ -74,16 +74,32 @@ export function initTracking(signedOut) {
       startPixel();
     }
   };
-  const openSettings = () => {
+  const summary = form.querySelector('[data-cookie-summary]');
+  const details = form.querySelector('[data-cookie-details]');
+  const showDetails = () => {
+    summary.hidden = true;
+    details.hidden = false;
+    analytics.focus();
+  };
+  const openSettings = (detailed = false) => {
     analytics.checked = choices?.analytics === true;
     advertising.checked = choices?.advertising === true;
+    summary.hidden = detailed;
+    details.hidden = !detailed;
     if (!dialog.open) dialog.show();
+    if (detailed) analytics.focus();
   };
   settings.hidden = false;
-  settings.addEventListener('click',openSettings);
-  form.addEventListener('submit',event => {
-    const save = event.submitter?.value === 'save';
-    choices = {analytics:save && analytics.checked,advertising:save && advertising.checked};
+  settings.addEventListener('click', () => openSettings(true));
+  form.querySelector('[data-cookie-manage]').addEventListener('click', showDetails);
+  form.addEventListener('submit', event => {
+    const action = event.submitter?.value;
+    const accept = action === 'accept';
+    const save = action === 'save';
+    choices = {
+      analytics: accept || (save && analytics.checked),
+      advertising: accept || (save && advertising.checked),
+    };
     try { localStorage.setItem(preferenceKey,JSON.stringify(choices)); } catch { /* choice lasts for this page */ }
     const stopAnalytics = analyticsStarted && !choices.analytics;
     const stopPixel = pixelStarted && !choices.advertising;

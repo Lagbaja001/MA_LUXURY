@@ -1616,7 +1616,8 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .cookie-settings label { display: flex; gap: 8px; align-items: start; margin-block: 10px; font-size: .9rem; }
 .cookie-settings label input { flex: none; width: 18px; height: 18px; margin-top: 2px; }
 .cookie-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.cookie-actions button { flex: 1; }
+.cookie-actions[hidden] { display: none; }
+.cookie-actions button { flex: 1 0 auto; padding-inline: 12px; }
 @media (min-width: 901px) {
   .cookie-settings { top: 50%; bottom: auto; transform: translateY(-50%); }
 }
