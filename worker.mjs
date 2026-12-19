@@ -799,6 +799,20 @@ const bachsMethod = (charge, session) => {
   const value = String(charge?.payment_method_type ?? charge?.payment_method ?? charge?.channel ?? charge?.method ?? session?.payment_method_type ?? session?.payment_method ?? '');
   return /transfer|bank/i.test(value) ? 'bank_transfer' : /card/i.test(value) ? 'card' : 'online';
 };
+// The lines of a receipt or invoice for a stay: each price period at its nightly rate when the website's prices give
+// the agreed total, otherwise one line for the whole stay.
+async function stayLines(stmt, b, stayTotal) {
+  const room = await roomFor(stmt, b.room).catch(() => null);
+  const name = room?.name ?? b.room;
+  const nights = Math.round((Date.parse(b.departure)-Date.parse(b.arrival))/86400000);
+  const discount = b.discount_kobo ?? 0;
+  const subtotal = stayTotal+discount;
+  const quote = room && b.priced_through ? quoteStay(room, b.arrival, b.priced_through) : null;
+  const lines = quote && quote.totalKobo===subtotal
+    ? quote.lines.map(line => ({description:quote.lines.length>1 ? `${name} · ${line.label}` : name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}))
+    : [{description:name, nights, rate:Math.round(subtotal/nights), total:subtotal}];
+  return {name, nights, stayTotal, discount, subtotal, lines};
+}
 async function receiptFor(stmt, transactionId) {
   const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,EXISTS (SELECT 1 FROM members WHERE account=a.id) AS member,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp,p.total_kobo,p.priced_through,p.discount_kobo,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,
@@ -808,22 +822,32 @@ async function receiptFor(stmt, transactionId) {
     LEFT JOIN caution_fees f ON f.booking=b.id
     WHERE t.id=? AND t.kind='payment'`, transactionId).first();
   if (!t) return null;
-  const room = await roomFor(stmt, t.room).catch(() => null);
-  const name = room?.name ?? t.room;
-  const nights = Math.round((Date.parse(t.departure)-Date.parse(t.arrival))/86400000);
-  const stayTotal = t.total_kobo ?? t.paid_kobo;
-  const discount = t.discount_kobo ?? 0;
-  const subtotal = stayTotal+discount;
-  const quote = room && t.priced_through ? quoteStay(room, t.arrival, t.priced_through) : null;
-  const lines = quote && quote.totalKobo===subtotal
-    ? quote.lines.map(line => ({description:quote.lines.length>1 ? `${name} · ${line.label}` : name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}))
-    : [{description:name, nights, rate:Math.round(subtotal/nights), total:subtotal}];
+  const {name, nights, stayTotal, discount, subtotal, lines} = await stayLines(stmt, t, t.total_kobo ?? t.paid_kobo);
   const caution = t.caution_kobo ?? 0;
   return {number:receiptNumber(t.paid_on,t.id), paidOn:t.paid_on, method:paymentMethods[t.method] ?? 'Bank Transfer',
     guestName:t.guest_name || t.email.split('@')[0], booking:await bookingNumber(stmt,t.booking), member:Boolean(t.member), guestEmail:hasEmail(t.email) ? t.email : '', guestWhatsapp:t.whatsapp ?? null,
     amount:t.amount_kobo+(t.caution_payment===t.id ? caution : 0), room:name,
     arrival:t.arrival, departure:t.departure, nights, lines,
     subtotal, discount, tax:0, caution, total:stayTotal+caution, paid:t.paid_kobo+caution, balance:Math.max(0,stayTotal-t.paid_kobo)};
+}
+// The invoice for a booking (from the front desk's "Download invoice"): the invoice maker's page, filled in from what the
+// booking says now. Its number is the booking number, so the same booking always gets the same invoice number.
+async function bookingInvoice(stmt, bookingId) {
+  const b = await stmt(`SELECT b.id,b.room,b.arrival,b.departure,a.email,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS phone,
+      w.created,p.total_kobo,p.priced_through,p.discount_kobo,f.amount_kobo AS caution_kobo,
+      COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,
+      (SELECT method FROM stay_transactions WHERE booking=b.id AND kind='payment' ORDER BY created DESC LIMIT 1) AS method
+    FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
+    LEFT JOIN booking_prices p ON p.booking=b.id LEFT JOIN caution_fees f ON f.booking=b.id
+    WHERE b.id=? AND b.status<>'blocked'`, bookingId).first();
+  if (!b) fail('Booking not found.',404);
+  if (!b.total_kobo) fail('This booking has no price yet. Change the booking to add one, then download the invoice.',409);
+  const {name, nights, stayTotal, discount, subtotal, lines} = await stayLines(stmt, b, b.total_kobo);
+  const caution = b.caution_kobo ?? 0, number = await bookingNumber(stmt, b.id), email = hasEmail(b.email) ? b.email : '';
+  return {kind:'invoice', number:'INV-'+number, paidOn:b.created ? b.created.slice(0,10) : today(), method:paymentMethods[b.method] ?? 'Bank Transfer',
+    guestName:b.guest_name || email.split('@')[0] || 'Guest', contact:[email, b.phone && '+'+b.phone].filter(Boolean).join(' · '),
+    booking:number, room:name, arrival:b.arrival, departure:b.departure, nights, lines,
+    subtotal, discount, tax:0, caution, total:stayTotal+caution, paid:b.paid_kobo+caution, balance:Math.max(0,stayTotal-b.paid_kobo)};
 }
 function receiptEmail(r, withHouseRules = false) {
   const sans = "Roboto,'Helvetica Neue',Helvetica,Arial,sans-serif", serif = "'Noto Serif','Droid Serif',Georgia,'Times New Roman',serif";
@@ -1875,6 +1899,12 @@ async function api(request, env, url) {
     if (!receipt) fail('Receipts are made for payments only.',404);
     return json({html:receiptEmail(receipt)[2], number:receipt.number, guestName:receipt.guestName, whatsapp:receipt.guestWhatsapp,
       room:receipt.room, arrival:receipt.arrival, departure:receipt.departure, booking:receipt.booking, member:receipt.member});
+  }
+  // A booking's invoice, for the owner's or a manager's browser to turn into a PDF (app.js downloadBookingInvoice).
+  if (get && path==='/api/booking-invoice') {
+    if (!canRunDesk(user)) fail('Owner or manager access required.',403);
+    const r = await bookingInvoice(stmt, String(url.searchParams.get('booking') ?? ''));
+    return json({html:receiptEmail(r)[2], number:r.number});
   }
   // The owner sent the receipt PDF on WhatsApp: noted so the payment leaves the "to send" list.
   if (!get && path==='/api/receipt-whatsapp-sent') {

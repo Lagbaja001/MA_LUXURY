@@ -73,4 +73,19 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   await owner('receipt-manual',{...filled, guestEmail:'kemi@example.test', send:true});
   assert.match(mail[1].subject,/receipt #RCT-/);
   assert.equal(mail[1].attachments.length,1);
+
+  // A booking made at the front desk has an invoice to download, numbered after the booking.
+  const {today} = await visitor('rooms');
+  const later = days => new Date(Date.parse(today)+days*86400000).toISOString().slice(0,10);
+  const booked = await owner('walk-in',{guestName:'Tunde Bakare',phone:'0803 765 4321',room:'westmont-max',arrival:later(10),departure:later(13),
+    total:'600000',paid:'200000',caution:'yes',method:'cash'});
+  assert.equal(booked.status,201);
+  assert.equal((await visitor('booking-invoice?booking='+booked.id)).status,401);
+  const bill = await owner('booking-invoice?booking='+booked.id);
+  assert.equal(bill.status,200);
+  assert.equal(bill.number,'INV-'+booked.number);
+  for (const part of ['INVOICE','PART PAID','Invoice date','Tunde Bakare','+2348037654321','Westmont Max',booked.number,'Cash',
+    '₦600,000.00','₦50,000.00','₦650,000.00','₦250,000.00','₦400,000.00']) assert.ok(bill.html.includes(part),part);
+  assert.equal((await owner('booking-invoice?booking='+booked.id)).number,bill.number);   // the same number every time
+  assert.equal((await owner('booking-invoice?booking=nope')).status,404);
 });

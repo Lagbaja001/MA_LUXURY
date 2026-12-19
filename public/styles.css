@@ -2155,3 +2155,5 @@ body:has(.ready) .site-footer { margin-top: 0; }
   .invoice-line label:first-child { grid-column: 1 / -1; }
   .invoice-line [data-remove-line] { grid-column: 1 / -1; justify-self: start; }
 }
+[data-booking-invoice] { display: inline-flex; align-items: center; gap: 8px; }
+.desk-saved p:has(> [data-booking-invoice]) { margin-block: 12px; }
