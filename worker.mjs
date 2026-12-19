@@ -828,7 +828,11 @@ async function receiptFor(stmt, transactionId) {
 function receiptEmail(r, withHouseRules = false) {
   const sans = "Roboto,'Helvetica Neue',Helvetica,Arial,sans-serif", serif = "'Noto Serif','Droid Serif',Georgia,'Times New Roman',serif";
   const e = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-  const paid = r.balance<=0, stamp = paid ? '#3da25e' : '#edb12d';
+  // r.kind 'invoice' (from the invoice maker) draws the same page as an invoice: what is owed rather than what was received.
+  const invoice = r.kind==='invoice', heading = invoice ? 'Invoice' : 'Receipt';
+  const paid = r.balance<=0, unpaid = invoice && !paid && r.paid<=0;
+  const stamp = paid ? '#3da25e' : unpaid ? '#d0473b' : '#edb12d', stampText = paid ? 'PAID' : unpaid ? 'UNPAID' : 'PART PAID';
+  const contact = r.contact ?? (r.guestEmail || (r.guestWhatsapp ? '+'+r.guestWhatsapp : 'Walk-in guest'));
   const label = text => `<div style="font:700 13px/1.3 ${sans};letter-spacing:1.6px;color:#8c8b89;text-transform:uppercase">${text}</div>`;
   const small = text => `<div style="font:400 11px/1.7 ${sans};color:#676662">${text}</div>`;
   const total = (name, amount) => `<tr><td style="padding:9px 0;font:400 12px/1.4 ${sans};color:#77756f">${name}</td><td align="right" style="padding:9px 0;font:700 12px/1.4 ${sans};color:#222">${amount}</td></tr>`;
@@ -841,7 +845,7 @@ function receiptEmail(r, withHouseRules = false) {
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif:wght@400;700&family=Roboto:wght@400;700&display=swap" rel="stylesheet">
 <style>@media (max-width:540px){.hpad{padding:34px 26px 34px!important}.bpad{padding-left:24px!important;padding-right:24px!important}.title{font-size:20px!important;letter-spacing:.5px!important}.col{display:block!important;width:100%!important;padding:0 0 22px!important}.stay td{display:block!important;width:100%!important;text-align:left!important}.stay td.dates{padding-top:10px!important}.cell{padding-left:6px!important;padding-right:6px!important}}</style>
 </head><body style="margin:0;padding:0;background:#f6f5f0;-webkit-text-size-adjust:100%">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0">Receipt ${e(r.number)} · ${e(receiptMoney(r.paid))} received · Balance ${e(receiptMoney(r.balance))}</div>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">${heading} ${e(r.number)} · ${invoice ? `Total ${e(receiptMoney(r.total))}` : `${e(receiptMoney(r.paid))} received`} · Balance ${e(receiptMoney(r.balance))}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f5f0"><tr><td align="center" style="padding:14px 0 0">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%">
 <tr><td style="padding:0 12px">
@@ -853,23 +857,23 @@ function receiptEmail(r, withHouseRules = false) {
       <td valign="middle" style="padding-left:13px"><div class="title" style="font:700 25px/1.15 ${serif};letter-spacing:1.2px;color:#f1f1f1">M.A Luxury Apartments</div>
         <div style="font:400 11px/1.4 ${sans};color:#8a8a8a;padding-top:3px">Where Luxury Meets Comfort</div></td>
     </tr></table>
-    <div style="font:700 21px/1.2 ${sans};color:#ffffff;padding-top:30px">RECEIPT</div>
+    <div style="font:700 21px/1.2 ${sans};color:#ffffff;padding-top:30px">${heading.toUpperCase()}</div>
     <div style="font:700 12px/1.4 ${sans};color:#edb12d;padding-top:3px">#${e(r.number)}</div>
-    <div style="padding-top:9px"><span style="display:inline-block;border:2px solid ${stamp};border-radius:5px;padding:3px 12px;font:700 11px/1.3 ${sans};letter-spacing:2px;color:${stamp};transform:rotate(-4deg)">${paid ? 'PAID' : 'PART PAID'}</span></div>
+    <div style="padding-top:9px"><span style="display:inline-block;border:2px solid ${stamp};border-radius:5px;padding:3px 12px;font:700 11px/1.3 ${sans};letter-spacing:2px;color:${stamp};transform:rotate(-4deg)">${stampText}</span></div>
   </td></tr></table>
   </div>
 </td></tr>
 <tr><td style="padding:26px 12px 0"><div style="height:2px;background:#9a8035;background-image:linear-gradient(90deg,#131210 0%,#8b7633 30%,#c9aa48 50%,#8b7633 70%,#131210 100%);font-size:0;line-height:0">&nbsp;</div></td></tr>
 <tr><td class="bpad" style="padding:42px 57px 0">
   <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-    <td valign="top" style="padding-right:30px">${label('Date paid')}<div style="font:700 13px/1.4 ${sans};color:#222;padding-top:12px">${e(receiptDay(r.paidOn))}</div></td>
+    <td valign="top" style="padding-right:30px">${label(invoice ? 'Invoice date' : 'Date paid')}<div style="font:700 13px/1.4 ${sans};color:#222;padding-top:12px">${e(receiptDay(r.paidOn))}</div></td>
     <td valign="top">${label('Payment method')}<div style="font:700 13px/1.4 ${sans};color:#222;padding-top:12px">${e(r.method)}</div></td>
   </tr></table>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:42px"><tr>
     <td valign="top" width="50%" class="col" style="padding-right:12px">${label('From')}<div style="font:700 15px/1.4 ${sans};color:#111;padding:7px 0 8px">${BUSINESS.name}</div>
       ${small(BUSINESS.bookingEmail)}${small(BUSINESS.infoEmail)}${small(BUSINESS.phone)}${small(BUSINESS.address)}</td>
     <td valign="top" width="50%" class="col">${label('Bill to')}<div style="font:700 15px/1.4 ${sans};color:#111;padding:7px 0 8px">${e(r.guestName)}</div>
-      ${small(e(r.guestEmail || (r.guestWhatsapp ? '+'+r.guestWhatsapp : 'Walk-in guest')))}</td>
+      ${contact ? small(e(contact)) : ''}</td>
   </tr></table>
   <div style="height:1px;background:#e2e0da;margin:38px 0 30px;font-size:0;line-height:0">&nbsp;</div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="stay"><tr>
@@ -888,7 +892,7 @@ function receiptEmail(r, withHouseRules = false) {
     ${rule(1,'#77756f')}${big('BALANCE DUE',receiptMoney(r.balance))}${rule(2,'#c7a230')}
   </table>
   <div style="height:1px;background:#e2e0da;margin:44px 0 30px;font-size:0;line-height:0">&nbsp;</div>
-  ${label('Payment received via')}<div style="font:400 12px/1.5 ${sans};color:#676662;padding-top:8px">${e(r.method)}</div>
+  ${label(invoice ? 'Payment method' : 'Payment received via')}<div style="font:400 12px/1.5 ${sans};color:#676662;padding-top:8px">${e(r.method)}</div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:22px"><tr><td align="right">
     <table role="presentation" cellpadding="0" cellspacing="0"><tr><td align="center">
       <img src="${SITE}/email/receipt-signature.png" width="86" height="37" alt="" style="display:block;border:0;margin:0 auto">
@@ -900,14 +904,14 @@ function receiptEmail(r, withHouseRules = false) {
 ${withHouseRules ? '<tr><td align="center" style="padding:24px 28px 0;color:#555">Please read the attached guest house rules before your stay.</td></tr>' : ''}
 <tr><td align="center" style="padding:40px 24px 56px;font:700 13px/1.5 ${serif};color:#f4b11a">Thank you for choosing M.A Luxury Apartments.</td></tr>
 </table></td></tr></table></body></html>`;
-  const text = [`M.A Luxury Apartments — Receipt #${r.number}`, paid ? 'PAID' : 'PART PAID', '',
-    `Date paid: ${receiptDay(r.paidOn)}`, `Payment method: ${r.method}`, '', `Bill to: ${r.guestName}${r.guestEmail ? ` (${r.guestEmail})` : ''}`,
+  const text = [`M.A Luxury Apartments — ${heading} #${r.number}`, stampText, '',
+    `${invoice ? 'Invoice date' : 'Date paid'}: ${receiptDay(r.paidOn)}`, `Payment method: ${r.method}`, '', `Bill to: ${r.guestName}${r.guestEmail ? ` (${r.guestEmail})` : ''}`,
     `Check-in: ${receiptDay(r.arrival)}  Check-out: ${receiptDay(r.departure)}  Duration: ${r.nights} ${r.nights===1?'night':'nights'}`, ...(r.booking ? [`Booking number: ${r.booking}`] : []), '',
     ...r.lines.map(line => `${line.description}: ${line.nights} × ${receiptMoney(line.rate)} = ${receiptMoney(line.total)}`), '',
     `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount: ${receiptMoney(r.discount)}`, `Tax: ${receiptMoney(r.tax)}`, `Refundable caution deposit: ${receiptMoney(r.caution)}`,
     `TOTAL: ${receiptMoney(r.total)}`, `Deposit Paid: ${receiptMoney(r.paid)}`, `BALANCE DUE: ${receiptMoney(r.balance)}`, '',
     `${BUSINESS.name} · ${BUSINESS.phone}`, `Bookings: ${BUSINESS.bookingEmail}`, `Other enquiries: ${BUSINESS.infoEmail}`, BUSINESS.address, '', ...(withHouseRules ? ['Please read the attached guest house rules before your stay.', ''] : []), 'Thank you for choosing M.A Luxury Apartments.'].join('\n');
-  return [`Your M.A Luxury receipt #${r.number}`, text, html];
+  return [`Your M.A Luxury ${heading.toLowerCase()} #${r.number}`, text, html];
 }
 async function emailReceipt(env, stmt, transactionId) {
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return null;
@@ -951,6 +955,50 @@ function sampleReceipt() {
   const caution = room.cautionFeeKobo, subtotal = quote.totalKobo;
   return {number:receiptNumber(arrival, crypto.randomUUID()), paidOn:arrival, method:'Bank Transfer', nights:3, arrival, departure, lines,
     subtotal, discount:0, tax:0, caution, total:subtotal+caution, paid:subtotal+caution, balance:0, booking:'AB123456'};
+}
+// A receipt or invoice the owner fills in by hand on /owner/invoice, drawn by receiptEmail like every other receipt.
+// It records nothing: payments still go in through Finances.
+const isoDay = value => typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(Date.parse(value) || 0).toISOString().slice(0,10)===value;
+function manualReceipt(data) {
+  const kind = data.kind==='invoice' ? 'invoice' : 'receipt';
+  const money = (value, label) => {
+    const text = String(value ?? '').replace(/[₦,\s]/g,'');
+    if (!text) return 0;
+    const kobo = koboFromString(text);
+    if (kobo===null || kobo>99_999_999_999) fail(`Enter ${label} in naira, such as 50000 or 50000.50.`);
+    return kobo;
+  };
+  const guestName = requiredText(data.guestName,'the guest’s name',80);
+  const guestEmail = typeof data.guestEmail==='string' && data.guestEmail.trim() ? emailAddress(data.guestEmail) : '';
+  const phone = typeof data.guestPhone==='string' ? data.guestPhone.trim() : '';
+  const guestWhatsapp = phone ? whatsappNumber(phone) : null;
+  if (phone && !guestWhatsapp) fail('Enter a valid WhatsApp number, such as 0803 123 4567 or +44 7700 900123.');
+  if (!isoDay(data.arrival) || !isoDay(data.departure)) fail('Choose the check-in and checkout dates.');
+  const nights = Math.round((Date.parse(data.departure)-Date.parse(data.arrival))/86400000);
+  if (nights<1 || nights>366) fail('Checkout must be 1 to 366 nights after check-in.');
+  if (!isoDay(data.date)) fail(`Choose the ${kind==='invoice' ? 'invoice date' : 'date it was paid'}.`);
+  const method = paymentMethods[data.method] ?? fail('Choose how it is paid.');
+  if (!Array.isArray(data.lines) || !data.lines.length || data.lines.length>10) fail('Add one to ten lines.');
+  const lines = data.lines.map((line, i) => {
+    const description = requiredText(line?.description,`a description on line ${i+1}`,120);
+    const days = Number(line?.nights);
+    if (!Number.isInteger(days) || days<1 || days>366) fail(`Enter 1 to 366 days on line ${i+1}.`);
+    const rate = money(line?.rate,`the price on line ${i+1}`);
+    return {description, nights:days, rate, total:rate*days};
+  });
+  const subtotal = lines.reduce((sum, line) => sum+line.total, 0);
+  const discount = money(data.discount,'the discount'), tax = money(data.tax,'the tax'), caution = money(data.caution,'the caution deposit');
+  const paid = money(data.paid,'the amount paid');
+  if (discount>subtotal) fail('The discount is more than the subtotal.');
+  const total = subtotal-discount+tax+caution;
+  if (paid>total) fail('The amount paid is more than the total.');
+  // The number keeps its last four digits while the owner edits, so the preview, PDF and email all match.
+  const suffix = /^(?:RCT|INV)-\d{8}-(\d{4})$/.exec(String(data.number ?? ''))?.[1] ?? receiptNumber(data.date,crypto.randomUUID()).slice(-4);
+  const booking = typeof data.booking==='string' ? data.booking.trim().toUpperCase().slice(0,20) : '';
+  return {kind, number:`${kind==='invoice' ? 'INV' : 'RCT'}-${data.date.replaceAll('-','')}-${suffix}`, paidOn:data.date, method,
+    guestName, guestEmail, guestWhatsapp, contact:[guestEmail, guestWhatsapp && '+'+guestWhatsapp].filter(Boolean).join(' · '),
+    booking, room:lines[0].description, arrival:data.arrival, departure:data.departure, nights, lines,
+    subtotal, discount, tax, caution, total, paid, amount:paid, balance:total-paid};
 }
 const emailPage = (heading, body, button, link, footer) => `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1c1a1b">
     <p style="margin:0 0 24px;font:italic 600 20px Georgia,serif;color:#721c3c">MA Luxury</p>
@@ -1097,7 +1145,7 @@ export default {
         const [type, body] = assets[url.pathname];
         return new Response(body, {headers:{'Content-Type':type,'X-Content-Type-Options':'nosniff'}});
       }
-      if (request.method === 'GET' && /^\/$|^\/(stays|join|signup|account(?:\/(?:stays|membership|profile))?|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms|prices|occupancy|requests|blocked|admins|spending))?|staff(?:\/(?:activate|new-booking|log|requests|rooms))?|services|forgot|reset|confirm|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
+      if (request.method === 'GET' && /^\/$|^\/(stays|join|signup|account(?:\/(?:stays|membership|profile))?|owner(?:\/(?:partners|staff|caution-fees|finance|housekeeping|bookings|new-booking|log|reports|rooms|prices|occupancy|requests|blocked|admins|spending|invoice))?|staff(?:\/(?:activate|new-booking|log|requests|rooms))?|services|forgot|reset|confirm|room\/[a-z0-9-]+|apartment\/[a-z0-9-]+)\/?$/.test(url.pathname)) {
         // A filtered list (/stays?type=studio, or chosen dates) starts from the plain page, so the full list doesn't flash first.
         const ready = ['type','arrival','departure'].some(name=>url.searchParams.has(name)) ? null : pages[url.pathname.replace(/(.)\/$/,'$1')];
         return new Response(ready ?? shell, {headers:{
@@ -1880,6 +1928,22 @@ async function api(request, env, url) {
     }
     await stmt("DELETE FROM reports WHERE room='test-apartment'").run();
     return json({cleared:ids.length});
+  }
+  // The invoice maker (/owner/invoice): the page for a receipt or invoice filled in by hand, and emailing it if asked.
+  if (!get && path==='/api/receipt-manual') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    const r = manualReceipt(data);
+    let email = null;
+    if (data.send===true) {
+      if (!r.guestEmail) fail('Enter the guest’s email address to email it.');
+      if (!env.RESEND_API_KEY || !env.EMAIL_FROM) fail('Email isn’t set up yet.',503);
+      const receipt = r.kind==='receipt', copy = r.guestEmail===BUSINESS.email ? null : BUSINESS.email;
+      try { await sendEmail(env, r.guestEmail, ...receiptEmail(r,receipt), BUSINESS.bookingEmail, copy, receipt ? [houseRules] : undefined); }
+      catch (error) { console.error('Manual receipt email failed', error); fail('The email service refused this email: '+(error.reason ?? 'unknown reason'),502); }
+      email = r.guestEmail;
+    }
+    return json({html:receiptEmail(r)[2], number:r.number, kind:r.kind, guestName:r.guestName, whatsapp:r.guestWhatsapp, room:r.room,
+      arrival:r.arrival, departure:r.departure, booking:r.booking, total:r.total, balance:r.balance, email});
   }
   if (!get && path==='/api/receipt-sample') {
     if (user.role!=='owner') fail('Owner access required.',403);

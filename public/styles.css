@@ -2128,3 +2128,30 @@ body:has(.ready) .site-footer { margin-top: 0; }
   .find-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .find-dates button { grid-column: 1 / -1; }
 }
+
+/* ── Invoice maker (/owner/invoice): the form beside a live preview of the receipt ── */
+.invoice-maker { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 640px); gap: 16px; align-items: start; }
+.invoice-maker > .panel + .panel { margin-top: 0; }
+.invoice-maker .fields { align-items: end; }
+.invoice-step { margin: 12px 0 0; font-size: 1rem; font-weight: 700; letter-spacing: -.01em; }
+.invoice-hint { margin: 0; font-size: .9rem; }
+.invoice-line { display: grid; grid-template-columns: minmax(0, 1fr) 76px minmax(0, 150px) auto; gap: 10px; align-items: end; }
+#invoice-lines { display: grid; gap: 10px; }
+#invoice-lines .invoice-line [data-remove-line] { min-height: 44px; }
+#add-line { justify-self: start; }
+.invoice-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.invoice-actions button { display: inline-flex; align-items: center; gap: 8px; }
+.invoice-preview { position: sticky; top: 16px; }
+.invoice-frame { overflow: auto; max-height: calc(100dvh - 120px); border-radius: 10px; background: #f6f5f0; }
+.invoice-frame iframe { display: block; width: 100%; min-height: 400px; border: 0; }
+.invoice-frame p { margin: 0; padding: 48px 24px; text-align: center; }
+@media (max-width: 1100px) {
+  .invoice-maker { grid-template-columns: minmax(0, 1fr); }
+  .invoice-preview { position: static; }
+  .invoice-frame { max-height: none; }
+}
+@media (max-width: 560px) {
+  .invoice-line { grid-template-columns: 76px minmax(0, 1fr); }
+  .invoice-line label:first-child { grid-column: 1 / -1; }
+  .invoice-line [data-remove-line] { grid-column: 1 / -1; justify-self: start; }
+}

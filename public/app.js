@@ -1,4 +1,4 @@
-import {currentOffer, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods} from '/pricing.js';
+import {currentOffer, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods, shiftDate} from '/pricing.js';
 import {bookingWhatsappNumber} from '/booking-phone.js';
 import {initTracking} from '/tracking.js';
 
@@ -170,7 +170,7 @@ function toast(message, error=false) {
 }
 const ownerNav = [
   ['Operations',[['/owner','Today',icon.today],['/owner/bookings','Reservations',icon.calendar],['/stays','Apartments',icon.home],['/owner/rooms','Rooms',icon.key],['/owner/housekeeping','Cleaning',icon.clean],['/owner/requests','Requests',icon.bell],['/owner/reports','Reports',icon.report],['/owner/log','Log book',icon.book]]],
-  ['Money',[['/owner/finance','Finances',icon.money],['/owner/spending','Spending',icon.receipt],['/owner/prices','Prices',icon.tag],['/owner/occupancy','Occupancy',icon.chart],['/owner/caution-fees','Caution fees',icon.shield]]],
+  ['Money',[['/owner/finance','Finances',icon.money],['/owner/spending','Spending',icon.receipt],['/owner/invoice','Invoice maker',icon.report],['/owner/prices','Prices',icon.tag],['/owner/occupancy','Occupancy',icon.chart],['/owner/caution-fees','Caution fees',icon.shield]]],
   ['People',[['/owner/admins','Admins',icon.admin],['/owner/staff','Staff',icon.people],['/owner/blocked','Blocked guests',icon.ban],['/owner/partners','Partners',icon.building]]]
 ];
 const staffNav = () => [
@@ -3695,7 +3695,7 @@ function transactionForm(bookings,hasEmail=true) {
 }
 const paymentMethodLabels = {bank_transfer:'Bank transfer', pos:'POS', card:'Card', cash:'Cash', online:'Paid online'};
 function receiptPanel() {
-  return `<section class="panel receipt-panel">${panelHead('Guest receipts')}
+  return `<section class="panel receipt-panel">${panelHead('Guest receipts','<a class="button outline small" href="/owner/invoice">Make one by hand</a>')}
     <p class="muted">Every payment — online or recorded here — emails the guest a receipt. Send it on WhatsApp as a PDF from “Receipts to send on WhatsApp” above, or from the guest’s payments. Send yourself a sample to see the email: a two-bedroom apartment for 3 nights.</p>
     ${form('receipt-sample',`${input('Send to (separate addresses with commas)','email','text','inputmode="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" maxlength="400"')}
       <label><span>Guest name <span class="muted">(optional)</span></span><input name="name" maxlength="80" placeholder="Sample Guest"></label>`,'Send sample receipt')}
@@ -3727,11 +3727,10 @@ const loadScript = src => new Promise((resolve,reject)=>{
   const script = Object.assign(document.createElement('script'),{src,onload:resolve,onerror:()=>{ script.remove(); reject(Error('The PDF maker didn’t load. Check your connection and try again.')); }});
   document.head.appendChild(script);
 });
-// The emailed receipt, drawn exactly as guests see it, as a one-page PDF.
-async function receiptPdf(transaction) {
+// A receipt page (receiptEmail in worker.mjs), drawn exactly as guests see it, as a one-page PDF.
+async function documentPdf(html, filename) {
   await Promise.all([loadScript('/lib/html2canvas-1.4.1/html2canvas.min.js'),
     loadScript('/lib/jspdf-2.5.1/jspdf.umd.min.js')]);
-  const {html, number, whatsapp, guestName, room, arrival, departure, booking, member} = await api('receipt-document?transaction='+encodeURIComponent(transaction));
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden','true');
   frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:600px;height:1400px;border:0';
@@ -3748,9 +3747,16 @@ async function receiptPdf(transaction) {
     const canvas = await window.html2canvas(page.documentElement,{scale:2,useCORS:true,backgroundColor:'#f6f5f0',width:600,height,windowWidth:600,windowHeight:height});
     const pdf = new window.jspdf.jsPDF({unit:'px',format:[600,height],orientation:'portrait',hotfixes:['px_scaling']});
     pdf.addImage(canvas.toDataURL('image/jpeg',0.92),'JPEG',0,0,600,height);
-    return {file:new File([pdf.output('blob')],`MA Luxury receipt ${number}.pdf`,{type:'application/pdf'}),whatsapp,
-      guestName, text:receiptMessage(guestName, room, arrival, departure, booking, member)};
+    return new File([pdf.output('blob')],filename,{type:'application/pdf'});
   } finally { frame.remove(); }
+}
+// The emailed receipt for a recorded payment, as a PDF for the guest's WhatsApp.
+async function receiptPdf(transaction) {
+  await Promise.all([loadScript('/lib/html2canvas-1.4.1/html2canvas.min.js'),
+    loadScript('/lib/jspdf-2.5.1/jspdf.umd.min.js')]);
+  const {html, number, whatsapp, guestName, room, arrival, departure, booking, member} = await api('receipt-document?transaction='+encodeURIComponent(transaction));
+  return {file:await documentPdf(html,`MA Luxury receipt ${number}.pdf`),whatsapp,
+    guestName, text:receiptMessage(guestName, room, arrival, departure, booking, member)};
 }
 // The message that goes with the PDF in the guest's chat.
 function receiptMessage(guestName, room, arrival, departure, booking, member) {
@@ -3773,6 +3779,209 @@ function whatsappQueue(items) {
       ${whatsappRow(item)}</li>`).join('')}</ul></section>`;
 }
 
+/* ── Invoice maker: a receipt or invoice filled in by hand, in the design of the automatic receipt ──
+   The server draws the page (/api/receipt-manual, receiptEmail in worker.mjs), so it always matches what guests get.
+   Nothing is recorded: payments still go in through Finances. */
+async function invoiceMaker() {
+  const listed = [...rooms.filter(room=>!room.unlisted && !room.retired),...rooms.filter(room=>room.unlisted && !room.retired)];
+  const amountText = kobo => kobo ? (kobo/100).toLocaleString('en-US',{maximumFractionDigits:2}) : '';
+  const optional = text => `<span>${text} <span class="muted">(optional)</span></span>`;
+  const lineRow = (line={}) => `<div class="invoice-line">
+      <label>Description<input name="description" maxlength="120" value="${esc(line.description ?? '')}" placeholder="Westmont Max"></label>
+      <label>Days<input name="nights" type="number" min="1" max="366" inputmode="numeric" value="${esc(line.nights ?? '')}"></label>
+      <label>Price per night (₦)<input name="rate" data-amount inputmode="decimal" value="${esc(amountText(line.rate))}" placeholder="0"></label>
+      <button type="button" class="text-button danger" data-remove-line>Remove</button></div>`;
+  const methods = Object.entries(paymentMethodLabels).filter(([value])=>value!=='online');
+  main.innerHTML = ownerShell('Invoice maker',`<div class="invoice-maker">
+    <section class="panel">
+      <form id="invoice-form" class="form" novalidate>
+        <div>${choice('kind',[['receipt','Receipt'],['invoice','Invoice']],'receipt','aria-label="Document"')}</div>
+        <h2 class="invoice-step">Guest</h2>
+        <label>Guest name<input name="guestName" maxlength="80" autocomplete="off" required></label>
+        <div class="fields"><label>${optional('Email')}<input name="guestEmail" type="email" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="254"></label>
+          <label>${optional('WhatsApp number')}<input name="guestPhone" type="tel" maxlength="28" placeholder="0803 123 4567"></label></div>
+        <h2 class="invoice-step">Stay</h2>
+        <label>Apartment<select name="apartment"><option value="">Other (type it in below)</option>${listed.map(room=>`<option value="${esc(room.id)}">${esc(room.name)}</option>`).join('')}</select></label>
+        <div class="fields"><label>Check-in<input name="arrival" type="date" value="${today}" required></label>
+          <label>Checkout<input name="departure" type="date" value="${shiftDate(today,1)}" required></label></div>
+        <label>${optional('Booking number')}<input name="booking" maxlength="20" autocapitalize="characters"></label>
+        <h2 class="invoice-step">Lines</h2>
+        <p class="muted invoice-hint">Choosing an apartment and dates fills these in with its prices. You can change them.</p>
+        <div id="invoice-lines">${lineRow({nights:1})}</div>
+        <button type="button" class="outline small" id="add-line">Add a line</button>
+        <h2 class="invoice-step">Amounts</h2>
+        <div class="fields"><label>Discount (₦)<input name="discount" data-amount inputmode="decimal" placeholder="0"></label>
+          <label>Tax (₦)<input name="tax" data-amount inputmode="decimal" placeholder="0"></label></div>
+        <div class="fields"><label>Caution deposit (₦)<input name="caution" data-amount inputmode="decimal" placeholder="0"></label>
+          <label><span data-paid-label>Amount paid (₦)</span><input name="paid" data-amount inputmode="decimal" placeholder="0"></label></div>
+        <div class="fields"><label><span data-date-label>Date paid</span><input name="date" type="date" value="${today}" required></label>
+          <label><span data-method-label>Paid by</span><select name="method">${methods.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label></div>
+        <p class="notice" role="status" aria-live="polite"></p>
+        <div class="invoice-actions">
+          <button type="button" id="invoice-download">${icon.download}<span>Download PDF</span></button>
+          <button type="button" class="outline" id="invoice-whatsapp">Send on WhatsApp</button>
+          <button type="button" class="outline" id="invoice-email">Email to guest</button>
+        </div>
+        <p class="muted invoice-hint">This doesn’t record a payment. To record one, use Finances.</p>
+      </form>
+    </section>
+    <section class="panel invoice-preview" aria-labelledby="invoice-preview-title">
+      <div class="panel-head"><h2 id="invoice-preview-title">Preview</h2><span class="muted" id="invoice-number"></span></div>
+      <div class="invoice-frame"><iframe title="Preview of the receipt" sandbox="allow-same-origin" tabindex="-1"></iframe><p class="muted" id="invoice-empty">Enter the guest’s name to see the preview.</p></div>
+    </section></div>`,
+    {detail:'Make a receipt or invoice by hand, in the same design guests get by email.',actions:'<a class="button outline" href="/owner/finance">Finances</a>'});
+  wireLogout();
+  const formEl = document.getElementById('invoice-form');
+  wireAmounts(formEl);
+  const fields = formEl.elements, lines = document.getElementById('invoice-lines');
+  const noteEl = formEl.querySelector('.notice'), frame = main.querySelector('.invoice-preview iframe');
+  const kind = () => fields.kind.value || 'receipt';
+  const values = () => ({kind:kind(), guestName:fields.guestName.value, guestEmail:fields.guestEmail.value, guestPhone:fields.guestPhone.value,
+    arrival:fields.arrival.value, departure:fields.departure.value, booking:fields.booking.value,
+    discount:fields.discount.value, tax:fields.tax.value, caution:fields.caution.value, paid:fields.paid.value, date:fields.date.value, method:fields.method.value,
+    number:current?.number, lines:[...lines.querySelectorAll('.invoice-line')].map(row=>({description:row.querySelector('[name=description]').value,
+      nights:row.querySelector('[name=nights]').value, rate:row.querySelector('[name=rate]').value}))});
+  const nightsOf = () => Math.round((Date.parse(fields.departure.value)-Date.parse(fields.arrival.value))/86400000);
+  // An apartment and dates fill in the lines with its prices for those nights, and its caution deposit.
+  const fillLines = () => {
+    const room = roomFor(fields.apartment.value), nights = nightsOf();
+    if (!(nights>0)) return;
+    if (!room) {
+      const rows = lines.querySelectorAll('.invoice-line');
+      if (rows.length===1) rows[0].querySelector('[name=nights]').value = nights;
+      return;
+    }
+    const quote = quoteStay(room,fields.arrival.value,fields.departure.value);
+    const filled = quote ? quote.lines.map(line=>({description:quote.lines.length>1 ? `${room.name} · ${line.label}` : room.name, nights:line.nights, rate:line.rateKobo}))
+      : [{description:room.name, nights}];
+    lines.innerHTML = filled.map(lineRow).join('');
+    fields.caution.value = amountText(room.cautionFeeKobo ?? 0);
+  };
+  const syncKind = () => {
+    const invoice = kind()==='invoice';
+    formEl.querySelector('[data-date-label]').textContent = invoice ? 'Invoice date' : 'Date paid';
+    formEl.querySelector('[data-method-label]').textContent = invoice ? 'Payment method' : 'Paid by';
+    formEl.querySelector('[data-paid-label]').textContent = invoice ? 'Already paid (₦)' : 'Amount paid (₦)';
+    frame.title = `Preview of the ${invoice ? 'invoice' : 'receipt'}`;
+  };
+  let current = null, pdf = null, asked = 0, timer;
+  const showError = message => { noteEl.setAttribute('data-error',''); noteEl.textContent = message; };
+  const clearNote = () => { noteEl.removeAttribute('data-error'); noteEl.textContent = ''; };
+  // Asks the server for the page; the latest answer wins. Returns the document, or throws why it can't be made.
+  const refresh = async () => {
+    clearTimeout(timer);
+    const mine = ++asked;
+    const result = await api('receipt-manual',values());
+    if (mine===asked) {
+      if (result.html!==current?.html) pdf = null;
+      current = result;
+      frame.srcdoc = result.html;
+      frame.hidden = false;
+      document.getElementById('invoice-empty').hidden = true;
+      document.getElementById('invoice-number').textContent = '#'+result.number;
+      clearNote();
+    }
+    return result;
+  };
+  const schedule = () => {
+    clearTimeout(timer);
+    pdf = null;
+    whatsappButton.textContent = 'Send on WhatsApp';
+    timer = setTimeout(()=>{ if (fields.guestName.value.trim()) refresh().catch(error=>showError(error.message)); },400);
+  };
+  frame.hidden = true;
+  frame.addEventListener('load',()=>{ frame.style.height = (frame.contentDocument?.documentElement.scrollHeight ?? 1400)+'px'; });
+  formEl.addEventListener('input',event=>{ if (event.target.name==='kind') syncKind(); schedule(); });
+  formEl.addEventListener('change',event=>{
+    if (['apartment','arrival','departure'].includes(event.target.name)) fillLines();
+    if (event.target.name==='arrival' && fields.departure.value<=fields.arrival.value) { fields.departure.value = shiftDate(fields.arrival.value,1); fillLines(); }
+    schedule();
+  });
+  document.getElementById('add-line').addEventListener('click',()=>{
+    if (lines.children.length>=10) return toast('Up to ten lines.',true);
+    lines.insertAdjacentHTML('beforeend',lineRow({nights:Math.max(1,nightsOf() || 1)}));
+    lines.lastElementChild.querySelector('input').focus();
+    schedule();
+  });
+  lines.addEventListener('click',event=>{
+    if (!event.target.closest('[data-remove-line]')) return;
+    if (lines.children.length===1) return toast('Keep at least one line.',true);
+    event.target.closest('.invoice-line').remove();
+    schedule();
+  });
+  const fileName = doc => `MA Luxury ${doc.kind} ${doc.number}.pdf`;
+  const message = doc => {
+    const first = doc.guestName.trim().split(/\s+/)[0], day = iso => shortDate.format(new Date(iso));
+    return doc.kind==='invoice'
+      ? `Hi ${first}, here’s your invoice for your stay at ${doc.room} (${day(doc.arrival)} – ${day(doc.departure)}). The balance due is ${naira(doc.balance)}. Thank you for choosing M.A Luxury Apartments.`
+      : receiptMessage(doc.guestName, doc.room, doc.arrival, doc.departure, doc.booking, true);
+  };
+  // Makes the page and its PDF for what the form says now, or shows why it can't.
+  const ready = async () => {
+    if (!fields.guestName.value.trim()) { fields.guestName.focus(); throw Error('Enter the guest’s name.'); }
+    const doc = await refresh();
+    if (!pdf || pdf.html!==doc.html) pdf = {html:doc.html, file:await documentPdf(doc.html,fileName(doc))};
+    return {doc, file:pdf.file};
+  };
+  const busy = async (button, working, task) => {
+    const label = button.innerHTML;
+    button.disabled = true;
+    button.textContent = working;
+    try { return await task(); }
+    catch (error) { showError(error.message); }
+    finally { button.disabled = false; button.innerHTML = label; }
+  };
+  document.getElementById('invoice-download').addEventListener('click',event=>busy(event.currentTarget,'Making PDF…',async()=>{
+    const {file} = await ready();
+    downloadFile(file);
+    toast('PDF downloaded.');
+  }));
+  document.getElementById('invoice-email').addEventListener('click',event=>busy(event.currentTarget,'Sending…',async()=>{
+    if (!fields.guestEmail.value.trim()) { fields.guestEmail.focus(); throw Error('Enter the guest’s email address to email it.'); }
+    if (!fields.guestName.value.trim()) { fields.guestName.focus(); throw Error('Enter the guest’s name.'); }
+    const {email, kind:sent} = await api('receipt-manual',{...values(),send:true});
+    toast(`${sent==='invoice' ? 'Invoice' : 'Receipt'} emailed to ${email}.`);
+  }));
+  // WhatsApp, as for recorded payments: on a phone, Share with the PDF and the message (phones only open Share
+  // straight from a tap, so if the PDF took a while it asks for a second tap); on a computer, WhatsApp Web opens on
+  // the guest's chat with the message typed and the PDF downloads to drag in.
+  const iPhone = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints>1 && /Macintosh/.test(navigator.userAgent));
+  const onPhone = iPhone || /Android/i.test(navigator.userAgent);
+  const whatsappButton = document.getElementById('invoice-whatsapp');
+  whatsappButton.addEventListener('click',async()=>{
+    if (!onPhone) {
+      const chat = window.open('about:blank','ma-whatsapp-web');
+      const done = await busy(whatsappButton,'Making PDF…',async()=>{
+        const {doc, file} = await ready(), phone = doc.whatsapp;
+        if (chat) chat.location.href = phone ? `https://web.whatsapp.com/send?phone=${encodeURIComponent(phone)}&text=${encodeURIComponent(message(doc))}` : 'https://web.whatsapp.com/';
+        downloadFile(file);
+        toast(phone ? 'WhatsApp Web is open on the guest’s chat with the message typed. Drag the downloaded PDF into the chat and press Enter.' : 'Open the guest’s chat in WhatsApp Web, then drag the downloaded PDF into it.');
+        return true;
+      });
+      if (!done) chat?.close();
+      return;
+    }
+    // pdf is cleared whenever the form changes, so one that matches the preview is for what the form says now.
+    const madeFor = pdf && current && pdf.html===current.html ? {doc:current, file:pdf.file} : null;
+    if (!madeFor) {
+      await busy(whatsappButton,'Making PDF…',async()=>{ await ready(); });
+      if (pdf) { whatsappButton.textContent = 'Share PDF to WhatsApp'; toast('PDF ready. Tap Share PDF to WhatsApp.'); }
+      return;
+    }
+    whatsappButton.textContent = 'Send on WhatsApp';
+    if (navigator.canShare?.({files:[madeFor.file]})) {
+      try { await navigator.share({files:[madeFor.file], text:message(madeFor.doc)}); toast('Shared. Check it went to the right chat.'); }
+      catch (error) { if (error.name!=='AbortError') showError('Sharing didn’t work here. Download the PDF and attach it in WhatsApp.'); }
+      return;
+    }
+    downloadFile(madeFor.file);
+    if (madeFor.doc.whatsapp) setTimeout(()=>{ location.href = `https://wa.me/${madeFor.doc.whatsapp}?text=${encodeURIComponent(message(madeFor.doc))}`; },700);
+    toast('PDF saved. In the chat, tap 📎 → Document → the PDF → Send.');
+  });
+  syncKind();
+  fillLines();
+  fields.guestName.focus();
+}
 // The business's money by day: received (from the records workbook, then the website), refunds and spending.
 function moneyTable(rows) {
   if (!rows.length) return '<p class="muted">No money in or out in this period.</p>';
@@ -3952,7 +4161,7 @@ async function init() {
   if (!user) for (const name of Object.keys(window.early ?? {})) api(name).catch(()=>{});   // signed out since: close what page.html asked for
   const accountLink=document.getElementById('account-link');
   if (path==='/stays' || path.startsWith('/apartment/')) document.getElementById('apartments-link')?.setAttribute('aria-current','page');
-  const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/new-booking':'New booking','/staff/new-booking':'New booking','/owner/log':'Log book','/staff/log':'Log book','/owner/prices':'Prices','/owner/occupancy':'Occupancy','/owner/spending':'Spending','/owner/requests':'Requests','/staff/requests':'Requests','/staff/rooms':'Rooms','/owner/blocked':'Blocked guests','/owner/admins':'Admins','/confirm':'Confirm your email','/owner/finance':'Finances',
+  const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/new-booking':'New booking','/staff/new-booking':'New booking','/owner/log':'Log book','/staff/log':'Log book','/owner/prices':'Prices','/owner/occupancy':'Occupancy','/owner/spending':'Spending','/owner/requests':'Requests','/staff/requests':'Requests','/staff/rooms':'Rooms','/owner/blocked':'Blocked guests','/owner/admins':'Admins','/confirm':'Confirm your email','/owner/finance':'Finances','/owner/invoice':'Invoice maker',
     '/owner/caution-fees':'Caution fees','/owner/rooms':'Rooms','/owner/partners':'Partners','/owner/staff':'Staff','/staff':'Staff portal'};
   const pageTitle = path==='/stays' ? 'Apartments' : consoleTitles[path] ?? (path==='/join' ? 'Become a member' : path==='/signup' ? 'Create an account' : path.startsWith('/account') ? 'My account' : roomFor(path.split('/')[2])?.name);
   if (pageTitle) document.title = pageTitle+' | MA Luxury';
@@ -3991,6 +4200,7 @@ async function init() {
       if (path==='/owner/housekeeping') return housekeeping();
       if (path==='/owner/caution-fees') return cautionFees();
       if (path==='/owner/finance') return finance();
+      if (path==='/owner/invoice') return invoiceMaker();
       return owner();
     }
     main.innerHTML=`<section class="narrow section"><h1>Access restricted</h1><p>Sign in with an account for this portal.</p>${logout}</section>`;
