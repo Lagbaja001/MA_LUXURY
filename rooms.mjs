@@ -52,17 +52,17 @@ const standardRates = [
   {from:'2000-01-01', rates:{
     'countryside-max':180000, 'westmont-max':150000, 'streamwood-max':130000, 'derry-max':130000,
     westmont:120000, streamwood:100000, derry:100000,
-    'westmont-studio':70000, 'streamwood-studio':60000, 'derry-studio':50000, 'plydon-hills':50000, 'test-apartment':500}},
+    'westmont-studio':70000, 'streamwood-studio':60000, 'derry-studio':50000, 'plydon-hills':50000}},
   {from:'2026-12-10', rates:{
     'countryside-max':200000, 'westmont-max':170000, 'streamwood-max':150000, 'derry-max':140000,
     westmont:150000, streamwood:130000, derry:120000,
-    'westmont-studio':80000, 'streamwood-studio':70000, 'derry-studio':60000, 'plydon-hills':50000, 'test-apartment':500}}
+    'westmont-studio':80000, 'streamwood-studio':70000, 'derry-studio':60000, 'plydon-hills':50000}}
 ];
 // December peak rates: the nights of 16–31 December, every year (from 15 December in 2026, see pricing.js).
 const decemberRates = {
   'countryside-max':250000, 'westmont-max':230000, 'streamwood-max':220000, 'derry-max':210000,
   westmont:180000, streamwood:160000, derry:150000,
-  'westmont-studio':100000, 'streamwood-studio':80000, 'derry-studio':70000, 'plydon-hills':60000, 'test-apartment':500
+  'westmont-studio':100000, 'streamwood-studio':80000, 'derry-studio':70000, 'plydon-hills':60000
 };
 
 // Included in every MA Luxury apartment (studios have standard YouTube, apartments YouTube Premium).
@@ -78,10 +78,6 @@ export const rooms = [
   ...convertible('streamwood','Streamwood'),
   {id:'plydon-hills', name:'Clarendon Hills Studio', type:'studio', resources:['plydon-hills'],
     description:'A standalone studio with its own kitchenette and bathroom. Maximum 2 guests.',
-    features:studioFeatures},
-  // ₦500 apartment for testing online payment. Unlisted: only reachable at /apartment/test-apartment.
-  {id:'test-apartment', name:'Test Apartment', type:'studio', resources:['test-apartment'], unlisted:true,
-    description:'For testing payments only. This is not a real apartment.',
     features:studioFeatures}
 ].map(room => {
   const rates = {standard:standardRates.map(({from,rates})=>({from,rate:rates[room.id]})), december:decemberRates[room.id]};
@@ -93,7 +89,10 @@ export const rooms = [
 export const legacyRooms = [
   {id:'201',name:'The Residence',type:'three-bedroom'},
   {id:'301',name:'The Grand Suite',type:'two-bedroom'},
-  {id:'101',name:'The Studio',type:'studio'}
+  {id:'101',name:'The Studio',type:'studio'},
+  // The ₦500 apartment once used for testing online payment, removed 19 Dec 2026. Kept so test bookings still in the
+  // records show its name until the owner clears them (Reservations › Clear test bookings). It can't be booked or seen.
+  {id:'test-apartment',name:'Test Apartment',type:'studio',unlisted:true}
 ].map(room => ({...layouts[room.type],...room,resources:[room.id],retired:true}));
 
 const picture = (file, label, text = '') => ({src:`/previews/${file}.webp`,label,text});
@@ -203,6 +202,5 @@ export const roomPhotography = {
       picture('clarendon-bathroom-full','Bathroom'),
       picture('clarendon-hills-outdoor-lounge','Outdoor sit-out','An outdoor seating area with views over the neighbourhood.')
     ]
-  },
-  'test-apartment': {scenes:[picture('clarendon-bedroom-full','Bedroom')]}
+  }
 };

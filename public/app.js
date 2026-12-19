@@ -4185,7 +4185,7 @@ async function init() {
   if (path==='/stays' || path.startsWith('/apartment/')) document.getElementById('apartments-link')?.setAttribute('aria-current','page');
   const consoleTitles = {'/owner':'Today','/owner/bookings':'Reservations','/owner/housekeeping':'Cleaning','/owner/reports':'Reports','/owner/new-booking':'New booking','/staff/new-booking':'New booking','/owner/log':'Log book','/staff/log':'Log book','/owner/prices':'Prices','/owner/occupancy':'Occupancy','/owner/spending':'Spending','/owner/requests':'Requests','/staff/requests':'Requests','/staff/rooms':'Rooms','/owner/blocked':'Blocked guests','/owner/admins':'Admins','/confirm':'Confirm your email','/owner/finance':'Finances','/owner/invoice':'Invoice maker',
     '/owner/caution-fees':'Caution fees','/owner/rooms':'Rooms','/owner/partners':'Partners','/owner/staff':'Staff','/staff':'Staff portal'};
-  const pageTitle = path==='/stays' ? 'Apartments' : consoleTitles[path] ?? (path==='/join' ? 'Become a member' : path==='/signup' ? 'Create an account' : path.startsWith('/account') ? 'My account' : roomFor(path.split('/')[2])?.name);
+  const pageTitle = path==='/stays' ? 'Apartments' : consoleTitles[path] ?? (path==='/join' ? 'Become a member' : path==='/signup' ? 'Create an account' : path.startsWith('/account') ? 'My account' : (room => room && !(room.retired && room.unlisted) ? room.name : undefined)(roomFor(path.split('/')[2])));
   if (pageTitle) document.title = pageTitle+' | MA Luxury';
   if(user){document.getElementById('join-link')?.remove();accountLink.textContent=user.role==='guest'?'Account':'Dashboard';accountLink.href=user.role==='guest'?'/account':'/'+user.role;}
   if (path==='/' || path==='/stays') {
@@ -4231,7 +4231,7 @@ async function init() {
   const roomId=path.split('/')[2];
   let room=roomFor(roomId);
   if (path.startsWith('/room/')) return services(roomId);  // Older per-apartment QR codes still work.
-  if (!room) {main.innerHTML='<section class="frame section"><h1>Apartment unavailable</h1><a class="button" href="/stays">Browse apartments</a></section>';return;}
+  if (!room || (room.retired && room.unlisted)) {main.innerHTML='<section class="frame section"><h1>Apartment unavailable</h1><a class="button" href="/stays">Browse apartments</a></section>';return;}
   if (!room.retired && !room.unlisted) initTracking(!user);
   return apartment(room);
 }

@@ -99,7 +99,6 @@ test('a new booking charges and records its refundable caution deposit once', as
   assert.ok(price.discount_kobo>0);
   assert.equal(price.discount_kobo,Math.round((price.total_kobo+price.discount_kobo)*.05));
   assert.equal(booking.totalKobo,price.total_kobo+5_000_000);
-  assert.equal((await book('test-apartment')).totalKobo,100_000);
   let checkoutTotal;
   let paidAmount;
   const fetchBachs = t.mock.method(globalThis,'fetch',async (url,options)=>{

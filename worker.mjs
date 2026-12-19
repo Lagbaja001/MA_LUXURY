@@ -1935,7 +1935,8 @@ async function api(request, env, url) {
     const whatsapp = await whatsappReceiptFor(env, stmt, data.transaction, true);
     return json({email, whatsapp});
   }
-  // Wipe every booking made on the ₦500 test apartment (payments, receipts, IDs, cleaning) but keep the apartment.
+  // Wipe every booking made on the ₦500 test apartment (payments, receipts, IDs, cleaning). The apartment itself was
+  // removed on 19 Dec 2026; this stays so any test bookings left in the records can still be cleared.
   if (!get && path==='/api/test-records-clear') {
     if (user.role!=='owner') fail('Owner access required.',403);
     const ids = (await all("SELECT id FROM bookings WHERE room='test-apartment'")).map(row => row.id);

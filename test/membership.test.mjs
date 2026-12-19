@@ -71,9 +71,12 @@ test('every booking gets its own number, two letters and six digits',async()=>{
   assert.throws(()=>db.prepare('INSERT INTO booking_numbers VALUES (?,?,?)').run([...numbers][0],'another','now'));
   const repair = await owner('repair-blocks',{room:'derry',arrival:day(1),departure:day(2),reason:'Tap'});
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM booking_numbers WHERE booking=?').get(repair.id).n,0);
-  // Clearing test bookings never frees their numbers.
-  const trial = await walkIn('Trial',{room:'test-apartment'});
-  await owner('test-records-clear',{});
+  // The test apartment is gone: it can't be booked, and clearing the test bookings left from it never frees their numbers.
+  assert.equal((await owner('walk-in',{guestName:'Trial',room:'test-apartment',arrival:day(3),departure:day(4)})).code,410);
+  const trial = await walkIn('Trial',{arrival:day(300),departure:day(301)});
+  db.prepare("UPDATE bookings SET room='test-apartment' WHERE id=?").run(trial.id);
+  assert.equal((await owner('test-records-clear',{})).cleared,1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM bookings WHERE id=?').get(trial.id).n,0);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM booking_numbers WHERE number=?').get(trial.number).n,1);
 });
 

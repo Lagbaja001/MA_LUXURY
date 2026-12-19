@@ -83,7 +83,6 @@ test('prices and offers change new quotes only, and can be planned ahead or remo
   const offered = await apartment('westmont'), plain = quoteBooking(offered,'2027-03-04','2027-03-05').totalKobo;
   const quote = quoteBooking(offered,'2027-03-04','2027-03-08');
   assert.deepEqual(quote.lines.map(line=>[line.label,line.nights,line.rateKobo]),[['Standard rate',1,plain],['March offer',2,plain*.8],['Standard rate',1,plain]]);
-  assert.deepEqual((await apartment('test-apartment')).rates.offers,[]);
   // The server charges the offer price, not only the page.
   const walkIn = await owner('walk-in',{guestName:'Offer Guest',room:'westmont',arrival:'2027-03-05',departure:'2027-03-06'});
   assert.equal(walkIn.total,plain*.8);
