@@ -1,4 +1,4 @@
-import {currentOffer, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods, regularStay, shiftDate, stayLineDescriptions} from '/pricing.js';
+import {currentOffer, extensionPrice, longStayNote, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods, regularStay, shiftDate, stayLineDescriptions} from '/pricing.js';
 import {bookingWhatsappNumber} from '/booking-phone.js';
 import {initTracking} from '/tracking.js';
 
@@ -1684,8 +1684,9 @@ async function services(preferRoom='', feedback='') {
   // Show what the extra nights cost as the guest picks a date.
   const extendForm = document.getElementById('extend');
   const showQuote = () => {
-    const quote = room && quoteStay(room, stay.departure, extendForm.departure.value);
-    extendForm.querySelector('.extend-quote').textContent = quote ? `${plural(nightsBetween(stay.departure, extendForm.departure.value),'extra night')} · ${naira(quote.totalKobo)}` : '';
+    const quote = room && extensionPrice(room, stay.arrival, stay.departure, extendForm.departure.value);
+    extendForm.querySelector('.extend-quote').textContent = quote ? `${plural(nightsBetween(stay.departure, extendForm.departure.value),'extra night')} · ${naira(quote.totalKobo)}${
+      quote.discountPercent ? ` (your whole stay now gets ${quote.discountPercent}% off for staying longer)` : ''}` : '';
   };
   if (extendForm) {
     extendForm.departure.addEventListener('input', showQuote);
@@ -2471,17 +2472,20 @@ function bookingChange(b) {
 }
 function wireBookingChanges(root, refresh) {
   wireAmounts(root);
-  const priceFor = form => {
+  const quoteFor = form => {
     const room = roomFor(form.elements.room.value), arrival = form.elements.arrival.value, departure = form.elements.departure.value;
-    return room && validDate(arrival) && validDate(departure) ? quoteBooking(room,arrival,departure)?.totalKobo ?? null : null;
+    return room && validDate(arrival) && validDate(departure) ? quoteBooking(room,arrival,departure) : null;
   };
+  const priceFor = form => quoteFor(form)?.totalKobo ?? null;
   // The website price for the new stay, next to what this booking costs now, so the desk knows what to ask for.
   const hint = form => {
     const price = priceFor(form), quoted = Number(form.dataset.quoted), later = form.elements.extra.value==='later';
     const days = nightsBetween(form.elements.arrival.value,form.elements.departure.value);
     const gap = price && quoted ? price-quoted : 0;
-    form.querySelector('.change-hint').innerHTML = !price ? '' : `Website price for ${nightLabel(days)}: ${esc(naira(price))}${gap ? `, ${esc(naira(Math.abs(gap)))} ${gap>0 ? 'more' : 'less'} than this booking` : ''}.${
-      later && koboIn(form.elements.total.value)!==price ? ` <button type="button" class="text-button" data-use-price="${price}">Use this price</button>` : ''}`;
+    const discount = longStayNote(quoteFor(form));
+    // "Use this price" whatever is chosen: it switches to "Change total" with the website price, long-stay discount included.
+    form.querySelector('.change-hint').innerHTML = !price ? '' : `Website price for ${nightLabel(days)}: ${esc(naira(price))}${discount ? ` (${esc(discount)} included)` : ''}${gap ? `, ${esc(naira(Math.abs(gap)))} ${gap>0 ? 'more' : 'less'} than this booking` : ''}.${
+      (later ? koboIn(form.elements.total.value)!==price : price!==quoted) ? ` <button type="button" class="text-button" data-use-price="${price}">Use this price</button>` : ''}`;
   };
   const answer = form => {
     for (const part of form.querySelectorAll('[data-answer]')) part.hidden = part.disabled = !part.dataset.answer.split(' ').includes(form.elements.extra.value);
@@ -2501,6 +2505,8 @@ function wireBookingChanges(root, refresh) {
     const use = event.target.closest('[data-use-price]');
     if (!use) return;
     const form = use.closest('form');
+    form.querySelector('[name=extra][value=later]').checked = true;
+    answer(form);
     form.elements.total.value = amountText(Number(use.dataset.usePrice));
     hint(form);
   });
@@ -3932,7 +3938,7 @@ async function invoiceMaker() {
     lines.innerHTML = filled.map(lineRow).join('');
     const discount = stay ? stay.totalKobo-(quote?.totalKobo ?? stay.offeredKobo) : 0;
     fields.discount.value = amountText(discount);
-    fields.discountNote.value = discount ? [...(stay.offeredKobo<stay.totalKobo ? stay.offers : []),...(quote?.discountPercent ? [`long stay ${quote.discountPercent}%`] : [])].join(', ') : '';
+    fields.discountNote.value = discount ? [...(stay.offeredKobo<stay.totalKobo ? stay.offers : []),...(quote?.discountPercent ? [longStayNote(quote)] : [])].join(', ') : '';
     fields.caution.value = amountText(room.cautionFeeKobo ?? 0);
   };
   // A booking number fills in everything from that booking (/api/booking-lookup): the guest, apartment and dates, each

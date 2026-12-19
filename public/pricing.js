@@ -115,6 +115,24 @@ export const longStayTiers = [
   {minNights:32, percent:10},
 ];
 
+// The long-stay discount in words, with the nights its band covers: "long stay 7.5% for 16–31 nights".
+// The bands are the tiers above, up to 90 nights (the longest stay priced online).
+export function longStayNote(quote) {
+  const index = longStayTiers.findIndex(tier => tier.percent===quote?.discountPercent);
+  if (!quote?.discountPercent || index<0) return '';
+  const last = longStayTiers[index+1] ? longStayTiers[index+1].minNights-1 : 90;
+  return `long stay ${quote.discountPercent}% for ${longStayTiers[index].minNights}–${last} nights`;
+}
+
+// What it costs to move a stay's checkout from `departure` to `later`: the whole stay priced again, so the long-stay
+// discount follows the new length (6 nights extended to 10 get 5% off all 10), less what the shorter stay cost.
+export function extensionPrice(room, arrival, departure, later) {
+  const before = quoteBooking(room, arrival, departure), after = quoteBooking(room, arrival, later);
+  if (before && after) return {totalKobo:Math.max(0,after.totalKobo-before.totalKobo), discountPercent:after.discountPercent, quote:after};
+  const extra = quoteStay(room, departure, later);
+  return extra ? {totalKobo:extra.totalKobo, discountPercent:0, quote:null} : null;
+}
+
 // Discounts on new MA Luxury bookings, after pricing each night at its applicable rate.
 export function quoteBooking(room, arrival, departure) {
   const stay = quoteStay(room, arrival, departure);

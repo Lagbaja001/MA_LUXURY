@@ -146,7 +146,7 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   assert.equal(long.discountPercent,5);
   const stay = await owner('walk-in',{guestName:'Femi Ade',room:'westmont',arrival:later(60),departure:later(70)});
   const longBill = (await owner('booking-invoice?booking='+stay.id)).html;
-  for (const part of ['−'+naira(long.discountKobo),'(long stay 5%)',naira(long.totalKobo+5_000_000)]) assert.ok(longBill.includes(part),part);
+  for (const part of ['−'+naira(long.discountKobo),'(long stay 5% for 8–15 nights)',naira(long.totalKobo+5_000_000)]) assert.ok(longBill.includes(part),part);
 
   // The same on the receipt for a payment, and the reason typed into the invoice maker.
   const paid = await owner('walk-in',{guestName:'Bisi Ola',room:'westmont-max',arrival:later(80),departure:later(82),total:'300000',paid:'300000',method:'pos'});
@@ -172,7 +172,7 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   // The same stay booked in Darien at the website price: 7.5% off for 19 nights.
   db.prepare("UPDATE booking_prices SET total_kobo=219225000,discount_kobo=17775000 WHERE booking='moved-1'").run();
   const fresh = (await owner('booking-invoice?booking=moved-1')).html;
-  for (const part of ['(long stay 7.5%)','−₦177,750.00','₦2,242,250.00']) assert.ok(fresh.includes(part),part);
+  for (const part of ['(long stay 7.5% for 16–31 nights)','−₦177,750.00','₦2,242,250.00']) assert.ok(fresh.includes(part),part);
   assert.ok(!fresh.includes('agreed price'));
   const online = await owner('booking-invoice?booking=online-1');
   assert.equal(online.status,200);

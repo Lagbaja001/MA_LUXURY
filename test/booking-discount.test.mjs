@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {currentOffer, nightlyRate, quoteBooking, quoteStay, shiftDate} from '../public/pricing.js';
+import {currentOffer, extensionPrice, longStayNote, nightlyRate, quoteBooking, quoteStay, shiftDate} from '../public/pricing.js';
 
 const room = {rates:{standard:[{from:'2026-01-01',rate:1000}],december:2000}};
 const arrival = '2026-12-10';
@@ -33,4 +33,22 @@ test('December rates started on 15 December in 2026 and start on the 16th in oth
     assert.equal(currentOffer(room,night),null,night);
   }
   for (const night of ['2027-01-01','2027-12-15']) assert.equal(nightlyRate(room,night).rateKobo,100_000,night);
+});
+
+test('the long-stay bands read as the owner’s table: 0%, 5%, 7.5% and 10%',()=>{
+  for (const [nights,note] of [[7,''],[8,'long stay 5% for 8–15 nights'],[15,'long stay 5% for 8–15 nights'],[16,'long stay 7.5% for 16–31 nights'],
+    [31,'long stay 7.5% for 16–31 nights'],[32,'long stay 10% for 32–90 nights'],[90,'long stay 10% for 32–90 nights']]) assert.equal(longStayNote(quote(nights)),note,`${nights} nights`);
+});
+
+test('extending a stay prices the whole stay again, so the long-stay discount follows its new length',()=>{
+  const at = nights => shiftDate(arrival,nights);
+  // 6 nights extended to 10: all 10 get 5% off, so the extra is the 10-night price less the 6-night price.
+  const extended = extensionPrice(room,arrival,at(6),at(10));
+  assert.equal(extended.discountPercent,5);
+  assert.equal(extended.totalKobo,quote(10).totalKobo-quote(6).totalKobo);
+  // 10 nights extended to 20: from 5% to 7.5% on the whole stay.
+  assert.equal(extensionPrice(room,arrival,at(10),at(20)).totalKobo,quote(20).totalKobo-quote(10).totalKobo);
+  assert.equal(extensionPrice(room,arrival,at(10),at(20)).discountPercent,7.5);
+  // A short stay that stays short: just the extra nights.
+  assert.equal(extensionPrice(room,arrival,at(2),at(4)).totalKobo,quoteStay(room,at(2),at(4)).totalKobo);
 });

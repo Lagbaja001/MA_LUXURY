@@ -1,4 +1,4 @@
-import {quoteBooking, quoteStay, regularStay, shiftDate, stayLineDescriptions} from './pricing.js';
+import {extensionPrice, longStayNote, quoteBooking, quoteStay, regularStay, shiftDate, stayLineDescriptions} from './pricing.js';
 import { apartmentTypes, legacyRooms, roomPhotography, rooms } from './rooms.mjs';
 import { assets, houseRules, media, pages, qrMatrix, shell } from './assets.mjs';
 import { business as BUSINESS, site as SITE } from './business.mjs';
@@ -817,7 +817,7 @@ async function stayLines(stmt, b, stayTotal) {
   const discount = stay.totalKobo-stayTotal, website = quoteBooking(room, b.arrival, b.priced_through);
   const reasons = !discount ? [] : [
     ...(stay.offeredKobo<stay.totalKobo ? stay.offers : []),
-    ...(website?.discountPercent && stayTotal<=website.totalKobo ? [`long stay ${website.discountPercent}%`] : []),
+    ...(website?.discountPercent && stayTotal<=website.totalKobo ? [longStayNote(website)] : []),
     // Any price other than the website's for this apartment and these nights was agreed: typed at the desk, changed
     // later, or kept from another apartment when the guest moved. Every discount says why.
     ...(stayTotal!==(website?.totalKobo ?? stay.offeredKobo) ? ['agreed price'] : [])];
@@ -2364,7 +2364,8 @@ async function api(request, env, url) {
     if (data.departure <= booking.departure) fail('Choose a date after your current checkout.');
     const update = stmt(`UPDATE bookings SET departure=? WHERE id=? AND departure=? AND ${activeStay} AND NOT EXISTS
       (SELECT 1 ${conflictQuery} AND arrival<=?)`,data.departure,booking.id,booking.departure,...conflictArgs,data.departure);
-    const extra = quoteStay(room,booking.departure,data.departure);
+    // Priced as the whole stay again, so a longer stay gets the long-stay discount its new length earns.
+    const extra = extensionPrice(room,booking.arrival,booking.departure,data.departure);
     // The extra nights are held for 2 hours: the guest pays for them online, or the checkout goes back (expireHolds).
     const result = extra ? (await env.DB.batch([update,stmt(
       `UPDATE booking_prices SET total_kobo=total_kobo+?,priced_through=? WHERE booking=? AND priced_through=?
