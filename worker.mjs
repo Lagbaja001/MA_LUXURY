@@ -1,4 +1,4 @@
-import {quoteBooking, quoteStay, shiftDate} from './pricing.js';
+import {quoteBooking, quoteStay, regularStay, shiftDate} from './pricing.js';
 import { apartmentTypes, legacyRooms, roomPhotography, rooms } from './rooms.mjs';
 import { assets, houseRules, media, pages, qrMatrix, shell } from './assets.mjs';
 import { business as BUSINESS, site as SITE } from './business.mjs';
@@ -799,19 +799,26 @@ const bachsMethod = (charge, session) => {
   const value = String(charge?.payment_method_type ?? charge?.payment_method ?? charge?.channel ?? charge?.method ?? session?.payment_method_type ?? session?.payment_method ?? '');
   return /transfer|bank/i.test(value) ? 'bank_transfer' : /card/i.test(value) ? 'card' : 'online';
 };
-// The lines of a receipt or invoice for a stay: each price period at its nightly rate when the website's prices give
-// the agreed total, otherwise one line for the whole stay.
+// The lines of a receipt or invoice for a stay: each price period at its regular nightly rate, and everything the guest
+// was let off as the discount, with why: an offer from Prices, the long-stay discount, or a price agreed at the desk.
+// A price above the regular one (or an apartment without prices) is one line for the whole stay.
 async function stayLines(stmt, b, stayTotal) {
   const room = await roomFor(stmt, b.room).catch(() => null);
   const name = room?.name ?? b.room;
   const nights = Math.round((Date.parse(b.departure)-Date.parse(b.arrival))/86400000);
-  const discount = b.discount_kobo ?? 0;
-  const subtotal = stayTotal+discount;
-  const quote = room && b.priced_through ? quoteStay(room, b.arrival, b.priced_through) : null;
-  const lines = quote && quote.totalKobo===subtotal
-    ? quote.lines.map(line => ({description:quote.lines.length>1 ? `${name} · ${line.label}` : name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}))
-    : [{description:name, nights, rate:Math.round(subtotal/nights), total:subtotal}];
-  return {name, nights, stayTotal, discount, subtotal, lines};
+  const stay = room && b.priced_through ? regularStay(room, b.arrival, b.priced_through) : null;
+  if (!stay || stay.totalKobo<stayTotal) {
+    const discount = b.discount_kobo ?? 0, subtotal = stayTotal+discount;
+    return {name, nights, stayTotal, discount, discountNote:'', subtotal,
+      lines:[{description:name, nights, rate:Math.round(subtotal/nights), total:subtotal}]};
+  }
+  const lines = stay.lines.map(line => ({description:stay.lines.length>1 ? `${name} · ${line.label}` : name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}));
+  const discount = stay.totalKobo-stayTotal, website = quoteBooking(room, b.arrival, b.priced_through);
+  const reasons = !discount ? [] : [
+    ...(stay.offeredKobo<stay.totalKobo ? stay.offers : []),
+    ...(website?.discountPercent && stayTotal<=website.totalKobo ? [`long stay ${website.discountPercent}%`] : []),
+    ...(stayTotal<(website?.totalKobo ?? stay.offeredKobo) ? ['agreed price'] : [])];
+  return {name, nights, stayTotal, discount, discountNote:reasons.join(', '), subtotal:stay.totalKobo, lines};
 }
 async function receiptFor(stmt, transactionId) {
   const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,EXISTS (SELECT 1 FROM members WHERE account=a.id) AS member,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp,p.total_kobo,p.priced_through,p.discount_kobo,
@@ -822,13 +829,13 @@ async function receiptFor(stmt, transactionId) {
     LEFT JOIN caution_fees f ON f.booking=b.id
     WHERE t.id=? AND t.kind='payment'`, transactionId).first();
   if (!t) return null;
-  const {name, nights, stayTotal, discount, subtotal, lines} = await stayLines(stmt, t, t.total_kobo ?? t.paid_kobo);
+  const {name, nights, stayTotal, discount, discountNote, subtotal, lines} = await stayLines(stmt, t, t.total_kobo ?? t.paid_kobo);
   const caution = t.caution_kobo ?? 0;
   return {number:receiptNumber(t.paid_on,t.id), paidOn:t.paid_on, method:paymentMethods[t.method] ?? 'Bank Transfer',
     guestName:t.guest_name || t.email.split('@')[0], booking:await bookingNumber(stmt,t.booking), member:Boolean(t.member), guestEmail:hasEmail(t.email) ? t.email : '', guestWhatsapp:t.whatsapp ?? null,
     amount:t.amount_kobo+(t.caution_payment===t.id ? caution : 0), room:name,
     arrival:t.arrival, departure:t.departure, nights, lines,
-    subtotal, discount, tax:0, caution, total:stayTotal+caution, paid:t.paid_kobo+caution, balance:Math.max(0,stayTotal-t.paid_kobo)};
+    subtotal, discount, discountNote, tax:0, caution, total:stayTotal+caution, paid:t.paid_kobo+caution, balance:Math.max(0,stayTotal-t.paid_kobo)};
 }
 // The invoice for a booking (from the front desk's "Download invoice"): the invoice maker's page, filled in from what the
 // booking says now. Its number is the booking number, so the same booking always gets the same invoice number.
@@ -842,12 +849,12 @@ async function bookingInvoice(stmt, bookingId) {
     WHERE b.id=? AND b.status<>'blocked'`, bookingId).first();
   if (!b) fail('Booking not found.',404);
   if (!b.total_kobo) fail('This booking has no price yet. Change the booking to add one, then download the invoice.',409);
-  const {name, nights, stayTotal, discount, subtotal, lines} = await stayLines(stmt, b, b.total_kobo);
+  const {name, nights, stayTotal, discount, discountNote, subtotal, lines} = await stayLines(stmt, b, b.total_kobo);
   const caution = b.caution_kobo ?? 0, number = await bookingNumber(stmt, b.id), email = hasEmail(b.email) ? b.email : '';
   return {kind:'invoice', number:'INV-'+number, paidOn:b.created ? b.created.slice(0,10) : today(), method:paymentMethods[b.method] ?? 'Bank Transfer',
     guestName:b.guest_name || email.split('@')[0] || 'Guest', contact:[email, b.phone && '+'+b.phone].filter(Boolean).join(' · '),
     booking:number, room:name, arrival:b.arrival, departure:b.departure, nights, lines,
-    subtotal, discount, tax:0, caution, total:stayTotal+caution, paid:b.paid_kobo+caution, balance:Math.max(0,stayTotal-b.paid_kobo)};
+    subtotal, discount, discountNote, tax:0, caution, total:stayTotal+caution, paid:b.paid_kobo+caution, balance:Math.max(0,stayTotal-b.paid_kobo)};
 }
 function receiptEmail(r, withHouseRules = false) {
   const sans = "Roboto,'Helvetica Neue',Helvetica,Arial,sans-serif", serif = "'Noto Serif','Droid Serif',Georgia,'Times New Roman',serif";
@@ -857,6 +864,8 @@ function receiptEmail(r, withHouseRules = false) {
   const paid = r.balance<=0, unpaid = invoice && !paid && r.paid<=0;
   const stamp = paid ? '#3da25e' : unpaid ? '#d0473b' : '#edb12d', stampText = paid ? 'PAID' : unpaid ? 'UNPAID' : 'PART PAID';
   const contact = r.contact ?? (r.guestEmail || (r.guestWhatsapp ? '+'+r.guestWhatsapp : 'Walk-in guest'));
+  // The discount is taken off, so it shows as a minus, with why when known ("Christmas offer, long stay 5%").
+  const off = r.discount ? '−'+receiptMoney(r.discount) : receiptMoney(0), why = r.discount && r.discountNote ? r.discountNote : '';
   const label = text => `<div style="font:700 13px/1.3 ${sans};letter-spacing:1.6px;color:#8c8b89;text-transform:uppercase">${text}</div>`;
   const small = text => `<div style="font:400 11px/1.7 ${sans};color:#676662">${text}</div>`;
   const total = (name, amount) => `<tr><td style="padding:9px 0;font:400 12px/1.4 ${sans};color:#77756f">${name}</td><td align="right" style="padding:9px 0;font:700 12px/1.4 ${sans};color:#222">${amount}</td></tr>`;
@@ -910,7 +919,7 @@ function receiptEmail(r, withHouseRules = false) {
     ${r.lines.map(line => `<tr>${td(e(line.description),'left')}${td(line.nights,'right')}${td(receiptMoney(line.rate),'right')}${td(receiptMoney(line.total),'right')}</tr>`).join('')}
   </table>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:26px">
-    ${total('Subtotal',receiptMoney(r.subtotal))}${total('Discount',receiptMoney(r.discount))}${total('Tax',receiptMoney(r.tax))}${total('Refundable caution deposit',receiptMoney(r.caution))}
+    ${total('Subtotal',receiptMoney(r.subtotal))}${total(why ? `Discount <span style="color:#a3a19b">(${e(why)})</span>` : 'Discount',off)}${total('Tax',receiptMoney(r.tax))}${total('Refundable caution deposit',receiptMoney(r.caution))}
     ${rule(1,'#77756f')}${big('TOTAL',receiptMoney(r.total))}${rule(2,'#c7a230')}
     ${total('Deposit Paid',receiptMoney(r.paid))}
     ${rule(1,'#77756f')}${big('BALANCE DUE',receiptMoney(r.balance))}${rule(2,'#c7a230')}
@@ -932,7 +941,7 @@ ${withHouseRules ? '<tr><td align="center" style="padding:24px 28px 0;color:#555
     `${invoice ? 'Invoice date' : 'Date paid'}: ${receiptDay(r.paidOn)}`, `Payment method: ${r.method}`, '', `Bill to: ${r.guestName}${r.guestEmail ? ` (${r.guestEmail})` : ''}`,
     `Check-in: ${receiptDay(r.arrival)}  Check-out: ${receiptDay(r.departure)}  Duration: ${r.nights} ${r.nights===1?'night':'nights'}`, ...(r.booking ? [`Booking number: ${r.booking}`] : []), '',
     ...r.lines.map(line => `${line.description}: ${line.nights} × ${receiptMoney(line.rate)} = ${receiptMoney(line.total)}`), '',
-    `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount: ${receiptMoney(r.discount)}`, `Tax: ${receiptMoney(r.tax)}`, `Refundable caution deposit: ${receiptMoney(r.caution)}`,
+    `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount${why ? ` (${why})` : ''}: ${off}`, `Tax: ${receiptMoney(r.tax)}`, `Refundable caution deposit: ${receiptMoney(r.caution)}`,
     `TOTAL: ${receiptMoney(r.total)}`, `Deposit Paid: ${receiptMoney(r.paid)}`, `BALANCE DUE: ${receiptMoney(r.balance)}`, '',
     `${BUSINESS.name} · ${BUSINESS.phone}`, `Bookings: ${BUSINESS.bookingEmail}`, `Other enquiries: ${BUSINESS.infoEmail}`, BUSINESS.address, '', ...(withHouseRules ? ['Please read the attached guest house rules before your stay.', ''] : []), 'Thank you for choosing M.A Luxury Apartments.'].join('\n');
   return [`Your M.A Luxury ${heading.toLowerCase()} #${r.number}`, text, html];
@@ -974,11 +983,12 @@ async function receiptPage(env, link) {
 function sampleReceipt() {
   const room = rooms.find(room => room.type==='two-bedroom');
   const arrival = today(), departure = new Date(Date.parse(arrival)+3*86400000).toISOString().slice(0,10);
-  const quote = quoteStay(room, arrival, departure);
-  const lines = quote.lines.map(line => ({description:quote.lines.length>1 ? `${room.name} · ${line.label}` : room.name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}));
-  const caution = room.cautionFeeKobo, subtotal = quote.totalKobo;
+  // Priced like a real booking: regular rates on the lines, any offer as the discount.
+  const stay = regularStay(room, arrival, departure), price = quoteBooking(room, arrival, departure).totalKobo;
+  const lines = stay.lines.map(line => ({description:stay.lines.length>1 ? `${room.name} · ${line.label}` : room.name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}));
+  const caution = room.cautionFeeKobo, subtotal = stay.totalKobo, discount = subtotal-price;
   return {number:receiptNumber(arrival, crypto.randomUUID()), paidOn:arrival, method:'Bank Transfer', nights:3, arrival, departure, lines,
-    subtotal, discount:0, tax:0, caution, total:subtotal+caution, paid:subtotal+caution, balance:0, booking:'AB123456'};
+    subtotal, discount, discountNote:discount ? stay.offers.join(', ') : '', tax:0, caution, total:price+caution, paid:price+caution, balance:0, booking:'AB123456'};
 }
 // A receipt or invoice the owner fills in by hand on /owner/invoice, drawn by receiptEmail like every other receipt.
 // It records nothing: payments still go in through Finances.
@@ -1012,6 +1022,7 @@ function manualReceipt(data) {
   });
   const subtotal = lines.reduce((sum, line) => sum+line.total, 0);
   const discount = money(data.discount,'the discount'), tax = money(data.tax,'the tax'), caution = money(data.caution,'the caution deposit');
+  const discountNote = typeof data.discountNote==='string' ? data.discountNote.trim().slice(0,60) : '';
   const paid = money(data.paid,'the amount paid');
   if (discount>subtotal) fail('The discount is more than the subtotal.');
   const total = subtotal-discount+tax+caution;
@@ -1022,7 +1033,7 @@ function manualReceipt(data) {
   return {kind, number:`${kind==='invoice' ? 'INV' : 'RCT'}-${data.date.replaceAll('-','')}-${suffix}`, paidOn:data.date, method,
     guestName, guestEmail, guestWhatsapp, contact:[guestEmail, guestWhatsapp && '+'+guestWhatsapp].filter(Boolean).join(' · '),
     booking, room:lines[0].description, arrival:data.arrival, departure:data.departure, nights, lines,
-    subtotal, discount, tax, caution, total, paid, amount:paid, balance:total-paid};
+    subtotal, discount, discountNote, tax, caution, total, paid, amount:paid, balance:total-paid};
 }
 const emailPage = (heading, body, button, link, footer) => `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1c1a1b">
     <p style="margin:0 0 24px;font:italic 600 20px Georgia,serif;color:#721c3c">MA Luxury</p>

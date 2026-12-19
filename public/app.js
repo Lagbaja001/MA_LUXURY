@@ -1,4 +1,4 @@
-import {currentOffer, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods, shiftDate} from '/pricing.js';
+import {currentOffer, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods, regularStay, shiftDate} from '/pricing.js';
 import {bookingWhatsappNumber} from '/booking-phone.js';
 import {initTracking} from '/tracking.js';
 
@@ -1911,7 +1911,8 @@ function ownerMore(b) {
   const noShow = b.status==='confirmed' && b.arrival<=today ? `<button type="button" class="outline small" data-booking-id="${esc(b.id)}" data-booking-action="no-show">Guest didn’t come</button>`
     : b.no_show_at && b.departure>today ? `<button type="button" class="outline small" data-booking-id="${esc(b.id)}" data-booking-action="undo-no-show">Undo no-show</button>` : '';
   const block = user.role==='owner' && b.guest_name && !b.blocked?.sure ? `<a class="button outline small" href="/owner/blocked?${esc(new URLSearchParams(Object.entries({name:b.guest_name,phone:b.phone ?? b.whatsapp,email:b.email}).filter(([,value])=>value)))}">Block guest</a>` : '';
-  const invoice = b.walk_in && b.quoted_kobo && b.status!=='cancelled' ? `<button type="button" class="outline small" data-booking-invoice="${esc(b.id)}">${icon.download}<span>Download invoice</span></button>` : '';
+  // Any booking with a price, made at the desk or online, old or new: the invoice is drawn from what it says now.
+  const invoice = b.quoted_kobo && !['cancelled','blocked'].includes(b.status) ? `<button type="button" class="outline small" data-booking-invoice="${esc(b.id)}">${icon.download}<span>Download invoice</span></button>` : '';
   const pay = balanceDue(b) && user.role==='owner' ? `<a class="button outline small" href="${esc(financeLink({customer:b.account,booking:b.id}))}">Record payment</a>` : '';
   const notes = (b.notes ?? []).map(entry=>`<p class="stay-log"><span class="log-kind" data-kind="${entry.kind}">${logKinds[entry.kind]}</span>${esc(entry.details)} <small>${esc(clockLabel.format(new Date(entry.created)))}</small></p>`).join('');
   return `${b.blocked ? `<p class="blocked-note">${icon.ban}<span><strong>${b.blocked.sure ? 'This guest is blocked' : 'A blocked guest has this name'}</strong> ${esc(b.blocked.reason)}</span></p>` : ''}<dl class="row-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
@@ -3827,7 +3828,8 @@ async function invoiceMaker() {
         <button type="button" class="outline small" id="add-line">Add a line</button>
         <h2 class="invoice-step">Amounts</h2>
         <div class="fields"><label>Discount (₦)<input name="discount" data-amount inputmode="decimal" placeholder="0"></label>
-          <label>Tax (₦)<input name="tax" data-amount inputmode="decimal" placeholder="0"></label></div>
+          <label>${optional('Discount reason')}<input name="discountNote" maxlength="60" placeholder="Agreed price"></label></div>
+        <label>Tax (₦)<input name="tax" data-amount inputmode="decimal" placeholder="0"></label>
         <div class="fields"><label>Caution deposit (₦)<input name="caution" data-amount inputmode="decimal" placeholder="0"></label>
           <label><span data-paid-label>Amount paid (₦)</span><input name="paid" data-amount inputmode="decimal" placeholder="0"></label></div>
         <div class="fields"><label><span data-date-label>Date paid</span><input name="date" type="date" value="${today}" required></label>
@@ -3854,11 +3856,12 @@ async function invoiceMaker() {
   const kind = () => fields.kind.value || 'receipt';
   const values = () => ({kind:kind(), guestName:fields.guestName.value, guestEmail:fields.guestEmail.value, guestPhone:fields.guestPhone.value,
     arrival:fields.arrival.value, departure:fields.departure.value, booking:fields.booking.value,
-    discount:fields.discount.value, tax:fields.tax.value, caution:fields.caution.value, paid:fields.paid.value, date:fields.date.value, method:fields.method.value,
+    discount:fields.discount.value, discountNote:fields.discountNote.value, tax:fields.tax.value, caution:fields.caution.value, paid:fields.paid.value, date:fields.date.value, method:fields.method.value,
     number:current?.number, lines:[...lines.querySelectorAll('.invoice-line')].map(row=>({description:row.querySelector('[name=description]').value,
       nights:row.querySelector('[name=nights]').value, rate:row.querySelector('[name=rate]').value}))});
   const nightsOf = () => Math.round((Date.parse(fields.departure.value)-Date.parse(fields.arrival.value))/86400000);
-  // An apartment and dates fill in the lines with its prices for those nights, and its caution deposit.
+  // An apartment and dates fill in the lines at its regular prices for those nights, the discount the website would give
+  // (offers from Prices and the long-stay discount, with why), and its caution deposit. All can be changed after.
   const fillLines = () => {
     const room = roomFor(fields.apartment.value), nights = nightsOf();
     if (!(nights>0)) return;
@@ -3867,10 +3870,13 @@ async function invoiceMaker() {
       if (rows.length===1) rows[0].querySelector('[name=nights]').value = nights;
       return;
     }
-    const quote = quoteStay(room,fields.arrival.value,fields.departure.value);
-    const filled = quote ? quote.lines.map(line=>({description:quote.lines.length>1 ? `${room.name} · ${line.label}` : room.name, nights:line.nights, rate:line.rateKobo}))
+    const stay = regularStay(room,fields.arrival.value,fields.departure.value), quote = quoteBooking(room,fields.arrival.value,fields.departure.value);
+    const filled = stay ? stay.lines.map(line=>({description:stay.lines.length>1 ? `${room.name} · ${line.label}` : room.name, nights:line.nights, rate:line.rateKobo}))
       : [{description:room.name, nights}];
     lines.innerHTML = filled.map(lineRow).join('');
+    const discount = stay ? stay.totalKobo-(quote?.totalKobo ?? stay.offeredKobo) : 0;
+    fields.discount.value = amountText(discount);
+    fields.discountNote.value = discount ? [...(stay.offeredKobo<stay.totalKobo ? stay.offers : []),...(quote?.discountPercent ? [`long stay ${quote.discountPercent}%`] : [])].join(', ') : '';
     fields.caution.value = amountText(room.cautionFeeKobo ?? 0);
   };
   const syncKind = () => {

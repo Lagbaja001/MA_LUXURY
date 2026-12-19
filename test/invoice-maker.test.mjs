@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {test} from 'node:test';
+import {quoteBooking, regularStay} from '../public/pricing.js';
 
 test('the owner makes receipts and invoices by hand, in the receipt design', async t=>{
   const directory = await mkdtemp(join(tmpdir(),'luxury-invoice-test-'));
@@ -17,6 +19,8 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
     return Response.json({id:'fixture'});
   });
   const {fetchLocal} = await import('../local.mjs');
+  const db = new DatabaseSync(process.env.ME_DATABASE);
+  t.after(()=>db.close());
   const origin = 'http://localhost:4432';
   const client = () => {
     let cookie = '';
@@ -75,8 +79,13 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   assert.equal(mail[1].attachments.length,1);
 
   // A booking made at the front desk has an invoice to download, numbered after the booking.
+  const naira = kobo => '₦'+(kobo/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const catalog = async () => (await visitor('rooms')).rooms;
   const {today} = await visitor('rooms');
   const later = days => new Date(Date.parse(today)+days*86400000).toISOString().slice(0,10);
+  const room = async id => (await catalog()).find(r=>r.id===id);
+  const westmont = regularStay(await room('westmont-max'),later(10),later(13));
+  assert.ok(westmont.totalKobo>60_000_000,'the agreed price below is under the regular price');
   const booked = await owner('walk-in',{guestName:'Tunde Bakare',phone:'0803 765 4321',room:'westmont-max',arrival:later(10),departure:later(13),
     total:'600000',paid:'200000',caution:'yes',method:'cash'});
   assert.equal(booked.status,201);
@@ -84,8 +93,44 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   const bill = await owner('booking-invoice?booking='+booked.id);
   assert.equal(bill.status,200);
   assert.equal(bill.number,'INV-'+booked.number);
+  // An agreed price below the regular one: the lines keep the regular prices and the difference is the discount.
   for (const part of ['INVOICE','PART PAID','Invoice date','Tunde Bakare','+2348037654321','Westmont Max',booked.number,'Cash',
-    '₦600,000.00','₦50,000.00','₦650,000.00','₦250,000.00','₦400,000.00']) assert.ok(bill.html.includes(part),part);
+    naira(westmont.totalKobo),'−'+naira(westmont.totalKobo-60_000_000),'(agreed price)','₦50,000.00','₦650,000.00','₦250,000.00','₦400,000.00'])
+    assert.ok(bill.html.includes(part),part);
   assert.equal((await owner('booking-invoice?booking='+booked.id)).number,bill.number);   // the same number every time
   assert.equal((await owner('booking-invoice?booking=nope')).status,404);
+
+  // An offer from Prices: the regular price on the line, the offer as the discount, named.
+  assert.equal((await owner('offers',{name:'Easter offer',percent:'20',room:'derry',from:later(40),to:later(45)})).status,201);
+  const derry = await room('derry'), offered = regularStay(derry,later(40),later(42));
+  assert.ok(offered.offeredKobo<offered.totalKobo);
+  const easter = await owner('walk-in',{guestName:'Ada Obi',room:'derry',arrival:later(40),departure:later(42)});
+  const easterBill = (await owner('booking-invoice?booking='+easter.id)).html;
+  for (const part of [naira(offered.totalKobo),'−'+naira(offered.totalKobo-offered.offeredKobo),'(Easter offer)','UNPAID']) assert.ok(easterBill.includes(part),part);
+  assert.ok(!easterBill.includes('agreed price'));
+
+  // The long-stay discount, at the website price.
+  const long = quoteBooking(await room('westmont'),later(60),later(70));
+  assert.equal(long.discountPercent,5);
+  const stay = await owner('walk-in',{guestName:'Femi Ade',room:'westmont',arrival:later(60),departure:later(70)});
+  const longBill = (await owner('booking-invoice?booking='+stay.id)).html;
+  for (const part of ['−'+naira(long.discountKobo),'(long stay 5%)',naira(long.totalKobo)]) assert.ok(longBill.includes(part),part);
+
+  // The same on the receipt for a payment, and the reason typed into the invoice maker.
+  const paid = await owner('walk-in',{guestName:'Bisi Ola',room:'westmont-max',arrival:later(80),departure:later(82),total:'300000',paid:'300000',method:'pos'});
+  const payment = db.prepare("SELECT id FROM stay_transactions WHERE booking=?").get(paid.id);
+  assert.ok((await owner('receipt-document?transaction='+payment.id)).html.includes('(agreed price)'));
+  const reasoned = await owner('receipt-manual',{...filled, paid:'300,000', discountNote:'Returning guest'});
+  for (const part of ['−₦5,000.00','(Returning guest)']) assert.ok(reasoned.html.includes(part),part);
+  assert.ok(!receipt.html.includes('Discount <span'),'no reason given, none shown');
+
+  // An existing booking made online, from before invoices: it gets its invoice too, and a number if it had none.
+  db.prepare("INSERT INTO accounts (id,email,password,role) VALUES ('guest-1','chioma@example.test','','guest')").run();
+  db.prepare("INSERT INTO bookings (id,account,room,arrival,departure,status) VALUES ('online-1','guest-1','derry',?,?,'confirmed')").run(later(30),later(32));
+  db.prepare("INSERT INTO booking_identity (booking,guest_name,booked_for,id_type,whatsapp) VALUES ('online-1','Chioma Eze','self','nin','2348091112222')").run();
+  db.prepare("INSERT INTO booking_prices (booking,total_kobo,priced_through,discount_kobo) VALUES ('online-1',?,?,0)").run(regularStay(derry,later(30),later(32)).totalKobo,later(32));
+  const online = await owner('booking-invoice?booking=online-1');
+  assert.equal(online.status,200);
+  assert.match(online.number,/^INV-[A-Z]{2}\d{6}$/);
+  for (const part of ['INVOICE','UNPAID','Chioma Eze','chioma@example.test · +2348091112222','>₦0.00<']) assert.ok(online.html.includes(part),part);
 });

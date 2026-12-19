@@ -20,7 +20,8 @@ export function nightlyRate(room, date) {
     regularKobo:regular.rateKobo, offerEnds:offer.to} : regular;
 }
 
-function regularRate(room, date) {
+// The price of one night before any offer.
+export function regularRate(room, date) {
   const rates = room.rates;
   if (!rates) return null;
   if (isDecemberPeak(date) && rates.december) return {label:'Nightly rate', rateKobo:rates.december*100, december:true};
@@ -71,6 +72,28 @@ export function quoteStay(room, arrival, departure) {
     totalKobo += rate.rateKobo;
   }
   return {totalKobo,lines};
+}
+
+// Each night at its regular price (before offers), merged into periods, with what the offers bring it down to.
+// Receipts and invoices list these lines and show everything taken off them as the discount.
+export function regularStay(room, arrival, departure) {
+  const first = Date.parse(arrival), last = Date.parse(departure);
+  const nights = (last-first)/dayMs;
+  if (!Number.isInteger(nights) || nights<1 || nights>366) return null;
+  const lines = [], offers = new Set();
+  let totalKobo = 0, offeredKobo = 0;
+  for (let day=first; day<last; day+=dayMs) {
+    const iso = new Date(day).toISOString().slice(0,10);
+    const regular = regularRate(room,iso), rate = nightlyRate(room,iso);
+    if (!regular) return null;
+    const previous = lines.at(-1);
+    if (previous?.label===regular.label && previous.rateKobo===regular.rateKobo) previous.nights++;
+    else lines.push({label:regular.label, rateKobo:regular.rateKobo, nights:1});
+    totalKobo += regular.rateKobo;
+    offeredKobo += rate.rateKobo;
+    if (rate.regularKobo) offers.add(rate.label);
+  }
+  return {totalKobo, offeredKobo, offers:[...offers], lines};
 }
 
 export const longStayTiers = [
