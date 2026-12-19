@@ -1927,6 +1927,17 @@ async function api(request, env, url) {
     const r = await bookingInvoice(stmt, String(url.searchParams.get('booking') ?? ''));
     return json({html:receiptEmail(r)[2], number:r.number});
   }
+  // "Email invoice" on a booking: its invoice to the guest's email (or the address typed), with a copy to MA Luxury.
+  if (!get && path==='/api/booking-invoice-send') {
+    if (!canRunDesk(user)) fail('Owner or manager access required.',403);
+    const to = emailAddress(data.email);
+    if (!env.RESEND_API_KEY || !env.EMAIL_FROM) fail('Email isn’t set up yet.',503);
+    const r = await bookingInvoice(stmt, String(data.booking ?? ''));
+    try { await sendEmail(env, to, ...receiptEmail(r), BUSINESS.bookingEmail, to===BUSINESS.email ? null : BUSINESS.email); }
+    catch (error) { console.error('Invoice email failed', error); fail('The email service refused this email: '+(error.reason ?? 'unknown reason'),502); }
+    await recordBooking(stmt, user, `Invoice ${r.number} emailed to ${to}`, String(data.booking));
+    return json({email:to, number:r.number});
+  }
   // The invoice maker's booking number box: everything the booking's invoice says, to fill in the form.
   if (get && path==='/api/booking-lookup') {
     if (user.role!=='owner') fail('Owner access required.',403);

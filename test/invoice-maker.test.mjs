@@ -100,6 +100,17 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   assert.equal((await owner('booking-invoice?booking='+booked.id)).number,bill.number);   // the same number every time
   assert.equal((await owner('booking-invoice?booking=nope')).status,404);
 
+  // "Email invoice": to the address given (the customer's email on the booking, or one typed in), a copy to MA Luxury, noted in the log.
+  assert.equal((await visitor('booking-invoice-send',{booking:booked.id,email:'tunde@example.test'})).status,401);
+  assert.match((await owner('booking-invoice-send',{booking:booked.id,email:''})).error,/valid email/);
+  mail.length = 0;
+  const sent = await owner('booking-invoice-send',{booking:booked.id,email:'Tunde@Example.test'});
+  assert.deepEqual([sent.status,sent.email,sent.number],[200,'tunde@example.test',bill.number]);
+  assert.deepEqual([mail[0].to,mail[0].bcc,mail[0].reply_to],[['tunde@example.test'],['maluxuryapartment@gmail.com'],'booking@maluxuryapartments.com']);
+  assert.match(mail[0].subject,new RegExp('invoice #'+bill.number));
+  assert.ok(mail[0].html.includes('Tunde Bakare') && mail[0].html.includes('INVOICE'));
+  assert.ok(db.prepare("SELECT details FROM log_book WHERE booking=? AND details LIKE 'Invoice%'").get(booked.id).details.includes('tunde@example.test'));
+
   // The invoice maker's booking number box fills in everything from the booking, and numbers the document after it.
   assert.equal((await visitor('booking-lookup?number='+booked.number)).status,401);
   const found = await owner('booking-lookup?number='+booked.number.toLowerCase().replace(/(..)/,'$1 '));

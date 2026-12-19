@@ -2158,9 +2158,16 @@ body:has(.ready) .site-footer { margin-top: 0; }
   .invoice-line [data-remove-line] { grid-column: 1 / -1; justify-self: start; }
 }
 [data-booking-invoice] { display: inline-flex; align-items: center; gap: 8px; }
-.desk-saved p:has(> [data-booking-invoice]) { margin-block: 12px; }
 /* "Show cancelled bookings" under a list's filters (cancelledSwitch in app.js) */
 .cancelled-switch { margin: 4px 0 12px; }
 .cancelled-switch .payment-checkbox { display: inline-flex; }
 .cancelled-switch .count { margin-left: 6px; }
 .cancelled-switch [data-cancelled-hint] { margin: 6px 0 0; font-size: .9rem; }
+/* "Email invoice" beside "Download invoice" (invoiceEmail in app.js) */
+.invoice-actions-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-block: 12px; }
+.invoice-email summary { list-style: none; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.invoice-email summary::-webkit-details-marker { display: none; }
+.invoice-email-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.invoice-email-form input { min-width: min(260px, 100%); }
+.row-danger:has(.invoice-email) { align-items: flex-start; }
+.invoice-email-form input { min-height: 34px; }

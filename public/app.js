@@ -1912,7 +1912,7 @@ function ownerMore(b) {
     : b.no_show_at && b.departure>today ? `<button type="button" class="outline small" data-booking-id="${esc(b.id)}" data-booking-action="undo-no-show">Undo no-show</button>` : '';
   const block = user.role==='owner' && b.guest_name && !b.blocked?.sure ? `<a class="button outline small" href="/owner/blocked?${esc(new URLSearchParams(Object.entries({name:b.guest_name,phone:b.phone ?? b.whatsapp,email:b.email}).filter(([,value])=>value)))}">Block guest</a>` : '';
   // Any booking with a price, made at the desk or online, old or new: the invoice is drawn from what it says now.
-  const invoice = b.quoted_kobo && !['cancelled','blocked'].includes(b.status) ? `<button type="button" class="outline small" data-booking-invoice="${esc(b.id)}">${icon.download}<span>Download invoice</span></button>` : '';
+  const invoice = b.quoted_kobo && !['cancelled','blocked'].includes(b.status) ? `<button type="button" class="outline small" data-booking-invoice="${esc(b.id)}">${icon.download}<span>Download invoice</span></button>${invoiceEmail(b.id,b.email)}` : '';
   const pay = balanceDue(b) && user.role==='owner' ? `<a class="button outline small" href="${esc(financeLink({customer:b.account,booking:b.id}))}">Record payment</a>` : '';
   const notes = (b.notes ?? []).map(entry=>`<p class="stay-log"><span class="log-kind" data-kind="${entry.kind}">${logKinds[entry.kind]}</span>${esc(entry.details)} <small>${esc(clockLabel.format(new Date(entry.created)))}</small></p>`).join('');
   return `${b.blocked ? `<p class="blocked-note">${icon.ban}<span><strong>${b.blocked.sure ? 'This guest is blocked' : 'A blocked guest has this name'}</strong> ${esc(b.blocked.reason)}</span></p>` : ''}<dl class="row-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
@@ -2426,7 +2426,7 @@ async function newBooking(saved) {
       if (error.blocked) { submit.textContent = 'Book them anyway'; submit.dataset.anyway = '1'; }
       throw error;
     });
-    await newBooking({...result,name:values.guestName.trim(),room:room().name,roomId:room().id,arrival,departure});
+    await newBooking({...result,name:values.guestName.trim(),email:values.email?.trim() ?? '',room:room().name,roomId:room().id,arrival,departure});
     scrollTo({top:0});
   });
   if (manager) {
@@ -2441,7 +2441,7 @@ function savedBooking(b) {
   return `<section class="banner desk-saved" role="status">${icon.check}<div><strong>${esc(b.name)} is booked into ${esc(b.room)}.</strong>
     <p>${stayRange(b)}, ${nightLabel(nightsBetween(b.arrival,b.departure))}${b.status==='checked_in' ? '. Checked in' : ''}${due>0 ? `. ${esc(naira(due))} left to pay` : b.paid ? '. Paid in full' : ''}. These dates now show as booked on the website.</p>
     <p class="desk-number"><span>Booking number</span><strong class="booking-number">${esc(b.number)}</strong>${b.member ? '' : '<small>Give it to the guest. They need it to become a member.</small>'}</p><p>${b.receipt ? ` Receipt emailed to ${esc(b.receipt)}.` : ''}${b.whatsapp ? ` Receipt sent on WhatsApp to +${esc(b.whatsapp)}.` : ''}</p>
-    ${b.total ? `<p><button type="button" class="small" data-booking-invoice="${esc(b.id)}">${icon.download}<span>Download invoice</span></button></p>` : ''}
+    ${b.total ? `<div class="invoice-actions-row"><button type="button" class="small" data-booking-invoice="${esc(b.id)}">${icon.download}<span>Download invoice</span></button>${invoiceEmail(b.id,b.email)}</div>` : ''}
     <p class="banner-links"><a href="/apartment/${esc(b.roomId)}" target="_blank" rel="noopener">See the customer calendar</a>${user.role==='owner' ? ` <a href="${esc(financeLink({customer:b.account,booking:b.id}))}">Payments and receipts</a>` : ''}</p></div></section>`;
 }
 // In the details of a booking: other dates, another apartment or another price. The same for the owner and managers.
@@ -3788,6 +3788,31 @@ function receiptMessage(guestName, room, arrival, departure, booking, member) {
   const day = iso => shortDate.format(new Date(iso));
   return `Hi${first ? ' '+first : ''}, here’s your receipt for your stay at ${room} (${day(arrival)} – ${day(departure)}). ${booking ? `Your booking number is ${booking}. ` : ''}Thank you for booking with M.A Luxury Apartments.${booking && !member ? `\n\nBecome a member and collect points: https://www.maluxuryapartments.com/join?booking=${booking}` : ''}`;
 }
+// "Email invoice" beside "Download invoice": the customer's email on the booking, ready to send; when the booking has
+// none (a walk-in who gave no email), the box is empty to type one in.
+const invoiceEmail = (id, email='') => `<details class="invoice-email"><summary class="button outline small">${icon.share}<span>Email invoice</span></summary>
+  <form class="invoice-email-form" data-invoice-email="${esc(id)}"><label><span class="visually-hidden">Customer’s email</span><input type="email" name="email" required maxlength="254"
+    value="${esc(email ?? '')}" placeholder="Customer’s email" autocapitalize="off" spellcheck="false"></label><button type="submit" class="small">Send</button></form></details>`;
+document.addEventListener('toggle',event=>{
+  if (event.target.matches?.('details.invoice-email') && event.target.open) {
+    const field = event.target.querySelector('input');
+    if (!field.value) field.focus();
+  }
+},true);
+document.addEventListener('submit',async event=>{
+  const form = event.target.closest?.('form[data-invoice-email]');
+  if (!form) return;
+  event.preventDefault();
+  const button = form.querySelector('button');
+  button.disabled = true;
+  button.textContent = 'Sending…';
+  try {
+    const {email, number} = await api('booking-invoice-send',{booking:form.dataset.invoiceEmail, email:form.elements.email.value});
+    form.closest('details').open = false;
+    toast(`Invoice ${number} emailed to ${email}.`);
+  } catch (error) { toast(error.message,true); }
+  finally { button.disabled = false; button.textContent = 'Send'; }
+});
 // "Download invoice" on a booking made at the front desk: its invoice (bookingInvoice in worker.mjs) as a PDF.
 document.addEventListener('click',async event=>{
   const button = event.target.closest?.('[data-booking-invoice]');
