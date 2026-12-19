@@ -840,7 +840,7 @@ async function receiptFor(stmt, transactionId) {
 // The invoice for a booking (from the front desk's "Download invoice"): the invoice maker's page, filled in from what the
 // booking says now. Its number is the booking number, so the same booking always gets the same invoice number.
 async function bookingInvoice(stmt, bookingId) {
-  const b = await stmt(`SELECT b.id,b.room,b.arrival,b.departure,a.email,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS phone,
+  const b = await stmt(`SELECT b.id,b.room,b.arrival,b.departure,b.status,a.email,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS phone,
       w.created,p.total_kobo,p.priced_through,p.discount_kobo,p.caution_kobo AS quoted_caution_kobo,f.amount_kobo AS caution_kobo,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,
       (SELECT method FROM stay_transactions WHERE booking=b.id AND kind='payment' ORDER BY created DESC LIMIT 1) AS method
@@ -859,7 +859,9 @@ async function bookingInvoice(stmt, bookingId) {
     guestName:b.guest_name || email.split('@')[0] || 'Guest', contact:[email, b.phone && '+'+b.phone].filter(Boolean).join(' · '),
     booking:number, room:name, arrival:b.arrival, departure:b.departure, nights, lines,
     subtotal, discount, discountNote, tax:0, caution, total:stayTotal+caution, paid:b.paid_kobo+(collected ?? 0),
-    balance:Math.max(0,stayTotal-b.paid_kobo)+owedCaution};
+    balance:Math.max(0,stayTotal-b.paid_kobo)+owedCaution,
+    // For the invoice maker's lookup by booking number (/api/booking-lookup).
+    roomId:b.room, status:b.status, guestEmail:email, guestPhone:b.phone ?? '', methodKey:b.method ?? 'bank_transfer'};
 }
 function receiptEmail(r, withHouseRules = false) {
   const sans = "Roboto,'Helvetica Neue',Helvetica,Arial,sans-serif", serif = "'Noto Serif','Droid Serif',Georgia,'Times New Roman',serif";
@@ -998,7 +1000,7 @@ function sampleReceipt() {
 // A receipt or invoice the owner fills in by hand on /owner/invoice, drawn by receiptEmail like every other receipt.
 // It records nothing: payments still go in through Finances.
 const isoDay = value => typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(Date.parse(value) || 0).toISOString().slice(0,10)===value;
-function manualReceipt(data) {
+function manualReceipt(data, knownBooking = false) {
   const kind = data.kind==='invoice' ? 'invoice' : 'receipt';
   const money = (value, label) => {
     const text = String(value ?? '').replace(/[₦,\s]/g,'');
@@ -1035,7 +1037,10 @@ function manualReceipt(data) {
   // The number keeps its last four digits while the owner edits, so the preview, PDF and email all match.
   const suffix = /^(?:RCT|INV)-\d{8}-(\d{4})$/.exec(String(data.number ?? ''))?.[1] ?? receiptNumber(data.date,crypto.randomUUID()).slice(-4);
   const booking = typeof data.booking==='string' ? data.booking.trim().toUpperCase().slice(0,20) : '';
-  return {kind, number:`${kind==='invoice' ? 'INV' : 'RCT'}-${data.date.replaceAll('-','')}-${suffix}`, paidOn:data.date, method,
+  // With a real booking's number, the document is numbered after the booking (INV-AB123456), the same as its "Download invoice".
+  const prefix = kind==='invoice' ? 'INV' : 'RCT';
+  const number = knownBooking ? `${prefix}-${booking}` : `${prefix}-${data.date.replaceAll('-','')}-${suffix}`;
+  return {kind, number, paidOn:data.date, method,
     guestName, guestEmail, guestWhatsapp, contact:[guestEmail, guestWhatsapp && '+'+guestWhatsapp].filter(Boolean).join(' · '),
     booking, room:lines[0].description, arrival:data.arrival, departure:data.departure, nights, lines,
     subtotal, discount, discountNote, tax, caution, total, paid, amount:paid, balance:total-paid};
@@ -1922,6 +1927,18 @@ async function api(request, env, url) {
     const r = await bookingInvoice(stmt, String(url.searchParams.get('booking') ?? ''));
     return json({html:receiptEmail(r)[2], number:r.number});
   }
+  // The invoice maker's booking number box: everything the booking's invoice says, to fill in the form.
+  if (get && path==='/api/booking-lookup') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    const number = String(url.searchParams.get('number') ?? '').replace(/[\s-]/g,'').toUpperCase();
+    if (!/^[A-Z]{2}\d{6}$/.test(number)) fail('Enter a booking number like AB123456.');
+    const row = await stmt('SELECT booking FROM booking_numbers WHERE number=?',number).first();
+    if (!row) fail(`No booking has the number ${number}.`,404);
+    const r = await bookingInvoice(stmt,row.booking);
+    return json({booking:r.booking, status:r.status, guestName:r.guestName, guestEmail:r.guestEmail, guestPhone:r.guestPhone,
+      room:r.roomId, roomName:r.room, arrival:r.arrival, departure:r.departure, lines:r.lines, discount:r.discount, discountNote:r.discountNote,
+      caution:r.caution, paid:r.paid, method:r.methodKey});
+  }
   // The owner sent the receipt PDF on WhatsApp: noted so the payment leaves the "to send" list.
   if (!get && path==='/api/receipt-whatsapp-sent') {
     if (user.role!=='owner') fail('Owner access required.',403);
@@ -1979,7 +1996,9 @@ async function api(request, env, url) {
   // The invoice maker (/owner/invoice): the page for a receipt or invoice filled in by hand, and emailing it if asked.
   if (!get && path==='/api/receipt-manual') {
     if (user.role!=='owner') fail('Owner access required.',403);
-    const r = manualReceipt(data);
+    const asked = typeof data.booking==='string' ? data.booking.trim().toUpperCase() : '';
+    const known = /^[A-Z]{2}\d{6}$/.test(asked) && Boolean(await stmt('SELECT 1 AS ok FROM booking_numbers WHERE number=?',asked).first());
+    const r = manualReceipt(data, known);
     let email = null;
     if (data.send===true) {
       if (!r.guestEmail) fail('Enter the guest’s email address to email it.');

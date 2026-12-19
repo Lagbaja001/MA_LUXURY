@@ -1923,7 +1923,7 @@ function bookingRow(b, groups='', directory=false) {
   const block = b.status==='blocked';
   const more = ownerMore(b);
   const search = [name,b.email,b.guest_name,bookingReference(b),oldReference(b.id),b.reason,b.phone,b.walk_in && 'walk-in'].filter(Boolean).join(' ').toLowerCase();
-  return `<li class="row" data-groups="${groups}" data-search="${esc(search)}">
+  return `<li class="row" data-groups="${groups}" data-search="${esc(search)}"${b.status==='cancelled' ? ' data-cancelled' : ''}>
     <div class="row-main"><strong>${esc(directory ? b.guest_name ?? name : name)}${b.walk_in ? ' <span class="tag">Walk-in</span>' : ''}${b.blocked ? ` <span class="tag tag-warn">${b.blocked.sure ? 'Blocked guest' : 'Check name'}</span>` : ''}</strong><span class="row-sub">${esc(directory ? b.guest_name ? name : '' : block ? b.reason : b.guest_name ?? b.email)}</span>${directory && b.email ? `<span class="row-sub">${emailHtml(b.email)}</span>` : ''}${b.number ? `<span class="row-number">Booking number <b class="booking-number">${esc(b.number)}</b></span>` : ''}</div>
     <div class="row-dates"><span>${stayRange(b)}</span><small>${nightLabel(nightsBetween(b.arrival,b.departure))}${b.guest_count?' · '+guestLabel(b.guest_count):''}</small></div>
     <div class="row-amount">${b.quoted_kobo ? `<span>${esc(naira(b.quoted_kobo))}</span><small>${balanceDue(b) ? esc(naira(balanceDue(b)))+' to pay' : b.priced_through===b.departure?'Stay total':'Partly priced'}</small>` : (block ? '' : '<small>No quote</small>')}${directory ? `<small>${esc(naira(b.paid_kobo ?? 0))} recorded</small>` : ''}</div>
@@ -2002,12 +2002,23 @@ function wireFilter(root, initial, emptyId) {
   const search = root.querySelector('[data-search-input]');
   const rows = [...root.querySelectorAll('.rows > .row')];
   let current = tabs.some(tab=>tab.dataset.filter===initial) ? initial : tabs[0]?.dataset.filter;
+  // Cancelled bookings stay out of the lists unless "Show cancelled bookings" is on (cancelledSwitch).
+  const showCancelled = root.querySelector('[data-show-cancelled]');
+  if (showCancelled && new URL(location.href).searchParams.get('cancelled')==='shown') showCancelled.checked = true;
   function apply() {
     const term = search?.value.trim().toLowerCase() ?? '';
-    let shown = 0;
+    let shown = 0, cancelledMatches = 0;
     for (const row of rows) {
-      row.hidden = !(row.dataset.groups.split(' ').includes(current) && (!term || row.dataset.search.includes(term)));
+      const matches = row.dataset.groups.split(' ').includes(current) && (!term || row.dataset.search.includes(term));
+      const tucked = row.hasAttribute('data-cancelled') && showCancelled && !showCancelled.checked;
+      row.hidden = !matches || tucked;
       if (!row.hidden) shown++;
+      else if (matches && tucked) cancelledMatches++;
+    }
+    const hint = root.querySelector('[data-cancelled-hint]');
+    if (hint) {
+      hint.hidden = !(term && cancelledMatches);
+      hint.textContent = `${plural(cancelledMatches,'cancelled booking')} ${cancelledMatches===1 ? 'matches' : 'match'}${shown ? ' too' : ''}. Turn on Show cancelled bookings to see ${cancelledMatches===1 ? 'it' : 'them'}.`;
     }
     for (const tab of tabs) tab.setAttribute('aria-pressed',String(tab.dataset.filter===current));
     const empty = document.getElementById(emptyId);
@@ -2016,12 +2027,17 @@ function wireFilter(root, initial, emptyId) {
     const url = new URL(location.href);
     url.searchParams.set('view',current);
     if (term) url.searchParams.set('q',term); else url.searchParams.delete('q');
+    if (showCancelled?.checked) url.searchParams.set('cancelled','shown'); else url.searchParams.delete('cancelled');
     history.replaceState(null,'',url);
   }
   for (const tab of tabs) tab.addEventListener('click',()=>{ current = tab.dataset.filter; apply(); });
   search?.addEventListener('input',apply);
+  showCancelled?.addEventListener('change',apply);
   apply();
 }
+// The switch that brings cancelled bookings back into a list (wireFilter), and the note when a search only finds them there.
+const cancelledSwitch = count => count ? `<div class="cancelled-switch"><label class="payment-checkbox"><input type="checkbox" data-show-cancelled>
+    <span>Show cancelled bookings <span class="count">${count}</span></span></label><p class="muted" data-cancelled-hint hidden></p></div>` : '';
 const filterTabs = (tabs, counts) => `<div class="segmented" role="group" aria-label="Filter">${tabs.map(([key,label])=>
   `<button type="button" data-filter="${key}" aria-pressed="false">${label}<span class="count">${counts[key] ?? 0}</span></button>`).join('')}</div>`;
 const searchBox = (placeholder, value='') => `<label class="search">${icon.search}<span class="visually-hidden">Search</span><input type="search" data-search-input placeholder="${placeholder}" value="${esc(value)}"></label>`;
@@ -2238,7 +2254,8 @@ async function newBooking(saved) {
       </aside>
     </form>
     ${manager ? `<section class="panel filtered-panel" id="desk-bookings">${panelHead('Bookings')}
-      <div class="toolbar">${filterTabs([['walk-in','Walk-ins'],['online','Booked online']],{'walk-in':desk.recent.filter(b=>b.walk_in).length,online:desk.recent.filter(b=>!b.walk_in).length})}${searchBox('Guest, email or booking number','')}</div>
+      <div class="toolbar">${filterTabs([['walk-in','Walk-ins'],['online','Booked online']],{'walk-in':desk.recent.filter(b=>b.walk_in && b.status!=='cancelled').length,online:desk.recent.filter(b=>!b.walk_in && b.status!=='cancelled').length})}${searchBox('Guest, email or booking number','')}</div>
+      ${cancelledSwitch(desk.recent.filter(b=>b.status==='cancelled').length)}
       ${bookingRows(desk.recent,'Confirmed bookings appear here.',b=>b.walk_in ? 'walk-in' : 'online')}
       <p class="filter-empty" id="desk-empty" hidden>No bookings match.</p></section>` : ''}`,
     {detail:'For guests who walk in or call. The dates show as booked on the website as soon as you save.',
@@ -3213,11 +3230,13 @@ function externalReservationsPanel(holds) {
 
 async function ownerBookings(feedback='') {
   const [data,sheetSettings,external] = await Promise.all([loadOwnerBookings(),api('booking-sheet-sync').catch(()=>null),api('external-reservations')]);
-  const tabs = [['all','All'],['walk-in','Walk-ins'],['pending','Awaiting payment'],['upcoming','Upcoming'],['in-house','In house'],['past','Checked out'],['cancelled','Cancelled']];
+  // Cancelled bookings are left out of the tabs and their counts; "Show cancelled bookings" brings them back.
+  const tabs = [['all','All'],['walk-in','Walk-ins'],['pending','Awaiting payment'],['upcoming','Upcoming'],['in-house','In house'],['past','Checked out']];
   const groupOf = b => ({pending:'pending',confirmed:'upcoming',checked_in:'in-house',checked_out:'past',cancelled:'cancelled'})[b.status];
-  const counts = {all:data.stays.length};
-  for (const b of data.stays) counts[groupOf(b)] = (counts[groupOf(b)] ?? 0)+1;
-  counts['walk-in'] = data.stays.filter(b=>b.walk_in).length;
+  const live = data.stays.filter(b=>b.status!=='cancelled'), cancelled = data.stays.length-live.length;
+  const counts = {all:live.length};
+  for (const b of live) counts[groupOf(b)] = (counts[groupOf(b)] ?? 0)+1;
+  counts['walk-in'] = live.filter(b=>b.walk_in).length;
   const tests = data.stays.filter(b => b.room==='test-apartment');
   main.innerHTML = ownerShell('Reservations',`
     ${data.marketplaceBookings?.length ? `<section class="panel">
@@ -3229,12 +3248,13 @@ async function ownerBookings(feedback='') {
       <button type="button" class="outline small" id="clear-tests">Clear test records</button></section>` : ''}
     <section class="panel filtered-panel">
       <div class="toolbar">${filterTabs(tabs,counts)}${searchBox('Guest, email or booking number',params.get('q') ?? '')}</div>
+      ${cancelledSwitch(cancelled)}
       ${bookingRows(data.stays,'No reservations yet. New bookings appear here.',b=>'all '+groupOf(b)+(b.walk_in ? ' walk-in' : ''),['Guest and apartment','Dates','Amount','Status',''],true)}
       <p class="filter-empty" id="bookings-empty" hidden>No reservations match.</p>
     </section>
     ${externalReservationsPanel(external.holds)}
     ${bookingSheetPanel(sheetSettings)}
-    ${workbookImportPanel()}`,{detail:plural(data.stays.length,'reservation'),actions:newBookingButton()});
+    ${workbookImportPanel()}`,{detail:plural(live.length,'reservation'),actions:newBookingButton()});
   for (const form of document.querySelectorAll('[data-calendar-move]')) {
     form.addEventListener('submit',async event=>{
       event.preventDefault();
@@ -3248,7 +3268,8 @@ async function ownerBookings(feedback='') {
     });
   }
   wireLogout();
-  wireFilter(main.querySelector('.filtered-panel'),params.get('view') ?? 'all','bookings-empty');
+  if (params.get('view')==='cancelled') { const url = new URL(location.href); url.searchParams.set('view','all'); url.searchParams.set('cancelled','shown'); history.replaceState(null,'',url); }
+  wireFilter(main.querySelector('.filtered-panel'),params.get('view')==='cancelled' ? 'all' : params.get('view') ?? 'all','bookings-empty');
   wireBookingSheet();
   wireWorkbookImport();
   wireBookingActions(main.querySelector('.app-main'),ownerBookings);
@@ -3808,11 +3829,14 @@ async function invoiceMaker() {
       <label>Days<input name="nights" type="number" min="1" max="366" inputmode="numeric" value="${esc(line.nights ?? '')}"></label>
       <label>Price per night (₦)<input name="rate" data-amount inputmode="decimal" value="${esc(amountText(line.rate))}" placeholder="0"></label>
       <button type="button" class="text-button danger" data-remove-line>Remove</button></div>`;
-  const methods = Object.entries(paymentMethodLabels).filter(([value])=>value!=='online');
+  const methods = Object.entries(paymentMethodLabels);
   main.innerHTML = ownerShell('Invoice maker',`<div class="invoice-maker">
     <section class="panel">
       <form id="invoice-form" class="form" novalidate>
         <div>${choice('kind',[['receipt','Receipt'],['invoice','Invoice']],'receipt','aria-label="Document"')}</div>
+        <div class="invoice-lookup"><label>${optional('Booking number')}<input name="booking" maxlength="20" autocapitalize="characters" spellcheck="false" placeholder="AB123456" aria-describedby="invoice-lookup-hint"></label>
+          <button type="button" class="outline" id="invoice-fill">Fill in</button></div>
+        <p class="muted invoice-hint" id="invoice-lookup-hint">Enter a booking number to fill in everything from that booking. You can still change anything.</p>
         <h2 class="invoice-step">Guest</h2>
         <label>Guest name<input name="guestName" maxlength="80" autocomplete="off" required></label>
         <div class="fields"><label>${optional('Email')}<input name="guestEmail" type="email" inputmode="email" autocapitalize="off" spellcheck="false" maxlength="254"></label>
@@ -3821,7 +3845,6 @@ async function invoiceMaker() {
         <label>Apartment<select name="apartment"><option value="">Other (type it in below)</option>${listed.map(room=>`<option value="${esc(room.id)}">${esc(room.name)}</option>`).join('')}</select></label>
         <div class="fields"><label>Check-in<input name="arrival" type="date" value="${today}" required></label>
           <label>Checkout<input name="departure" type="date" value="${shiftDate(today,1)}" required></label></div>
-        <label>${optional('Booking number')}<input name="booking" maxlength="20" autocapitalize="characters"></label>
         <h2 class="invoice-step">Lines</h2>
         <p class="muted invoice-hint">Choosing an apartment and dates fills these in with its prices. You can change them.</p>
         <div id="invoice-lines">${lineRow({nights:1})}</div>
@@ -3879,6 +3902,41 @@ async function invoiceMaker() {
     fields.discountNote.value = discount ? [...(stay.offeredKobo<stay.totalKobo ? stay.offers : []),...(quote?.discountPercent ? [`long stay ${quote.discountPercent}%`] : [])].join(', ') : '';
     fields.caution.value = amountText(room.cautionFeeKobo ?? 0);
   };
+  // A booking number fills in everything from that booking (/api/booking-lookup): the guest, apartment and dates, each
+  // night at its regular price, any discount and why, the caution deposit and what has been paid.
+  const bookingNumberOf = value => value.replace(/[\s-]/g,'').toUpperCase();
+  let filledFrom = '';
+  const fillFromBooking = async () => {
+    const number = bookingNumberOf(fields.booking.value);
+    if (!/^[A-Z]{2}\d{6}$/.test(number)) { fields.booking.focus(); throw Error('Enter a booking number like AB123456.'); }
+    const b = await api('booking-lookup?number='+encodeURIComponent(number));
+    filledFrom = number;
+    fields.booking.value = b.booking;
+    fields.guestName.value = b.guestName;
+    fields.guestEmail.value = b.guestEmail;
+    fields.guestPhone.value = b.guestPhone ? '+'+b.guestPhone : '';
+    fields.apartment.value = [...fields.apartment.options].some(option=>option.value===b.room) ? b.room : '';
+    fields.arrival.value = b.arrival;
+    fields.departure.value = b.departure;
+    lines.innerHTML = b.lines.map(line=>lineRow({description:line.description, nights:line.nights, rate:line.rate})).join('');
+    fields.discount.value = amountText(b.discount);
+    fields.discountNote.value = b.discount ? b.discountNote : '';
+    fields.caution.value = amountText(b.caution);
+    fields.paid.value = amountText(b.paid);
+    if ([...fields.method.options].some(option=>option.value===b.method)) fields.method.value = b.method;
+    clearNote();
+    toast(`Filled in from booking ${b.booking}${b.status==='cancelled' ? '. This booking was cancelled' : ''}.`, b.status==='cancelled');
+    schedule();
+  };
+  const fillButton = document.getElementById('invoice-fill');
+  // Shown as a toast: the note under the form is cleared by the preview as soon as it updates.
+  const fill = () => busy(fillButton,'Filling in…',()=>fillFromBooking().catch(error=>toast(error.message,true)));
+  fillButton.addEventListener('click',fill);
+  // A whole booking number typed or pasted in fills in by itself, once.
+  fields.booking.addEventListener('input',()=>{
+    const number = bookingNumberOf(fields.booking.value);
+    if (/^[A-Z]{2}\d{6}$/.test(number) && number!==filledFrom) fill();
+  });
   const syncKind = () => {
     const invoice = kind()==='invoice';
     formEl.querySelector('[data-date-label]').textContent = invoice ? 'Invoice date' : 'Date paid';

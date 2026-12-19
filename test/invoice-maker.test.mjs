@@ -100,6 +100,24 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   assert.equal((await owner('booking-invoice?booking='+booked.id)).number,bill.number);   // the same number every time
   assert.equal((await owner('booking-invoice?booking=nope')).status,404);
 
+  // The invoice maker's booking number box fills in everything from the booking, and numbers the document after it.
+  assert.equal((await visitor('booking-lookup?number='+booked.number)).status,401);
+  const found = await owner('booking-lookup?number='+booked.number.toLowerCase().replace(/(..)/,'$1 '));
+  assert.equal(found.status,200);
+  assert.deepEqual([found.booking,found.guestName,found.guestPhone,found.room,found.arrival,found.departure,found.method,found.caution,found.paid,found.discount],
+    [booked.number,'Tunde Bakare','2348037654321','westmont-max',later(10),later(13),'cash',5_000_000,25_000_000,westmont.totalKobo-60_000_000]);
+  assert.equal(found.discountNote,'agreed price');
+  assert.equal(found.lines.reduce((sum,line)=>sum+line.total,0),westmont.totalKobo);
+  assert.equal((await owner('booking-lookup?number=ZZ000000')).status,404);
+  assert.equal((await owner('booking-lookup?number=hello')).status,400);
+  const fromBooking = await owner('receipt-manual',{...filled, kind:'invoice', booking:found.booking, guestName:found.guestName, arrival:found.arrival, departure:found.departure,
+    lines:found.lines.map(line=>({description:line.description, nights:String(line.nights), rate:String(line.rate/100)})),
+    discount:String(found.discount/100), discountNote:found.discountNote, caution:String(found.caution/100), paid:String(found.paid/100), method:found.method});
+  assert.equal(fromBooking.number,bill.number);
+  // A number no booking has doesn't name the document.
+  assert.match((await owner('receipt-manual',{...filled, booking:'ZZ000000'})).number,/^RCT-20261219-\d{4}$/);
+  for (const part of ['−'+naira(found.discount),'(agreed price)','₦650,000.00','₦400,000.00']) assert.ok(fromBooking.html.includes(part),part);
+
   // An offer from Prices: the regular price on the line, the offer as the discount, named.
   assert.equal((await owner('offers',{name:'Easter offer',percent:'20',room:'derry',from:later(40),to:later(45)})).status,201);
   const derry = await room('derry'), offered = regularStay(derry,later(40),later(42));
