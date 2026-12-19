@@ -1,4 +1,4 @@
-import {currentOffer, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods, regularStay, shiftDate} from '/pricing.js';
+import {currentOffer, longStayTiers, nightlyRate, quoteBooking, quoteStay, rateChanges, ratePeriods, regularStay, shiftDate, stayLineDescriptions} from '/pricing.js';
 import {bookingWhatsappNumber} from '/booking-phone.js';
 import {initTracking} from '/tracking.js';
 
@@ -3808,7 +3808,14 @@ document.addEventListener('submit',async event=>{
   button.textContent = 'Sending…';
   try {
     const {email, number} = await api('booking-invoice-send',{booking:form.dataset.invoiceEmail, email:form.elements.email.value});
-    form.closest('details').open = false;
+    // The button stays "Sent", with where and when underneath, so there's no doubt it went. Clicking it again sends another.
+    const details = form.closest('details');
+    details.open = false;
+    details.classList.add('sent');
+    details.querySelector('summary').innerHTML = `${icon.check}<span>Sent</span>`;
+    let sentNote = details.nextElementSibling?.matches('.invoice-sent') ? details.nextElementSibling : null;
+    if (!sentNote) { sentNote = Object.assign(document.createElement('p'),{className:'invoice-sent'}); sentNote.setAttribute('role','status'); details.after(sentNote); }
+    sentNote.textContent = `Invoice ${number} sent to ${email} · ${clockLabel.format(new Date())}`;
     toast(`Invoice ${number} emailed to ${email}.`);
   } catch (error) { toast(error.message,true); }
   finally { button.disabled = false; button.textContent = 'Send'; }
@@ -3888,6 +3895,7 @@ async function invoiceMaker() {
           <button type="button" class="outline" id="invoice-whatsapp">Send on WhatsApp</button>
           <button type="button" class="outline" id="invoice-email">Email to guest</button>
         </div>
+        <p class="invoice-sent" id="invoice-sent" role="status" hidden></p>
         <p class="muted invoice-hint">This doesn’t record a payment. To record one, use Finances.</p>
       </form>
     </section>
@@ -3919,7 +3927,7 @@ async function invoiceMaker() {
       return;
     }
     const stay = regularStay(room,fields.arrival.value,fields.departure.value), quote = quoteBooking(room,fields.arrival.value,fields.departure.value);
-    const filled = stay ? stay.lines.map(line=>({description:stay.lines.length>1 ? `${room.name} · ${line.label}` : room.name, nights:line.nights, rate:line.rateKobo}))
+    const filled = stay ? stayLineDescriptions(room.name,stay).map((description,i)=>({description, nights:stay.lines[i].nights, rate:stay.lines[i].rateKobo}))
       : [{description:room.name, nights}];
     lines.innerHTML = filled.map(lineRow).join('');
     const discount = stay ? stay.totalKobo-(quote?.totalKobo ?? stay.offeredKobo) : 0;
@@ -4041,12 +4049,23 @@ async function invoiceMaker() {
     downloadFile(file);
     toast('PDF downloaded.');
   }));
-  document.getElementById('invoice-email').addEventListener('click',event=>busy(event.currentTarget,'Sending…',async()=>{
-    if (!fields.guestEmail.value.trim()) { fields.guestEmail.focus(); throw Error('Enter the guest’s email address to email it.'); }
-    if (!fields.guestName.value.trim()) { fields.guestName.focus(); throw Error('Enter the guest’s name.'); }
-    const {email, kind:sent} = await api('receipt-manual',{...values(),send:true});
-    toast(`${sent==='invoice' ? 'Invoice' : 'Receipt'} emailed to ${email}.`);
-  }));
+  // After sending, the button says "Sent" and a line says where and when, until the form changes.
+  const emailButton = document.getElementById('invoice-email'), sentLine = document.getElementById('invoice-sent');
+  emailButton.addEventListener('click',async()=>{
+    const sent = await busy(emailButton,'Sending…',async()=>{
+      if (!fields.guestEmail.value.trim()) { fields.guestEmail.focus(); throw Error('Enter the guest’s email address to email it.'); }
+      if (!fields.guestName.value.trim()) { fields.guestName.focus(); throw Error('Enter the guest’s name.'); }
+      return api('receipt-manual',{...values(),send:true});
+    });
+    if (!sent) return;
+    const what = sent.kind==='invoice' ? 'Invoice' : 'Receipt';
+    emailButton.innerHTML = `${icon.check}<span>Sent</span>`;
+    emailButton.classList.add('sent');
+    sentLine.textContent = `${what} ${sent.number} sent to ${sent.email} · ${clockLabel.format(new Date())}`;
+    sentLine.hidden = false;
+    toast(`${what} emailed to ${sent.email}.`);
+  });
+  formEl.addEventListener('input',()=>{ if (emailButton.classList.contains('sent')) { emailButton.classList.remove('sent'); emailButton.textContent = 'Email to guest'; } });
   // WhatsApp, as for recorded payments: on a phone, Share with the PDF and the message (phones only open Share
   // straight from a tap, so if the PDF took a while it asks for a second tap); on a computer, WhatsApp Web opens on
   // the guest's chat with the message typed and the PDF downloads to drag in.

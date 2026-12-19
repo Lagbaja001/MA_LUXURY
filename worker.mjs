@@ -1,4 +1,4 @@
-import {quoteBooking, quoteStay, regularStay, shiftDate} from './pricing.js';
+import {quoteBooking, quoteStay, regularStay, shiftDate, stayLineDescriptions} from './pricing.js';
 import { apartmentTypes, legacyRooms, roomPhotography, rooms } from './rooms.mjs';
 import { assets, houseRules, media, pages, qrMatrix, shell } from './assets.mjs';
 import { business as BUSINESS, site as SITE } from './business.mjs';
@@ -812,12 +812,15 @@ async function stayLines(stmt, b, stayTotal) {
     return {room, name, nights, stayTotal, discount, discountNote:'', subtotal,
       lines:[{description:name, nights, rate:Math.round(subtotal/nights), total:subtotal}]};
   }
-  const lines = stay.lines.map(line => ({description:stay.lines.length>1 ? `${name} · ${line.label}` : name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}));
+  const described = stayLineDescriptions(name, stay);
+  const lines = stay.lines.map((line, i) => ({description:described[i], nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}));
   const discount = stay.totalKobo-stayTotal, website = quoteBooking(room, b.arrival, b.priced_through);
   const reasons = !discount ? [] : [
     ...(stay.offeredKobo<stay.totalKobo ? stay.offers : []),
     ...(website?.discountPercent && stayTotal<=website.totalKobo ? [`long stay ${website.discountPercent}%`] : []),
-    ...(stayTotal<(website?.totalKobo ?? stay.offeredKobo) ? ['agreed price'] : [])];
+    // Any price other than the website's for this apartment and these nights was agreed: typed at the desk, changed
+    // later, or kept from another apartment when the guest moved. Every discount says why.
+    ...(stayTotal!==(website?.totalKobo ?? stay.offeredKobo) ? ['agreed price'] : [])];
   return {room, name, nights, stayTotal, discount, discountNote:reasons.join(', '), subtotal:stay.totalKobo, lines};
 }
 async function receiptFor(stmt, transactionId) {
@@ -992,7 +995,8 @@ function sampleReceipt() {
   const arrival = today(), departure = new Date(Date.parse(arrival)+3*86400000).toISOString().slice(0,10);
   // Priced like a real booking: regular rates on the lines, any offer as the discount.
   const stay = regularStay(room, arrival, departure), price = quoteBooking(room, arrival, departure).totalKobo;
-  const lines = stay.lines.map(line => ({description:stay.lines.length>1 ? `${room.name} · ${line.label}` : room.name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}));
+  const described = stayLineDescriptions(room.name, stay);
+  const lines = stay.lines.map((line, i) => ({description:described[i], nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}));
   const caution = room.cautionFeeKobo, subtotal = stay.totalKobo, discount = subtotal-price;
   return {number:receiptNumber(arrival, crypto.randomUUID()), paidOn:arrival, method:'Bank Transfer', nights:3, arrival, departure, lines,
     subtotal, discount, discountNote:discount ? stay.offers.join(', ') : '', tax:0, caution, total:price+caution, paid:price+caution, balance:0, booking:'AB123456'};

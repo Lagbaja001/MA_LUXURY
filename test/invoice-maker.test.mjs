@@ -161,6 +161,19 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   db.prepare("INSERT INTO bookings (id,account,room,arrival,departure,status) VALUES ('online-1','guest-1','derry',?,?,'confirmed')").run(later(30),later(32));
   db.prepare("INSERT INTO booking_identity (booking,guest_name,booked_for,id_type,whatsapp) VALUES ('online-1','Chioma Eze','self','nin','2348091112222')").run();
   db.prepare("INSERT INTO booking_prices (booking,total_kobo,priced_through,discount_kobo) VALUES ('online-1',?,?,0)").run(regularStay(derry,later(30),later(32)).totalKobo,later(32));
+  // The booking in the 19 Dec invoice: priced as Streamwood (₦2,560,000 less 7.5% for a long stay = ₦2,368,000), then
+  // moved to Darien keeping that price. Each line says which nights it covers; the difference says why.
+  db.prepare("INSERT INTO bookings (id,account,room,arrival,departure,status) VALUES ('moved-1','guest-1','derry','2026-12-29','2027-01-17','confirmed')").run();
+  db.prepare("INSERT INTO booking_identity (booking,guest_name,booked_for,id_type) VALUES ('moved-1','Adeoti Adeniji','self','nin')").run();
+  db.prepare("INSERT INTO booking_prices (booking,total_kobo,priced_through,discount_kobo) VALUES ('moved-1',236800000,'2027-01-17',19200000)").run();
+  const moved = (await owner('booking-invoice?booking=moved-1')).html;
+  for (const part of ['Darien · 29–31 Dec (December rate)','Darien · 1–16 Jan (standard rate)','₦150,000.00','₦120,000.00','₦2,370,000.00',
+    'Discount <span style="color:#a3a19b">(agreed price)</span>','−₦2,000.00','₦2,418,000.00']) assert.ok(moved.includes(part),part);
+  // The same stay booked in Darien at the website price: 7.5% off for 19 nights.
+  db.prepare("UPDATE booking_prices SET total_kobo=219225000,discount_kobo=17775000 WHERE booking='moved-1'").run();
+  const fresh = (await owner('booking-invoice?booking=moved-1')).html;
+  for (const part of ['(long stay 7.5%)','−₦177,750.00','₦2,242,250.00']) assert.ok(fresh.includes(part),part);
+  assert.ok(!fresh.includes('agreed price'));
   const online = await owner('booking-invoice?booking=online-1');
   assert.equal(online.status,200);
   assert.match(online.number,/^INV-[A-Z]{2}\d{6}$/);

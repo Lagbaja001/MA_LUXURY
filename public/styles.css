@@ -2171,3 +2171,6 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .invoice-email-form input { min-width: min(260px, 100%); }
 .row-danger:has(.invoice-email) { align-items: flex-start; }
 .invoice-email-form input { min-height: 34px; }
+/* An invoice or receipt that has gone: "Sent", and where and when */
+.invoice-email.sent summary, #invoice-email.sent { color: #2f7d4b; border-color: #9fd0ad; background: #eef8f1; }
+.invoice-sent { flex-basis: 100%; margin: 4px 0 0; color: #2f7d4b; font-size: .9rem; font-weight: 600; }

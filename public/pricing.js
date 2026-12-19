@@ -87,13 +87,26 @@ export function regularStay(room, arrival, departure) {
     const regular = regularRate(room,iso), rate = nightlyRate(room,iso);
     if (!regular) return null;
     const previous = lines.at(-1);
-    if (previous?.label===regular.label && previous.rateKobo===regular.rateKobo) previous.nights++;
-    else lines.push({label:regular.label, rateKobo:regular.rateKobo, nights:1});
+    if (previous?.label===regular.label && previous.rateKobo===regular.rateKobo) { previous.nights++; previous.to = iso; }
+    else lines.push({label:regular.label, rateKobo:regular.rateKobo, nights:1, from:iso, to:iso, december:Boolean(regular.december)});
     totalKobo += regular.rateKobo;
     offeredKobo += rate.rateKobo;
     if (rate.regularKobo) offers.add(rate.label);
   }
   return {totalKobo, offeredKobo, offers:[...offers], lines};
+}
+
+// The description of each line of a receipt or invoice: the apartment alone when every night is the same price,
+// otherwise with the nights each price covers and which price it is: "Darien · 29–31 Dec (December rate)".
+const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const dayMonth = iso => `${Number(iso.slice(8))} ${monthNames[Number(iso.slice(5,7))-1]}`;
+export function stayLineDescriptions(name, stay) {
+  if (stay.lines.length===1) return [name];
+  return stay.lines.map(line => {
+    const nights = line.from===line.to ? dayMonth(line.from)
+      : line.from.slice(0,7)===line.to.slice(0,7) ? `${Number(line.from.slice(8))}–${dayMonth(line.to)}` : `${dayMonth(line.from)} – ${dayMonth(line.to)}`;
+    return `${name} · ${nights} (${line.december ? 'December rate' : 'standard rate'})`;
+  });
 }
 
 export const longStayTiers = [
