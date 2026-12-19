@@ -809,7 +809,7 @@ async function stayLines(stmt, b, stayTotal) {
   const stay = room && b.priced_through ? regularStay(room, b.arrival, b.priced_through) : null;
   if (!stay || stay.totalKobo<stayTotal) {
     const discount = b.discount_kobo ?? 0, subtotal = stayTotal+discount;
-    return {name, nights, stayTotal, discount, discountNote:'', subtotal,
+    return {room, name, nights, stayTotal, discount, discountNote:'', subtotal,
       lines:[{description:name, nights, rate:Math.round(subtotal/nights), total:subtotal}]};
   }
   const lines = stay.lines.map(line => ({description:stay.lines.length>1 ? `${name} · ${line.label}` : name, nights:line.nights, rate:line.rateKobo, total:line.rateKobo*line.nights}));
@@ -818,7 +818,7 @@ async function stayLines(stmt, b, stayTotal) {
     ...(stay.offeredKobo<stay.totalKobo ? stay.offers : []),
     ...(website?.discountPercent && stayTotal<=website.totalKobo ? [`long stay ${website.discountPercent}%`] : []),
     ...(stayTotal<(website?.totalKobo ?? stay.offeredKobo) ? ['agreed price'] : [])];
-  return {name, nights, stayTotal, discount, discountNote:reasons.join(', '), subtotal:stay.totalKobo, lines};
+  return {room, name, nights, stayTotal, discount, discountNote:reasons.join(', '), subtotal:stay.totalKobo, lines};
 }
 async function receiptFor(stmt, transactionId) {
   const t = await stmt(`SELECT t.id,t.amount_kobo,t.paid_on,t.method,b.id AS booking,b.room,b.arrival,b.departure,a.email,EXISTS (SELECT 1 FROM members WHERE account=a.id) AS member,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS whatsapp,p.total_kobo,p.priced_through,p.discount_kobo,
@@ -841,7 +841,7 @@ async function receiptFor(stmt, transactionId) {
 // booking says now. Its number is the booking number, so the same booking always gets the same invoice number.
 async function bookingInvoice(stmt, bookingId) {
   const b = await stmt(`SELECT b.id,b.room,b.arrival,b.departure,a.email,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS phone,
-      w.created,p.total_kobo,p.priced_through,p.discount_kobo,f.amount_kobo AS caution_kobo,
+      w.created,p.total_kobo,p.priced_through,p.discount_kobo,p.caution_kobo AS quoted_caution_kobo,f.amount_kobo AS caution_kobo,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,
       (SELECT method FROM stay_transactions WHERE booking=b.id AND kind='payment' ORDER BY created DESC LIMIT 1) AS method
     FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
@@ -849,12 +849,17 @@ async function bookingInvoice(stmt, bookingId) {
     WHERE b.id=? AND b.status<>'blocked'`, bookingId).first();
   if (!b) fail('Booking not found.',404);
   if (!b.total_kobo) fail('This booking has no price yet. Change the booking to add one, then download the invoice.',409);
-  const {name, nights, stayTotal, discount, discountNote, subtotal, lines} = await stayLines(stmt, b, b.total_kobo);
-  const caution = b.caution_kobo ?? 0, number = await bookingNumber(stmt, b.id), email = hasEmail(b.email) ? b.email : '';
+  const {room, name, nights, stayTotal, discount, discountNote, subtotal, lines} = await stayLines(stmt, b, b.total_kobo);
+  // The refundable caution deposit is always on the invoice: what was collected, else what the booking owes (set when
+  // booked online), else the apartment's usual deposit (₦50,000 for MA Luxury apartments). Until collected it is owed.
+  const collected = b.caution_kobo ?? null, caution = collected ?? (b.quoted_caution_kobo || room?.cautionFeeKobo || 0);
+  const owedCaution = collected===null ? caution : 0;
+  const number = await bookingNumber(stmt, b.id), email = hasEmail(b.email) ? b.email : '';
   return {kind:'invoice', number:'INV-'+number, paidOn:b.created ? b.created.slice(0,10) : today(), method:paymentMethods[b.method] ?? 'Bank Transfer',
     guestName:b.guest_name || email.split('@')[0] || 'Guest', contact:[email, b.phone && '+'+b.phone].filter(Boolean).join(' · '),
     booking:number, room:name, arrival:b.arrival, departure:b.departure, nights, lines,
-    subtotal, discount, discountNote, tax:0, caution, total:stayTotal+caution, paid:b.paid_kobo+caution, balance:Math.max(0,stayTotal-b.paid_kobo)};
+    subtotal, discount, discountNote, tax:0, caution, total:stayTotal+caution, paid:b.paid_kobo+(collected ?? 0),
+    balance:Math.max(0,stayTotal-b.paid_kobo)+owedCaution};
 }
 function receiptEmail(r, withHouseRules = false) {
   const sans = "Roboto,'Helvetica Neue',Helvetica,Arial,sans-serif", serif = "'Noto Serif','Droid Serif',Georgia,'Times New Roman',serif";

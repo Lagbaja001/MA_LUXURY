@@ -3830,7 +3830,7 @@ async function invoiceMaker() {
         <div class="fields"><label>Discount (₦)<input name="discount" data-amount inputmode="decimal" placeholder="0"></label>
           <label>${optional('Discount reason')}<input name="discountNote" maxlength="60" placeholder="Agreed price"></label></div>
         <label>Tax (₦)<input name="tax" data-amount inputmode="decimal" placeholder="0"></label>
-        <div class="fields"><label>Caution deposit (₦)<input name="caution" data-amount inputmode="decimal" placeholder="0"></label>
+        <div class="fields"><label>Caution deposit (₦)<input name="caution" data-amount inputmode="decimal" placeholder="0" value="50,000"></label>
           <label><span data-paid-label>Amount paid (₦)</span><input name="paid" data-amount inputmode="decimal" placeholder="0"></label></div>
         <div class="fields"><label><span data-date-label>Date paid</span><input name="date" type="date" value="${today}" required></label>
           <label><span data-method-label>Paid by</span><select name="method">${methods.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label></div>

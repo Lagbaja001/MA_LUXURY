@@ -106,7 +106,10 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   assert.ok(offered.offeredKobo<offered.totalKobo);
   const easter = await owner('walk-in',{guestName:'Ada Obi',room:'derry',arrival:later(40),departure:later(42)});
   const easterBill = (await owner('booking-invoice?booking='+easter.id)).html;
-  for (const part of [naira(offered.totalKobo),'−'+naira(offered.totalKobo-offered.offeredKobo),'(Easter offer)','UNPAID']) assert.ok(easterBill.includes(part),part);
+  // Its caution deposit wasn't collected at the desk: the invoice still carries the usual ₦50,000, owed with the stay.
+  for (const part of [naira(offered.totalKobo),'−'+naira(offered.totalKobo-offered.offeredKobo),'(Easter offer)','UNPAID','₦50,000.00',naira(offered.offeredKobo+5_000_000)])
+    assert.ok(easterBill.includes(part),part);
+  assert.ok(easterBill.includes(`BALANCE DUE</td><td align="right" style="padding:16px 0;font:700 19px/1.3 Roboto,'Helvetica Neue',Helvetica,Arial,sans-serif;color:#8c6d1b">${naira(offered.offeredKobo+5_000_000)}`),'owed in the balance');
   assert.ok(!easterBill.includes('agreed price'));
 
   // The long-stay discount, at the website price.
@@ -114,7 +117,7 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   assert.equal(long.discountPercent,5);
   const stay = await owner('walk-in',{guestName:'Femi Ade',room:'westmont',arrival:later(60),departure:later(70)});
   const longBill = (await owner('booking-invoice?booking='+stay.id)).html;
-  for (const part of ['−'+naira(long.discountKobo),'(long stay 5%)',naira(long.totalKobo)]) assert.ok(longBill.includes(part),part);
+  for (const part of ['−'+naira(long.discountKobo),'(long stay 5%)',naira(long.totalKobo+5_000_000)]) assert.ok(longBill.includes(part),part);
 
   // The same on the receipt for a payment, and the reason typed into the invoice maker.
   const paid = await owner('walk-in',{guestName:'Bisi Ola',room:'westmont-max',arrival:later(80),departure:later(82),total:'300000',paid:'300000',method:'pos'});
@@ -132,5 +135,9 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   const online = await owner('booking-invoice?booking=online-1');
   assert.equal(online.status,200);
   assert.match(online.number,/^INV-[A-Z]{2}\d{6}$/);
-  for (const part of ['INVOICE','UNPAID','Chioma Eze','chioma@example.test · +2348091112222','>₦0.00<']) assert.ok(online.html.includes(part),part);
+  const chioma = regularStay(derry,later(30),later(32)).totalKobo;
+  for (const part of ['INVOICE','UNPAID','Chioma Eze','chioma@example.test · +2348091112222','₦50,000.00',naira(chioma+5_000_000)]) assert.ok(online.html.includes(part),part);
+  // A deposit the online booking owes is used as it is.
+  db.prepare("UPDATE booking_prices SET caution_kobo=3000000 WHERE booking='online-1'").run();
+  assert.ok((await owner('booking-invoice?booking=online-1')).html.includes(naira(chioma+3_000_000)));
 });
