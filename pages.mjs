@@ -64,7 +64,7 @@ export function buildPages(template, media) {
     contactPoint:{'@type':'ContactPoint', contactType:'reservations', telephone:'+'+digits, email:business.bookingEmail},
     image:site+exterior, logo:site+'/icons/icon-512.png',
     address:{'@type':'PostalAddress', streetAddress:'11 Asenuga Street, Opebi', addressLocality:'Ikeja', addressRegion:'Lagos', addressCountry:'NG'},
-    checkinTime:'14:00', checkoutTime:'11:00'
+    checkinTime:'14:00', checkoutTime:'11:00', sameAs:[business.facebook, business.instagram]
   }).replaceAll('<','\\u003c');
 
   const fill = values => template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
@@ -72,7 +72,8 @@ export function buildPages(template, media) {
     return values[key];
   });
   const mapLink = 'https://www.google.com/maps/search/?api=1&amp;query='+encodeURIComponent('MA Luxury Apartments, 11 Asenuga Street, Opebi, Ikeja, Lagos');
-  const shared = {phone:localPhone, phoneDigits:digits, bookingEmail:business.bookingEmail, infoEmail:business.infoEmail, mapLink};
+  const shared = {phone:localPhone, phoneDigits:digits, bookingEmail:business.bookingEmail, infoEmail:business.infoEmail, mapLink,
+    facebook:business.facebook, instagram:business.instagram};
   const page = ({path, title, description, photo=exterior, index=true, main='<p class="frame page-loading" role="status">Loading…</p>', mainClass=''}) => fill({
     ...shared, title:esc(title), description:esc(description), main, mainClass,
     head:(index ? `<link rel="canonical" href="${site}${path}">

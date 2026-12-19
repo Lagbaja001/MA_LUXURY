@@ -29,10 +29,11 @@ test('private and filtered pages start from the plain page', async () => {
 test('every page carries the address, phone and business details', async () => {
   for (const path of ['/', '/stays', '/account', '/apartment/westmont']) {
     const [, html] = await get(path);
-    for (const part of ['11 Asenuga Street', 'tel:+2348161298750', '0816 129 8750', 'https://wa.me/2348161298750', 'mailto:booking@maluxuryapartments.com', 'mailto:info@maluxuryapartments.com', 'google.com/maps']) assert.ok(html.includes(part), `${part} on ${path}`);
+    for (const part of ['11 Asenuga Street', 'tel:+2348161298750', '0816 129 8750', 'https://wa.me/2348161298750', 'mailto:booking@maluxuryapartments.com', 'mailto:info@maluxuryapartments.com', 'google.com/maps', 'Call or WhatsApp', 'https://www.facebook.com/maluxuryapartmentsikeja', 'https://www.instagram.com/maluxury_apartments/']) assert.ok(html.includes(part), `${part} on ${path}`);
     const data = JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1]);
     assert.equal(data['@type'], 'LodgingBusiness');
     assert.equal(data.telephone, '+2348161298750');
+    assert.deepEqual(data.sameAs, ['https://www.facebook.com/maluxuryapartmentsikeja', 'https://www.instagram.com/maluxury_apartments/']);
     assert.equal(data.checkinTime, '14:00');
   }
   assert.match((await get('/apartment/westmont'))[1], /<title>Westmont \| MA Luxury<\/title>/);

@@ -543,7 +543,7 @@ function searchResult(stay, rooms, type) {
   const kind = type ? typeLabel(type).toLowerCase()+(type==='studio' ? '' : ' apartment') : 'apartment';
   if (!rooms.length) {
     const call = document.querySelector('.footer-contact a[href^="tel:"]');
-    return `<div class="search-result" role="status"><p><strong>No ${kind}s are free for ${when}.</strong> Try other dates${type ? `, <a href="/stays?arrival=${stay.arrival}&amp;departure=${stay.departure}">see all apartments</a>` : ''}${call ? ` or call <a href="${esc(call.href)}">${esc(call.textContent)}</a>` : ''}.</p>${everything}</div>`;
+    return `<div class="search-result" role="status"><p><strong>No ${kind}s are free for ${when}.</strong> Try other dates${type ? `, <a href="/stays?arrival=${stay.arrival}&amp;departure=${stay.departure}">see all apartments</a>` : ''}${call ? ` or call or WhatsApp <a href="${esc(call.href)}">${esc(call.textContent)}</a>` : ''}.</p>${everything}</div>`;
   }
   const deposits = new Set(rooms.map(room=>room.cautionFeeKobo ?? 0));
   const deposit = deposits.size===1 && [...deposits][0] ? ` Prices don’t include the ${esc(naira([...deposits][0]))} refundable deposit.` : '';

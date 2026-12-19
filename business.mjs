@@ -4,4 +4,6 @@
 export const site = 'https://www.maluxuryapartments.com';
 export const business = {name:'M.A Luxury Apartments', email:'maluxuryapartment@gmail.com',
   bookingEmail:'booking@maluxuryapartments.com', infoEmail:'info@maluxuryapartments.com',
-  phone:'+234 816 129 8750', address:'11, Asenuga Street Opebi Ikeja, Lagos, Nigeria.'};
+  phone:'+234 816 129 8750', address:'11, Asenuga Street Opebi Ikeja, Lagos, Nigeria.',
+  // The phone number takes calls and WhatsApp messages. These profiles are linked in the footer and for search engines.
+  facebook:'https://www.facebook.com/maluxuryapartmentsikeja', instagram:'https://www.instagram.com/maluxury_apartments/'};
