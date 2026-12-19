@@ -3909,6 +3909,14 @@ async function invoiceMaker() {
           <button type="button" class="outline" id="invoice-whatsapp">Send on WhatsApp</button>
           <button type="button" class="outline" id="invoice-email">Email to guest</button>
         </div>
+        <div id="paid-invoice-receipt" class="form" hidden>
+          <h2 class="invoice-step">Payment receipt</h2>
+          <label>Date paid<input name="paymentDate" type="date" max="${today}"></label>
+          <div class="invoice-actions">
+            <button type="button" class="outline" id="paid-receipt-download">${icon.download}<span>Download receipt PDF</span></button>
+            <button type="button" class="outline" id="paid-receipt-email">Email receipt to guest</button>
+          </div>
+        </div>
         <p class="invoice-sent" id="invoice-sent" role="status" hidden></p>
         <p class="muted invoice-hint">This doesn’t record a payment. To record one, use Finances.</p>
       </form>
@@ -3924,10 +3932,12 @@ async function invoiceMaker() {
   const fields = formEl.elements, lines = document.getElementById('invoice-lines');
   const noteEl = formEl.querySelector('.notice'), frame = main.querySelector('.invoice-preview iframe');
   const kind = () => fields.kind.value || 'receipt';
+  const paidReceiptPanel = document.getElementById('paid-invoice-receipt');
   const values = () => ({kind:kind(), guestName:fields.guestName.value, guestEmail:fields.guestEmail.value, guestPhone:fields.guestPhone.value,
     arrival:fields.arrival.value, departure:fields.departure.value, booking:fields.booking.value,
     discount:fields.discount.value, discountNote:fields.discountNote.value, tax:fields.tax.value, caution:fields.caution.value, paid:fields.paid.value,
     paymentStatus:kind()==='invoice' ? fields.paymentStatus.value : 'auto', date:fields.date.value, method:fields.method.value,
+    paymentDate:fields.paymentDate.value,
     number:current?.number, lines:[...lines.querySelectorAll('.invoice-line')].map(row=>({description:row.querySelector('[name=description]').value,
       nights:row.querySelector('[name=nights]').value, rate:row.querySelector('[name=rate]').value}))});
   const nightsOf = () => Math.round((Date.parse(fields.departure.value)-Date.parse(fields.arrival.value))/86400000);
@@ -3972,6 +3982,7 @@ async function invoiceMaker() {
     fields.caution.value = amountText(b.caution);
     fields.paid.value = amountText(b.paid);
     fields.paymentStatus.value = 'auto';
+    fields.paymentDate.value = b.paymentDate;
     syncKind();
     if ([...fields.method.options].some(option=>option.value===b.method)) fields.method.value = b.method;
     clearNote();
@@ -3992,6 +4003,7 @@ async function invoiceMaker() {
     const manualAmount = !invoice || ['auto','part_paid'].includes(fields.paymentStatus.value);
     formEl.querySelector('[data-payment-status]').hidden = !invoice;
     formEl.querySelector('[data-paid-field]').hidden = !manualAmount;
+    paidReceiptPanel.hidden = !invoice || !current?.receiptAvailable;
     formEl.querySelector('[data-date-label]').textContent = invoice ? 'Invoice date' : 'Date paid';
     formEl.querySelector('[data-method-label]').textContent = invoice ? 'Payment method' : 'Paid by';
     formEl.querySelector('[data-paid-label]').textContent = invoice ? 'Already paid (₦)' : 'Amount paid (₦)';
@@ -4008,6 +4020,7 @@ async function invoiceMaker() {
     if (mine===asked) {
       if (result.html!==current?.html) pdf = null;
       current = result;
+      paidReceiptPanel.hidden = !result.receiptAvailable;
       frame.srcdoc = result.html;
       frame.hidden = false;
       document.getElementById('invoice-empty').hidden = true;
@@ -4018,7 +4031,9 @@ async function invoiceMaker() {
   };
   const schedule = () => {
     clearTimeout(timer);
+    ++asked;
     pdf = null;
+    if (!fields.guestName.value.trim()) paidReceiptPanel.hidden = true;
     whatsappButton.textContent = 'Send on WhatsApp';
     timer = setTimeout(()=>{ if (fields.guestName.value.trim()) refresh().catch(error=>showError(error.message)); },400);
   };
@@ -4071,6 +4086,25 @@ async function invoiceMaker() {
     const {file} = await ready();
     downloadFile(file);
     toast('PDF downloaded.');
+  }));
+  const receiptReady = async () => {
+    const doc = await refresh();
+    if (!doc.receiptAvailable) throw Error('The invoice needs to be paid in full to make a receipt.');
+    if (!doc.receipt) { fields.paymentDate.focus(); throw Error('Enter the date paid to make the receipt.'); }
+    return doc.receipt;
+  };
+  document.getElementById('paid-receipt-download').addEventListener('click',event=>busy(event.currentTarget,'Making receipt…',async()=>{
+    const receipt = await receiptReady();
+    downloadFile(await documentPdf(receipt.html,fileName(receipt)));
+    toast('Receipt PDF downloaded.');
+  }));
+  document.getElementById('paid-receipt-email').addEventListener('click',event=>busy(event.currentTarget,'Sending receipt…',async()=>{
+    if (!fields.guestEmail.value.trim()) { fields.guestEmail.focus(); throw Error('Enter the guest’s email address to email it.'); }
+    if (!fields.paymentDate.value) { fields.paymentDate.focus(); throw Error('Enter the date paid to make the receipt.'); }
+    const sent = await api('receipt-manual',{...values(),send:true,sendReceipt:true});
+    sentLine.textContent = `Receipt ${sent.receipt.number} sent to ${sent.email} · ${clockLabel.format(new Date())}`;
+    sentLine.hidden = false;
+    toast(`Receipt emailed to ${sent.email}.`);
   }));
   // After sending, the button says "Sent" and a line says where and when, until the form changes.
   const emailButton = document.getElementById('invoice-email'), sentLine = document.getElementById('invoice-sent');

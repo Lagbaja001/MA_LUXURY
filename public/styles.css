@@ -2133,7 +2133,7 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .invoice-maker { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 640px); gap: 16px; align-items: start; }
 .invoice-maker > .panel + .panel { margin-top: 0; }
 .invoice-maker .fields { align-items: end; }
-.invoice-maker label[hidden] { display: none; }
+.invoice-maker label[hidden], #paid-invoice-receipt[hidden] { display: none; }
 .invoice-lookup { display: flex; align-items: end; gap: 10px; }
 .invoice-lookup label { flex: 1; }
 .invoice-step { margin: 12px 0 0; font-size: 1rem; font-weight: 700; letter-spacing: -.01em; }

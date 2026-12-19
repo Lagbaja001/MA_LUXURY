@@ -846,7 +846,8 @@ async function bookingInvoice(stmt, bookingId) {
   const b = await stmt(`SELECT b.id,b.room,b.arrival,b.departure,b.status,a.email,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS phone,
       w.created,p.total_kobo,p.priced_through,p.discount_kobo,p.caution_kobo AS quoted_caution_kobo,f.amount_kobo AS caution_kobo,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,
-      (SELECT method FROM stay_transactions WHERE booking=b.id AND kind='payment' ORDER BY created DESC LIMIT 1) AS method
+      (SELECT method FROM stay_transactions WHERE booking=b.id AND kind='payment' ORDER BY paid_on DESC, created DESC LIMIT 1) AS method,
+      (SELECT paid_on FROM stay_transactions WHERE booking=b.id AND kind='payment' ORDER BY paid_on DESC, created DESC LIMIT 1) AS last_payment_date
     FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
     LEFT JOIN booking_prices p ON p.booking=b.id LEFT JOIN caution_fees f ON f.booking=b.id
     WHERE b.id=? AND b.status<>'blocked'`, bookingId).first();
@@ -864,7 +865,7 @@ async function bookingInvoice(stmt, bookingId) {
     subtotal, discount, discountNote, tax:0, caution, total:stayTotal+caution, paid:b.paid_kobo+(collected ?? 0),
     balance:Math.max(0,stayTotal-b.paid_kobo)+owedCaution,
     // For the invoice maker's lookup by booking number (/api/booking-lookup).
-    roomId:b.room, status:b.status, guestEmail:email, guestPhone:b.phone ?? '', methodKey:b.method ?? 'bank_transfer'};
+    roomId:b.room, status:b.status, guestEmail:email, guestPhone:b.phone ?? '', methodKey:b.method ?? 'bank_transfer', paymentDate:b.last_payment_date?.slice(0,10) ?? ''};
 }
 function receiptEmail(r, withHouseRules = false) {
   const sans = "Roboto,'Helvetica Neue',Helvetica,Arial,sans-serif", serif = "'Noto Serif','Droid Serif',Georgia,'Times New Roman',serif";
@@ -877,6 +878,7 @@ function receiptEmail(r, withHouseRules = false) {
   // The discount is taken off, so it shows as a minus, with why when known ("Christmas offer, long stay 5%").
   const off = r.discount ? '−'+receiptMoney(r.discount) : receiptMoney(0), why = r.discount && r.discountNote ? r.discountNote : '';
   const label = text => `<div style="font:700 13px/1.3 ${sans};letter-spacing:1.6px;color:#8c8b89;text-transform:uppercase">${text}</div>`;
+  const reference = r.invoiceNumber ? `<div style="font:400 12px/1.5 ${sans};color:#77756f;padding-top:10px">Invoice ${e(r.invoiceNumber)}</div>` : '';
   const small = text => `<div style="font:400 11px/1.7 ${sans};color:#676662">${text}</div>`;
   const total = (name, amount) => `<tr><td style="padding:9px 0;font:400 12px/1.4 ${sans};color:#77756f">${name}</td><td align="right" style="padding:9px 0;font:700 12px/1.4 ${sans};color:#222">${amount}</td></tr>`;
   const rule = (height, color) => `<tr><td colspan="2" style="padding:0"><div style="height:${height}px;background:${color};font-size:0;line-height:0">&nbsp;</div></td></tr>`;
@@ -920,7 +922,7 @@ function receiptEmail(r, withHouseRules = false) {
   </tr></table>
   <div style="height:1px;background:#e2e0da;margin:38px 0 30px;font-size:0;line-height:0">&nbsp;</div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="stay"><tr>
-    <td valign="top">${label('Stay duration')}${r.booking ? `<div style="font:400 12px/1.5 ${sans};color:#77756f;padding-top:10px">Booking number<br><b style="font-size:15px;letter-spacing:1px;color:#111">${e(r.booking)}</b></div>` : ''}</td>
+    <td valign="top">${label('Stay duration')}${r.booking ? `<div style="font:400 12px/1.5 ${sans};color:#77756f;padding-top:10px">Booking number<br><b style="font-size:15px;letter-spacing:1px;color:#111">${e(r.booking)}</b></div>` : ''}${reference}</td>
     <td valign="top" align="right" class="dates" style="font:400 12px/1.75 ${sans};color:#77756f;white-space:nowrap">
       Check-in: <b style="color:#55534e">${e(receiptDay(r.arrival))}</b><br>Check-out: <b style="color:#55534e">${e(receiptDay(r.departure))}</b><br>Duration: <b style="color:#55534e">${r.nights} ${r.nights===1?'night':'nights'}</b></td>
   </tr></table>
@@ -949,7 +951,7 @@ ${withHouseRules ? '<tr><td align="center" style="padding:24px 28px 0;color:#555
 </table></td></tr></table></body></html>`;
   const text = [`M.A Luxury Apartments — ${heading} #${r.number}`, stampText, '',
     `${invoice ? 'Invoice date' : 'Date paid'}: ${receiptDay(r.paidOn)}`, `Payment method: ${r.method}`, '', `Bill to: ${r.guestName}${r.guestEmail ? ` (${r.guestEmail})` : ''}`,
-    `Check-in: ${receiptDay(r.arrival)}  Check-out: ${receiptDay(r.departure)}  Duration: ${r.nights} ${r.nights===1?'night':'nights'}`, ...(r.booking ? [`Booking number: ${r.booking}`] : []), '',
+    `Check-in: ${receiptDay(r.arrival)}  Check-out: ${receiptDay(r.departure)}  Duration: ${r.nights} ${r.nights===1?'night':'nights'}`, ...(r.booking ? [`Booking number: ${r.booking}`] : []), ...(r.invoiceNumber ? [`Invoice: ${r.invoiceNumber}`] : []), '',
     ...r.lines.map(line => `${line.description}: ${line.nights} × ${receiptMoney(line.rate)} = ${receiptMoney(line.total)}`), '',
     `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount${why ? ` (${why})` : ''}: ${off}`, `Tax: ${receiptMoney(r.tax)}`, `Refundable caution deposit: ${receiptMoney(r.caution)}`,
     `TOTAL: ${receiptMoney(r.total)}`, `Deposit Paid: ${receiptMoney(r.paid)}`, `BALANCE DUE: ${receiptMoney(r.balance)}`, '',
@@ -1052,6 +1054,11 @@ function manualReceipt(data, knownBooking = false) {
     guestName, guestEmail, guestWhatsapp, contact:[guestEmail, guestWhatsapp && '+'+guestWhatsapp].filter(Boolean).join(' · '),
     booking, room:lines[0].description, arrival:data.arrival, departure:data.departure, nights, lines,
     subtotal, discount, discountNote, tax, caution, total, paid, amount:paid, balance:total-paid};
+}
+function paidInvoiceReceipt(invoice, paymentDate) {
+  if (invoice.kind!=='invoice' || invoice.paid<=0 || invoice.balance!==0 || !paymentDate) return null;
+  if (!isoDay(paymentDate) || paymentDate>today()) fail('Choose a valid payment date on or before today.');
+  return {...invoice, kind:'receipt', number:invoice.number.replace(/^INV-/, 'RCT-'), invoiceNumber:invoice.number, paidOn:paymentDate};
 }
 const emailPage = (heading, body, button, link, footer) => `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1c1a1b">
     <p style="margin:0 0 24px;font:italic 600 20px Georgia,serif;color:#721c3c">MA Luxury</p>
@@ -1956,7 +1963,7 @@ async function api(request, env, url) {
     const r = await bookingInvoice(stmt,row.booking);
     return json({booking:r.booking, status:r.status, guestName:r.guestName, guestEmail:r.guestEmail, guestPhone:r.guestPhone,
       room:r.roomId, roomName:r.room, arrival:r.arrival, departure:r.departure, lines:r.lines, discount:r.discount, discountNote:r.discountNote,
-      caution:r.caution, paid:r.paid, method:r.methodKey});
+      caution:r.caution, paid:r.paid, method:r.methodKey, paymentDate:r.paymentDate});
   }
   // The owner sent the receipt PDF on WhatsApp: noted so the payment leaves the "to send" list.
   if (!get && path==='/api/receipt-whatsapp-sent') {
@@ -2018,17 +2025,23 @@ async function api(request, env, url) {
     const asked = typeof data.booking==='string' ? data.booking.trim().toUpperCase() : '';
     const known = /^[A-Z]{2}\d{6}$/.test(asked) && Boolean(await stmt('SELECT 1 AS ok FROM booking_numbers WHERE number=?',asked).first());
     const r = manualReceipt(data, known);
+    const receiptAvailable = r.kind==='invoice' && r.paid>0 && r.balance===0;
+    const receipt = paidInvoiceReceipt(r, data.paymentDate);
     let email = null;
     if (data.send===true) {
       if (!r.guestEmail) fail('Enter the guest’s email address to email it.');
       if (!env.RESEND_API_KEY || !env.EMAIL_FROM) fail('Email isn’t set up yet.',503);
-      const receipt = r.kind==='receipt', copy = r.guestEmail===BUSINESS.email ? null : BUSINESS.email;
-      try { await sendEmail(env, r.guestEmail, ...receiptEmail(r,receipt), BUSINESS.bookingEmail, copy, receipt ? [houseRules] : undefined); }
+      const copy = r.guestEmail===BUSINESS.email ? null : BUSINESS.email;
+      const document = data.sendReceipt===true ? receipt : r;
+      if (!document) fail('Enter the date paid for a fully paid invoice.');
+      const isReceipt = document.kind==='receipt';
+      try { await sendEmail(env, r.guestEmail, ...receiptEmail(document,isReceipt), BUSINESS.bookingEmail, copy, isReceipt ? [houseRules] : undefined); }
       catch (error) { console.error('Manual receipt email failed', error); fail('The email service refused this email: '+(error.reason ?? 'unknown reason'),502); }
       email = r.guestEmail;
     }
     return json({html:receiptEmail(r)[2], number:r.number, kind:r.kind, guestName:r.guestName, whatsapp:r.guestWhatsapp, room:r.room,
-      arrival:r.arrival, departure:r.departure, booking:r.booking, total:r.total, balance:r.balance, email});
+      arrival:r.arrival, departure:r.departure, booking:r.booking, total:r.total, balance:r.balance, email, receiptAvailable,
+      receipt:receipt ? {number:receipt.number, kind:receipt.kind, html:receiptEmail(receipt)[2]} : null});
   }
   if (!get && path==='/api/receipt-sample') {
     if (user.role!=='owner') fail('Owner access required.',403);

@@ -70,9 +70,20 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   const fullyPaid = await owner('receipt-manual',{...darien, paymentStatus:'paid'});
   assert.equal(fullyPaid.balance,0);
   assert.ok(fullyPaid.html.includes('>PAID<'));
+  assert.equal(fullyPaid.receiptAvailable,true);
+  assert.equal(fullyPaid.receipt,null);
+  assert.equal(unpaid.receiptAvailable,false);
+  const paymentDate = '2020-12-20';
+  const withReceipt = await owner('receipt-manual',{...darien, number:fullyPaid.number, paymentStatus:'paid', paymentDate});
+  assert.equal(withReceipt.number,fullyPaid.number);
+  assert.equal(withReceipt.receipt.number,fullyPaid.number.replace(/^INV-/, 'RCT-'));
+  for (const part of ['RECEIPT','>PAID<','Date paid','20 Dec 2020','Payment received via',fullyPaid.number,'₦2,242,250.00','₦0.00'])
+    assert.ok(withReceipt.receipt.html.includes(part),part);
+  assert.equal((await owner('receipt-manual',{...darien, paymentStatus:'paid', paymentDate:'9999-12-31'})).status,400);
   const partPaid = await owner('receipt-manual',{...darien, paymentStatus:'part_paid', paid:'100000'});
   assert.equal(partPaid.balance,214_225_000);
   assert.ok(partPaid.html.includes('>PART PAID<'));
+  assert.equal(partPaid.receiptAvailable,false);
   for (const paid of ['', '2242250'])
     assert.equal((await owner('receipt-manual',{...darien, paymentStatus:'part_paid', paid})).status,400);
   assert.equal((await owner('receipt-manual',{...darien, paymentStatus:'invalid'})).status,400);
@@ -96,6 +107,11 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   await owner('receipt-manual',{...filled, guestEmail:'kemi@example.test', send:true});
   assert.match(mail[1].subject,/receipt #RCT-/);
   assert.equal(mail[1].attachments.length,1);
+  const receiptMail = {...darien, number:fullyPaid.number, guestEmail:'kemi@example.test', paymentStatus:'paid', send:true, sendReceipt:true};
+  assert.equal((await owner('receipt-manual',receiptMail)).status,400);
+  assert.equal((await owner('receipt-manual',{...receiptMail,paymentDate})).status,200);
+  assert.match(mail[2].subject,/receipt #RCT-/);
+  assert.ok(mail[2].html.includes(fullyPaid.number));
 
   // A booking made at the front desk has an invoice to download, numbered after the booking.
   const naira = kobo => '₦'+(kobo/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
