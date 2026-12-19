@@ -58,6 +58,25 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   assert.equal(invoice.balance,30_000_000);
   assert.ok((await owner('receipt-manual',{...filled, kind:'invoice', paid:'100000'})).html.includes('PART PAID'));
 
+  const darien = {...filled, kind:'invoice', arrival:'2026-12-29', departure:'2027-01-17',
+    discount:'177750', discountNote:'Long-stay discount (7.5%)',
+    lines:[{description:'Darien · December rate', nights:3, rate:'150000'},
+      {description:'Darien · standard rate', nights:16, rate:'120000'}]};
+  const unpaid = await owner('receipt-manual',{...darien, paymentStatus:'unpaid', paid:'100000'});
+  assert.equal(unpaid.total,224_225_000);
+  assert.equal(unpaid.balance,224_225_000);
+  for (const part of ['>UNPAID<','₦2,370,000.00','₦177,750.00','₦50,000.00','₦2,242,250.00','receipt-header.jpg'])
+    assert.ok(unpaid.html.includes(part),part);
+  const fullyPaid = await owner('receipt-manual',{...darien, paymentStatus:'paid'});
+  assert.equal(fullyPaid.balance,0);
+  assert.ok(fullyPaid.html.includes('>PAID<'));
+  const partPaid = await owner('receipt-manual',{...darien, paymentStatus:'part_paid', paid:'100000'});
+  assert.equal(partPaid.balance,214_225_000);
+  assert.ok(partPaid.html.includes('>PART PAID<'));
+  for (const paid of ['', '2242250'])
+    assert.equal((await owner('receipt-manual',{...darien, paymentStatus:'part_paid', paid})).status,400);
+  assert.equal((await owner('receipt-manual',{...darien, paymentStatus:'invalid'})).status,400);
+
   // What can't go on a receipt.
   for (const [change,error] of [[{guestName:''},/name/],[{lines:[]},/one to ten lines/],[{departure:'2026-12-20'},/1 to 366 nights/],
     [{paid:'999,999'},/more than the total/],[{discount:'900,000'},/more than the subtotal/],[{guestEmail:'not-an-email'},/email/],[{method:'barter'},/how it is paid/]]) {

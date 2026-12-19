@@ -3891,8 +3891,16 @@ async function invoiceMaker() {
         <div class="fields"><label>Discount (₦)<input name="discount" data-amount inputmode="decimal" placeholder="0"></label>
           <label>${optional('Discount reason')}<input name="discountNote" maxlength="60" placeholder="Agreed price"></label></div>
         <label>Tax (₦)<input name="tax" data-amount inputmode="decimal" placeholder="0"></label>
-        <div class="fields"><label>Caution deposit (₦)<input name="caution" data-amount inputmode="decimal" placeholder="0" value="50,000"></label>
-          <label><span data-paid-label>Amount paid (₦)</span><input name="paid" data-amount inputmode="decimal" placeholder="0"></label></div>
+        <label>Caution deposit (₦)<input name="caution" data-amount inputmode="decimal" placeholder="0" value="50,000"></label>
+        <div class="fields">
+          <label data-payment-status hidden>Payment status<select name="paymentStatus">
+            <option value="auto">From amount paid</option>
+            <option value="unpaid">Unpaid</option>
+            <option value="part_paid">Part paid</option>
+            <option value="paid">Paid in full</option>
+          </select></label>
+          <label data-paid-field><span data-paid-label>Amount paid (₦)</span><input name="paid" data-amount inputmode="decimal" placeholder="0"></label>
+        </div>
         <div class="fields"><label><span data-date-label>Date paid</span><input name="date" type="date" value="${today}" required></label>
           <label><span data-method-label>Paid by</span><select name="method">${methods.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label></div>
         <p class="notice" role="status" aria-live="polite"></p>
@@ -3918,7 +3926,8 @@ async function invoiceMaker() {
   const kind = () => fields.kind.value || 'receipt';
   const values = () => ({kind:kind(), guestName:fields.guestName.value, guestEmail:fields.guestEmail.value, guestPhone:fields.guestPhone.value,
     arrival:fields.arrival.value, departure:fields.departure.value, booking:fields.booking.value,
-    discount:fields.discount.value, discountNote:fields.discountNote.value, tax:fields.tax.value, caution:fields.caution.value, paid:fields.paid.value, date:fields.date.value, method:fields.method.value,
+    discount:fields.discount.value, discountNote:fields.discountNote.value, tax:fields.tax.value, caution:fields.caution.value, paid:fields.paid.value,
+    paymentStatus:kind()==='invoice' ? fields.paymentStatus.value : 'auto', date:fields.date.value, method:fields.method.value,
     number:current?.number, lines:[...lines.querySelectorAll('.invoice-line')].map(row=>({description:row.querySelector('[name=description]').value,
       nights:row.querySelector('[name=nights]').value, rate:row.querySelector('[name=rate]').value}))});
   const nightsOf = () => Math.round((Date.parse(fields.departure.value)-Date.parse(fields.arrival.value))/86400000);
@@ -3962,6 +3971,8 @@ async function invoiceMaker() {
     fields.discountNote.value = b.discount ? b.discountNote : '';
     fields.caution.value = amountText(b.caution);
     fields.paid.value = amountText(b.paid);
+    fields.paymentStatus.value = 'auto';
+    syncKind();
     if ([...fields.method.options].some(option=>option.value===b.method)) fields.method.value = b.method;
     clearNote();
     toast(`Filled in from booking ${b.booking}${b.status==='cancelled' ? '. This booking was cancelled' : ''}.`, b.status==='cancelled');
@@ -3978,6 +3989,9 @@ async function invoiceMaker() {
   });
   const syncKind = () => {
     const invoice = kind()==='invoice';
+    const manualAmount = !invoice || ['auto','part_paid'].includes(fields.paymentStatus.value);
+    formEl.querySelector('[data-payment-status]').hidden = !invoice;
+    formEl.querySelector('[data-paid-field]').hidden = !manualAmount;
     formEl.querySelector('[data-date-label]').textContent = invoice ? 'Invoice date' : 'Date paid';
     formEl.querySelector('[data-method-label]').textContent = invoice ? 'Payment method' : 'Paid by';
     formEl.querySelector('[data-paid-label]').textContent = invoice ? 'Already paid (₦)' : 'Amount paid (₦)';
@@ -4010,7 +4024,10 @@ async function invoiceMaker() {
   };
   frame.hidden = true;
   frame.addEventListener('load',()=>{ frame.style.height = (frame.contentDocument?.documentElement.scrollHeight ?? 1400)+'px'; });
-  formEl.addEventListener('input',event=>{ if (event.target.name==='kind') syncKind(); schedule(); });
+  formEl.addEventListener('input',event=>{
+    if (['kind','paymentStatus'].includes(event.target.name)) syncKind();
+    schedule();
+  });
   formEl.addEventListener('change',event=>{
     if (['apartment','arrival','departure'].includes(event.target.name)) fillLines();
     if (event.target.name==='arrival' && fields.departure.value<=fields.arrival.value) { fields.departure.value = shiftDate(fields.arrival.value,1); fillLines(); }

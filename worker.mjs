@@ -1034,10 +1034,14 @@ function manualReceipt(data, knownBooking = false) {
   const subtotal = lines.reduce((sum, line) => sum+line.total, 0);
   const discount = money(data.discount,'the discount'), tax = money(data.tax,'the tax'), caution = money(data.caution,'the caution deposit');
   const discountNote = typeof data.discountNote==='string' ? data.discountNote.trim().slice(0,60) : '';
-  const paid = money(data.paid,'the amount paid');
   if (discount>subtotal) fail('The discount is more than the subtotal.');
   const total = subtotal-discount+tax+caution;
+  const status = kind==='invoice' ? data.paymentStatus ?? 'auto' : 'auto';
+  if (!['auto','unpaid','part_paid','paid'].includes(status)) fail('Choose a payment status.');
+  const paid = status==='paid' ? total : status==='unpaid' ? 0 : money(data.paid,'the amount paid');
   if (paid>total) fail('The amount paid is more than the total.');
+  if (status==='part_paid' && (paid===0 || paid===total)) fail('For part paid, enter an amount greater than zero and less than the total.');
+  if (status==='unpaid' && total===0) fail('An unpaid invoice needs a balance due.');
   // The number keeps its last four digits while the owner edits, so the preview, PDF and email all match.
   const suffix = /^(?:RCT|INV)-\d{8}-(\d{4})$/.exec(String(data.number ?? ''))?.[1] ?? receiptNumber(data.date,crypto.randomUUID()).slice(-4);
   const booking = typeof data.booking==='string' ? data.booking.trim().toUpperCase().slice(0,20) : '';
