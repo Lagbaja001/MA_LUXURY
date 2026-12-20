@@ -141,7 +141,7 @@ export async function frontDesk(ctx) {
     }
     const saved = 'FROM bookings WHERE id=?';
     const statements = [...setup,
-      bookingInsert(stmt,id,account.id,room,data.arrival,data.departure,here?'checked_in':'confirmed','',earliest,{allowCheckoutAtArrival:true}),
+      bookingInsert(stmt,id,account.id,room,data.arrival,data.departure,here?'checked_in':'confirmed','',earliest),
       stmt(`INSERT INTO walk_in_bookings (booking,guest_name,phone,guest_count,note,recorded_by,created) SELECT id,?,?,?,?,?,? ${saved}`,
         name,phone,guests,note,user.id,created,id),
       numberInsert(stmt,id)];

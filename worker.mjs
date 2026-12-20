@@ -122,6 +122,8 @@ function coverLink(value) {
 
 const placeholders = values => values.map(() => '?').join(',');
 const occupying = "status IN ('pending','confirmed','checked_in','blocked')";
+// A stay can end when the next guest arrives. Existing reservations still hold their turnover day.
+const reservationOverlap = "arrival<? AND (departure>? OR (departure=? AND status<>'blocked'))";
 const activeStay = "status IN ('confirmed','checked_in')";
 // An unpaid request holds its dates for 2 hours, then is released automatically.
 const holdMs = 2*60*60*1000;
@@ -152,7 +154,7 @@ const ownerActions = {
   'remove-block': {status:'cancelled', condition:"status='blocked'"}
 };
 
-function bookingInsert(stmt, id, account, room, arrival, departure, status, reason='', earliest=today(), {allowCheckoutAtArrival=false}={}) {
+function bookingInsert(stmt, id, account, room, arrival, departure, status, reason='', earliest=today()) {
   if (room.retired) fail('This apartment is no longer offered.',410);
   dates(arrival,departure);
   if (arrival < earliest) fail('The start date must be today or later.');
@@ -161,8 +163,7 @@ function bookingInsert(stmt, id, account, room, arrival, departure, status, reas
   return stmt(`INSERT INTO bookings (id,account,room,arrival,departure,status,reason,hold_until)
      SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS
      (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(conflicts)}) AND ${occupying}
-      AND arrival ${status==='blocked' || allowCheckoutAtArrival ? '<' : '<='} ?
-      AND (departure>? OR (departure=? AND status<>'blocked')))${status==='pending' && room.partner
+      AND ${reservationOverlap})${status==='pending' && room.partner
         ? ' AND EXISTS (SELECT 1 FROM partner_listings WHERE id=? AND published=1)' : ''}`,
     id,account,room.id,arrival,departure,status,reason,holdUntil,...conflicts,departure,arrival,arrival,
     ...(status==='pending' && room.partner ? [room.id] : []));
@@ -753,9 +754,8 @@ async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
     if (room) {
       const conflicts = conflictingRooms(room);
       await stmt(`UPDATE bookings SET status='pending', expired_at=NULL, hold_until=? WHERE id=? AND status='cancelled' AND expired_at IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM bookings o WHERE o.id<>? AND o.room IN (${placeholders(conflicts)})
-          AND o.status IN ('pending','confirmed','checked_in','blocked') AND o.arrival<=?
-          AND (o.departure>? OR (o.departure=? AND o.status<>'blocked')))`,
+        AND NOT EXISTS (SELECT 1 FROM calendar_reservations WHERE id<>? AND room IN (${placeholders(conflicts)})
+          AND ${occupying} AND ${reservationOverlap})`,
         new Date(Date.now()+holdMs).toISOString(), row.booking, row.booking, ...conflicts, row.departure, row.arrival, row.arrival).run();
     }
   }
@@ -1328,13 +1328,13 @@ async function api(request, env, url) {
     }
     return json({today:start, blocked});
   }
-  // The apartments free for a whole stay. Same rule as the booking itself: a night is kept between two guests.
+  // Use the same date boundary for search and for reserving a room.
   if (get && path === '/api/free-rooms') {
     const arrival = url.searchParams.get('arrival') ?? '', departure = url.searchParams.get('departure') ?? '';
     const isDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
     if (!isDay(arrival) || !isDay(departure) || arrival<today() || departure<=arrival || departure>dateShift(arrival,90)) fail('Choose a check-in date from today and a checkout date after it, up to 90 nights.');
     const [busy,partnerRows] = await Promise.all([all(`SELECT DISTINCT room FROM calendar_reservations
-      WHERE ${occupying} AND arrival<=? AND (departure>? OR (departure=? AND status<>'blocked'))`,departure,arrival,arrival),all(partnerSelect+' WHERE p.published=1')]);
+      WHERE ${occupying} AND ${reservationOverlap}`,departure,arrival,arrival),all(partnerSelect+' WHERE p.published=1')]);
     const taken = new Set(busy.map(row=>row.room)), partners = partnerRows.map(partnerRoom);
     return json({free:[...rooms,...partners].filter(room=>!conflictingRooms(room).some(id=>taken.has(id))).map(room=>room.id)});
   }

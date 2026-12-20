@@ -866,7 +866,7 @@ async function wireAvailability(room) {
   const freeArrival = value => validDate(value) && value >= start && !booked(value);
   const nights = value => (Date.parse(value)-Date.parse(arrival))/dayMs;
   const freeDeparture = value => validDate(value) && nights(value)>=1 && nights(value)<=90 &&
-    !blocked.some(range=>range.arrival<=value && range.departure>arrival);
+    !blocked.some(range=>range.arrival<value && range.departure>arrival);
 
   function showStage(value) {
     stage = value;
@@ -939,8 +939,9 @@ async function wireAvailability(room) {
     const days = Array.from({length:count},(_,index)=>{
       const date = new Date(value.getTime()+index*dayMs);
       const iso = date.toISOString().slice(0,10);
-      const available = activeDate==='departure' ? freeDeparture(iso) : freeArrival(iso);
-      const isBooked = iso>=start && booked(iso);
+      const choosingCheckout = activeDate==='departure';
+      const available = choosingCheckout ? freeDeparture(iso) : freeArrival(iso);
+      const isBooked = iso>=start && booked(iso) && iso!==departure && !(choosingCheckout && available);
       const boundary = iso===arrival || iso===departure;
       const inRange = departure && iso>arrival && iso<departure;
       const status = iso===arrival ? ', check-in' : iso===departure ? ', checkout' : isBooked ? ', booked' : available ? ', available' : ', unavailable';

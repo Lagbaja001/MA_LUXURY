@@ -69,10 +69,13 @@ test('chosen dates show only the apartments that can be booked for them', async 
     const result = await free(from,to);
     for (const room of listed) {
       const {blocked} = JSON.parse((await get('/api/availability?room='+room.id))[1]);
-      const open = !blocked.some(range => range.arrival<=day(to) && range.departure>day(from));
+      const open = !blocked.some(range => range.arrival<day(to) && range.departure>day(from));
       assert.equal(result.includes(room.id),open,`${room.id} ${from}-${to}`);
     }
   }
+  // All three can end on the incoming guest's check-in, but a stay through that night overlaps.
+  assert.equal((await free(4,5)).filter(id=>id.startsWith('westmont')).length,3);
+  assert.deepEqual((await free(4,6)).filter(id=>id.startsWith('westmont')),[]);
   // Westmont Max uses the two-bedroom and the studio, so all three are taken together.
   assert.deepEqual((await free(5,8)).filter(id=>id.startsWith('westmont')),[]);
   for (const query of ['', `?arrival=${day(3)}`, `?arrival=${day(3)}&departure=${day(3)}`, `?arrival=${day(-1)}&departure=${day(2)}`, `?arrival=${day(1)}&departure=${day(92)}`, '?arrival=2026-02-30&departure=2026-03-02'])
