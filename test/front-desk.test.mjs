@@ -158,6 +158,17 @@ test('walk-ins, the log book, working hours and paused staff', async t=>{
   assert.equal((await cleaner('login',{email:'cleaner@example.test',password})).status,403);
   assert.equal((await owner('staff-pause',{id,paused:false})).status,200);
   assert.equal((await cleaner('login',{email:'cleaner@example.test',password})).status,200);
+
+  // An existing arrival is a valid checkout for an earlier manual stay, including a linked room.
+  const incoming = await owner('walk-in',{guestName:'Incoming guest',room:'derry-max',arrival:day(50),departure:day(52)});
+  assert.equal(incoming.status,201);
+  const previousNight = {guestName:'Previous guest',room:'derry-studio',arrival:day(49),departure:day(50)};
+  const overlap = await manager('walk-in',{...previousNight,departure:day(51)});
+  assert.equal(overlap.status,409);
+  assert.match(overlap.error,/Darien Max is taken by Incoming guest/);
+  assert.equal((await manager('walk-in',previousNight)).status,201);
+  const turnoverDay = await owner('walk-in',{guestName:'Too early',room:'derry-studio',arrival:day(52),departure:day(53)});
+  assert.equal(turnoverDay.status,409);
 });
 
 test('a walk-in that is also typed in the Google Sheet does not stop the nightly sync', ()=>{

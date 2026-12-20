@@ -152,7 +152,7 @@ const ownerActions = {
   'remove-block': {status:'cancelled', condition:"status='blocked'"}
 };
 
-function bookingInsert(stmt, id, account, room, arrival, departure, status, reason='', earliest=today()) {
+function bookingInsert(stmt, id, account, room, arrival, departure, status, reason='', earliest=today(), {allowCheckoutAtArrival=false}={}) {
   if (room.retired) fail('This apartment is no longer offered.',410);
   dates(arrival,departure);
   if (arrival < earliest) fail('The start date must be today or later.');
@@ -161,7 +161,7 @@ function bookingInsert(stmt, id, account, room, arrival, departure, status, reas
   return stmt(`INSERT INTO bookings (id,account,room,arrival,departure,status,reason,hold_until)
      SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS
      (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(conflicts)}) AND ${occupying}
-      AND arrival ${status==='blocked'?'<':'<='} ?
+      AND arrival ${status==='blocked' || allowCheckoutAtArrival ? '<' : '<='} ?
       AND (departure>? OR (departure=? AND status<>'blocked')))${status==='pending' && room.partner
         ? ' AND EXISTS (SELECT 1 FROM partner_listings WHERE id=? AND published=1)' : ''}`,
     id,account,room.id,arrival,departure,status,reason,holdUntil,...conflicts,departure,arrival,arrival,

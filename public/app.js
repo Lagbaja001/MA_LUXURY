@@ -2274,7 +2274,8 @@ async function newBooking(saved) {
   const room = () => list.find(entry=>entry.id===fields.room.value);
   const holds = () => holdsFor.get(fields.room.value) ?? [];
   const freeArrival = day => day>=desk.earliest && !holdOn(fields.room.value,day);
-  const clashFor = (from,to) => holds().find(hold=>hold.arrival<=to && hold.departure>from);
+  // Checkout is the end of the stay. An existing arrival that day does not overlap its nights.
+  const clashFor = (from,to) => holds().find(hold=>hold.arrival<to && hold.departure>from);
   const freeDeparture = day => Boolean(arrival) && day>arrival && day>today && nightsBetween(arrival,day)<=90 && !clashFor(arrival,day);
   const quote = () => room() && departure ? quoteBooking(room(),arrival,departure) : null;
   const say = text => { message.textContent = text; message.hidden = !text; };
@@ -2285,9 +2286,9 @@ async function newBooking(saved) {
     return `<section class="calendar-month" aria-label="${monthLabel.format(value)}"><h3>${monthLabel.format(value)}</h3>
       <div class="calendar-grid">${['Mo','Tu','We','Th','Fr','Sa','Su'].map(day=>`<span class="weekday" aria-hidden="true">${day}</span>`).join('')}${'<span aria-hidden="true"></span>'.repeat(blanks)}${Array.from({length:count},(_,index)=>{
         const date = new Date(value.getTime()+index*dayMs), iso = date.toISOString().slice(0,10);
-        const hold = holdOn(fields.room.value,iso);
         const boundary = iso===arrival || iso===departure;
         const open = active==='departure' ? freeDeparture(iso) : freeArrival(iso);
+        const hold = active==='departure' && open ? null : holdOn(fields.room.value,iso);
         const tone = boundary ? ` boundary${departure ? iso===arrival ? ' range-start' : ' range-end' : ''}` : departure && iso>arrival && iso<departure ? ' in-range' : hold ? ' booked' : '';
         const state = iso===arrival ? ', check-in' : iso===departure ? ', checkout' : hold ? `, taken by ${esc(hold.label)}` : '';
         return `<button type="button" class="calendar-day${tone}${iso===today?' is-today':iso<today?' is-past':''}" data-date="${iso}" ${hold ? `data-who="${esc(hold.label)}" title="${esc(hold.label)}"` : ''} aria-label="${fullDateLabel.format(date)}${state}" aria-pressed="${boundary}" ${open ? '' : 'aria-disabled="true"'}>${index+1}</button>`;

@@ -52,12 +52,12 @@ export async function frontDesk(ctx) {
   const naira = kobo => '₦'+(kobo/100).toLocaleString('en-US');
 
   // Who holds these dates, in words the desk can act on.
-  async function clash(room, arrival, departure, except='') {
+  async function clash(room, arrival, departure, {except='', allowCheckoutAtArrival=false}={}) {
     const ids = conflictingRooms(room);
     const row = await stmt(`SELECT r.id,r.room,r.arrival,r.departure,r.status,COALESCE(i.guest_name,w.guest_name,h.guest_name) AS guest
       FROM calendar_reservations r LEFT JOIN booking_identity i ON i.booking=r.id LEFT JOIN walk_in_bookings w ON w.booking=r.id
       LEFT JOIN imported_booking_holds h ON h.id=r.id
-      WHERE r.room IN (${placeholders(ids)}) AND r.${occupying} AND r.id<>? AND r.arrival<=?
+      WHERE r.room IN (${placeholders(ids)}) AND r.${occupying} AND r.id<>? AND r.arrival ${allowCheckoutAtArrival ? '<' : '<='} ?
       AND (r.departure>? OR (r.departure=? AND r.status<>'blocked')) ORDER BY r.arrival LIMIT 1`,...ids,except,departure,arrival,arrival).first();
     if (!row) return 'This apartment is unavailable for those dates.';
     const day = iso => new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(iso));
@@ -141,7 +141,7 @@ export async function frontDesk(ctx) {
     }
     const saved = 'FROM bookings WHERE id=?';
     const statements = [...setup,
-      bookingInsert(stmt,id,account.id,room,data.arrival,data.departure,here?'checked_in':'confirmed','',earliest),
+      bookingInsert(stmt,id,account.id,room,data.arrival,data.departure,here?'checked_in':'confirmed','',earliest,{allowCheckoutAtArrival:true}),
       stmt(`INSERT INTO walk_in_bookings (booking,guest_name,phone,guest_count,note,recorded_by,created) SELECT id,?,?,?,?,?,? ${saved}`,
         name,phone,guests,note,user.id,created,id),
       numberInsert(stmt,id)];
@@ -160,7 +160,7 @@ export async function frontDesk(ctx) {
       if (String(error.message).includes('accounts.email')) fail('That guest was just added. Try again.',409);
       throw error;
     }
-    if (!results[setup.length].meta.changes) fail(await clash(room,data.arrival,data.departure),409);
+    if (!results[setup.length].meta.changes) fail(await clash(room,data.arrival,data.departure,{allowCheckoutAtArrival:true}),409);
     await recordBooking(stmt,user,here ? 'Walk-in checked in' : 'Walk-in booked',id);
     if (blocked) await recordBooking(stmt,user,'Booked although the name or contact is on the blocked list',id);
     if (paid) await recordBooking(stmt,user,`Payment of ${naira(paid)} recorded`,id);
@@ -252,7 +252,7 @@ export async function frontDesk(ctx) {
           FROM stay_transactions WHERE booking=?),0) AS due FROM booking_prices WHERE booking=?`,booking.id,booking.id).first();
         if (extra>(balance?.due ?? 0)) fail('The payment exceeds the outstanding balance. Refresh and check the amount.',409);
       }
-      fail(await clash(room,arrival,departure,booking.id),409);
+      fail(await clash(room,arrival,departure,{except:booking.id}),409);
     }
     const said = [room.id!==booking.room && `moved from ${rooms.find(r=>r.id===booking.room)?.name ?? booking.room}`,
       (arrival!==booking.arrival || departure!==booking.departure) && `dates changed from ${booking.arrival} – ${booking.departure} to ${arrival} – ${departure}`,
