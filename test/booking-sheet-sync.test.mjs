@@ -113,13 +113,13 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
   workbookBookings = [[8,'Fixture Guest A','FFFFC000']];
   assert.equal((await send(cron,undefined,cronHeaders)).status,409);
   assert.equal((await read(endpoint)).status,'review');
-  assert.deepEqual((await read(availability)).blocked,[{arrival:next(2),departure:next(4)},{arrival:next(8),departure:next(10)}]);
+  assert.deepEqual((await read(availability)).blocked,[{arrival:next(2),departure:next(4)},{arrival:next(8),departure:next(9)}]);
 
   workbookBookings = [[5,'Fixture Guest A','FFFFC000']];
   const synced = await read(cron,undefined,cronHeaders);
   assert.equal(synced.added,1);
   assert.equal(synced.removed,2);
-  assert.deepEqual((await read(availability)).blocked,[{arrival:next(5),departure:next(6)},{arrival:next(8),departure:next(10)}]);
+  assert.deepEqual((await read(availability)).blocked,[{arrival:next(5),departure:next(6)},{arrival:next(8),departure:next(9)}]);
   const rerun = await read(cron,undefined,cronHeaders);
   assert.deepEqual([rerun.added,rerun.pastNights],[0,0]);
   assert.deepEqual(sqlite.prepare("SELECT arrival FROM imported_booking_holds WHERE arrival<'2026-12-01' ORDER BY arrival").all().map(row=>row.arrival),['2026-11-10','2026-11-11']);
@@ -137,7 +137,7 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
   assert.equal((await read(external,{...change,from:'streamwood-studio'})).room,'derry-max');
   assert.equal((await read(external)).holds.filter(hold=>hold.guest_name==='Fixture Guest A').length,1);
   assert.deepEqual((await read(cron,undefined,cronHeaders)).added,0);
-  assert.deepEqual((await read(availability)).blocked,[{arrival:next(8),departure:next(10)}]);
+  assert.deepEqual((await read(availability)).blocked,[{arrival:next(8),departure:next(9)}]);
   assert.deepEqual((await read('/api/availability?room=derry-max')).blocked,[{arrival:next(5),departure:next(6)}]);
   const absent = {...change,guest:'External Guest',arrival:next(10),departure:next(11),room:'countryside-max'};
   assert.equal((await send(external,absent)).status,409);

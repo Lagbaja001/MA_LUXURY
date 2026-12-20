@@ -47,18 +47,17 @@ export const openMoves = all => all(`SELECT m.id,m.booking,m.from_room,m.to_room
 /** Answers the front-desk routes, or returns null so the caller carries on. */
 export async function frontDesk(ctx) {
   const {path, get, url, data, user, env, stmt, all, json, fail, today, date, dates, requiredText, emailAddress, amountInKobo,
-    phoneNumber, operationalRoom, operationalRooms, rooms, conflictingRooms, occupying, placeholders, bookingInsert, paymentMethods, sendReceipts, bookingMail, findBlocked} = ctx;
+    phoneNumber, operationalRoom, operationalRooms, rooms, conflictingRooms, occupying, placeholders, bookingInsert, reservationOverlap, paymentMethods, sendReceipts, bookingMail, findBlocked} = ctx;
   const now = () => new Date().toISOString();
   const naira = kobo => '₦'+(kobo/100).toLocaleString('en-US');
 
   // Who holds these dates, in words the desk can act on.
-  async function clash(room, arrival, departure, {except='', allowCheckoutAtArrival=false}={}) {
+  async function clash(room, arrival, departure, except='') {
     const ids = conflictingRooms(room);
     const row = await stmt(`SELECT r.id,r.room,r.arrival,r.departure,r.status,COALESCE(i.guest_name,w.guest_name,h.guest_name) AS guest
       FROM calendar_reservations r LEFT JOIN booking_identity i ON i.booking=r.id LEFT JOIN walk_in_bookings w ON w.booking=r.id
       LEFT JOIN imported_booking_holds h ON h.id=r.id
-      WHERE r.room IN (${placeholders(ids)}) AND r.${occupying} AND r.id<>? AND r.arrival ${allowCheckoutAtArrival ? '<' : '<='} ?
-      AND (r.departure>? OR (r.departure=? AND r.status<>'blocked')) ORDER BY r.arrival LIMIT 1`,...ids,except,departure,arrival,arrival).first();
+      WHERE r.room IN (${placeholders(ids)}) AND r.${occupying} AND r.id<>? AND r.arrival<? AND r.departure>? ORDER BY r.arrival LIMIT 1`,...ids,except,departure,arrival).first();
     if (!row) return 'This apartment is unavailable for those dates.';
     const day = iso => new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(iso));
     const where = row.room===room.id ? room.name : rooms.find(other=>other.id===row.room)?.name ?? 'a connected apartment';
@@ -96,9 +95,7 @@ export async function frontDesk(ctx) {
       return json({today:day, earliest, recent:(await withNumbers(stmt,recent)).map(shownEmail), holds:apartments.flatMap(room=>{
         const ids = conflictingRooms(room);
         return holds.filter(hold=>ids.includes(hold.room)).map(hold=>({
-          room:room.id, arrival:hold.arrival,
-          // A booked guest's checkout day stays taken, the same as on the guest calendar.
-          departure:hold.status==='blocked' ? hold.departure : shiftDate(hold.departure,1),
+          room:room.id, arrival:hold.arrival, departure:hold.departure,
           label:hold.id.startsWith('marketplace-') ? 'Make It Sell' : hold.guest ?? (hold.status==='blocked' ? 'Repair' : 'Booked')
         }));
       })});
@@ -160,7 +157,7 @@ export async function frontDesk(ctx) {
       if (String(error.message).includes('accounts.email')) fail('That guest was just added. Try again.',409);
       throw error;
     }
-    if (!results[setup.length].meta.changes) fail(await clash(room,data.arrival,data.departure,{allowCheckoutAtArrival:true}),409);
+    if (!results[setup.length].meta.changes) fail(await clash(room,data.arrival,data.departure),409);
     await recordBooking(stmt,user,here ? 'Walk-in checked in' : 'Walk-in booked',id);
     if (blocked) await recordBooking(stmt,user,'Booked although the name or contact is on the blocked list',id);
     if (paid) await recordBooking(stmt,user,`Payment of ${naira(paid)} recorded`,id);
@@ -217,13 +214,12 @@ export async function frontDesk(ctx) {
     const [result] = await env.DB.batch([
       stmt(`UPDATE bookings SET room=?,arrival=?,departure=? WHERE id=? AND room=? AND arrival=? AND departure=? AND status=?
         AND NOT EXISTS (SELECT 1 FROM booking_moves WHERE booking=bookings.id AND moved_by=? AND request_key=?)
-        ${moved ? `AND NOT EXISTS (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(ids)}) AND ${occupying} AND id<>? AND arrival<=?
-         AND (departure>? OR (departure=? AND status<>'blocked')))` : ''}
+        ${moved ? `AND NOT EXISTS (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(ids)}) AND ${occupying} AND id<>? AND ${reservationOverlap})` : ''}
         ${againstBalance ? `AND ? <= (SELECT total_kobo FROM booking_prices WHERE booking=bookings.id) -
           COALESCE((SELECT SUM(CASE WHEN kind='payment' THEN amount_kobo ELSE -amount_kobo END)
           FROM stay_transactions WHERE booking=bookings.id),0)` : ''}`,
         room.id,arrival,departure,booking.id,booking.room,booking.arrival,booking.departure,booking.status,user.id,requestKey,
-        ...(moved ? [...ids,booking.id,departure,arrival,arrival] : []),...(againstBalance ? [extra] : [])),
+        ...(moved ? [...ids,booking.id,departure,arrival] : []),...(againstBalance ? [extra] : [])),
       // Straight after the change and only if it happened. Everything about money below needs this row, so pressing Save twice never counts twice.
       stmt(`INSERT INTO booking_moves (id,booking,from_room,to_room,moved_by,created,extra_kobo,method,total_kobo,price_state,money_state,request_key)
         SELECT ?,id,?,?,?,?,?,?,?,?,?,? ${saved} AND changes()>0`,move,booking.room,room.id,user.id,now_,extra || null,extra ? data.method : '',priced,
@@ -252,7 +248,7 @@ export async function frontDesk(ctx) {
           FROM stay_transactions WHERE booking=?),0) AS due FROM booking_prices WHERE booking=?`,booking.id,booking.id).first();
         if (extra>(balance?.due ?? 0)) fail('The payment exceeds the outstanding balance. Refresh and check the amount.',409);
       }
-      fail(await clash(room,arrival,departure,{except:booking.id}),409);
+      fail(await clash(room,arrival,departure,booking.id),409);
     }
     const said = [room.id!==booking.room && `moved from ${rooms.find(r=>r.id===booking.room)?.name ?? booking.room}`,
       (arrival!==booking.arrival || departure!==booking.departure) && `dates changed from ${booking.arrival} – ${booking.departure} to ${arrival} – ${departure}`,

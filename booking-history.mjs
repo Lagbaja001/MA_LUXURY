@@ -36,7 +36,7 @@ export function upcomingNights(stays, reservations, today, relatedRooms) {
   for (const stay of stays) {
     for (let night = stay.arrival<today ? today : stay.arrival; night<stay.departure; night = shiftDate(night,1)) {
       const related = relatedRooms(stay.room);
-      const rows = reservations.filter(row=>related.includes(row.room) && row.arrival<=night && (row.departure>night || (row.departure===night && row.status!=='blocked')));
+      const rows = reservations.filter(row=>related.includes(row.room) && row.arrival<=night && row.departure>night);
       if (rows.some(row=>row.room===stay.room && row.guest && same(row.guest,stay.guest))) continue;
       const clash = rows[0] ?? related.map(room=>taken.get(room+night)).find(Boolean);
       if (clash) { conflicts.push({room:stay.name,night,guest:stay.guest,with:clash.guest ?? (clash.id?.startsWith('marketplace-') ? 'Make It Sell booking' : 'another booking')}); continue; }

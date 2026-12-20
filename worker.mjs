@@ -122,8 +122,8 @@ function coverLink(value) {
 
 const placeholders = values => values.map(() => '?').join(',');
 const occupying = "status IN ('pending','confirmed','checked_in','blocked')";
-// A stay can end when the next guest arrives. Existing reservations still hold their turnover day.
-const reservationOverlap = "arrival<? AND (departure>? OR (departure=? AND status<>'blocked'))";
+// Check-in starts the stay; checkout is the first night it no longer occupies.
+const reservationOverlap = 'arrival<? AND departure>?';
 const activeStay = "status IN ('confirmed','checked_in')";
 // An unpaid request holds its dates for 2 hours, then is released automatically.
 const holdMs = 2*60*60*1000;
@@ -165,7 +165,7 @@ function bookingInsert(stmt, id, account, room, arrival, departure, status, reas
      (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(conflicts)}) AND ${occupying}
       AND ${reservationOverlap})${status==='pending' && room.partner
         ? ' AND EXISTS (SELECT 1 FROM partner_listings WHERE id=? AND published=1)' : ''}`,
-    id,account,room.id,arrival,departure,status,reason,holdUntil,...conflicts,departure,arrival,arrival,
+    id,account,room.id,arrival,departure,status,reason,holdUntil,...conflicts,departure,arrival,
     ...(status==='pending' && room.partner ? [room.id] : []));
 }
 async function reserveDates(stmt, account, room, arrival, departure, status, reason='') {
@@ -230,7 +230,7 @@ async function marketplaceReservation(request, env, stmt) {
   const result = await stmt(`INSERT INTO marketplace_calendar(id,room,arrival,departure,expires_at,state)
     SELECT ?,?,?,?,?,? WHERE NOT EXISTS (
       SELECT 1 FROM calendar_reservations WHERE id<>? AND room IN (${placeholders(conflicts)})
-        AND ${occupying} AND arrival<=? AND (departure>? OR (departure=? AND status<>'blocked'))
+        AND ${occupying} AND ${reservationOverlap}
     )
     ON CONFLICT(id) DO UPDATE SET
       state=CASE WHEN marketplace_calendar.state='confirmed' THEN 'confirmed' ELSE excluded.state END,
@@ -238,14 +238,12 @@ async function marketplaceReservation(request, env, stmt) {
         ELSE max(marketplace_calendar.expires_at, excluded.expires_at) END
     WHERE marketplace_calendar.room=excluded.room AND marketplace_calendar.arrival=excluded.arrival
       AND marketplace_calendar.departure=excluded.departure AND marketplace_calendar.state<>'released'`,
-    data.id,room.id,arrival,departure,expiry,status,'marketplace-'+data.id,...conflicts,departure,arrival,arrival).run();
+    data.id,room.id,arrival,departure,expiry,status,'marketplace-'+data.id,...conflicts,departure,arrival).run();
   if (!result.meta.changes) fail('This apartment is unavailable for those dates.',409);
   return json({ok:true});
 }
 
-// Imported holds cover the marked nights. A website reservation also reserves its checkout day.
-const overlapsHold = (arrival,departure,other) => other.arrival < departure &&
-  (other.departure > arrival || (other.departure===arrival && other.status!=='blocked'));
+const overlapsHold = (arrival,departure,other) => other.arrival < departure && other.departure > arrival;
 
 async function importBookings(request, env, stmt, all, url, user) {
   if (request.method!=='POST' || request.headers.get('Origin')!==url.origin) fail('Invalid request.',403);
@@ -292,7 +290,7 @@ async function importBookings(request, env, stmt, all, url, user) {
     if (duplicate) return {...stay,result:'already added'};
     const existing = reservations.find(row=>related.includes(row.room) && overlapsHold(arrival,stay.departure,row));
     const inFile = candidates.find(row=>related.includes(row.room) && !(row.room===stay.room && row.arrival===stay.arrival) &&
-      overlapsHold(arrival,stay.departure,{...row,status:'blocked'}));
+      overlapsHold(arrival,stay.departure,row));
     const conflict = existing ?? inFile;
     if (!conflict) return {...stay,result:'ready'};
     return {...stay,result:'conflict',conflict:{
@@ -322,10 +320,10 @@ async function importBookings(request, env, stmt, all, url, user) {
       return stmt(`INSERT INTO imported_booking_holds(id,room,arrival,departure,guest_name,imported_at)
         SELECT CASE WHEN NOT EXISTS (
           SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(related)}) AND ${occupying}
-          AND arrival<? AND (departure>? OR (departure=? AND status<>'blocked'))
+          AND ${reservationOverlap}
         ) AND NOT EXISTS (SELECT 1 FROM external_booking_moves WHERE from_room=? AND guest_key=? AND arrival<? AND departure>?)
         THEN ? END,?,?,?,?,?`,
-        ...related,stay.departure,arrival,arrival,stay.room,externalGuestKey(stay.guest),stay.departure,arrival,
+        ...related,stay.departure,arrival,stay.room,externalGuestKey(stay.guest),stay.departure,arrival,
         'import-'+crypto.randomUUID(),stay.room,stay.arrival,stay.departure,stay.guest,importedAt);
     }),...(history.length ? [saveHistory(stmt,history)] : [])]);
   } catch (error) {
@@ -411,7 +409,7 @@ async function importRecords(request, env, stmt, all, user) {
         SELECT CASE WHEN NOT EXISTS (
           SELECT 1 FROM calendar_reservations WHERE room IN (SELECT value FROM json_each(n.value,'$.related'))
           AND ${occupying} AND arrival<=json_extract(n.value,'$.night')
-          AND (departure>json_extract(n.value,'$.night') OR (departure=json_extract(n.value,'$.night') AND status<>'blocked'))
+          AND departure>json_extract(n.value,'$.night')
         ) THEN json_extract(n.value,'$.id') END,
         json_extract(n.value,'$.room'),json_extract(n.value,'$.night'),json_extract(n.value,'$.departure'),json_extract(n.value,'$.guest'),?
         FROM json_each(?) n`,now,JSON.stringify(ahead.nights))] : [])
@@ -460,7 +458,7 @@ async function publishSheetPreview(env, stmt, settings, fileId, monthYear, plan)
         SELECT CASE WHEN NOT EXISTS (
           SELECT 1 FROM calendar_reservations WHERE room IN (SELECT value FROM json_each(n.value,'$.related'))
           AND ${occupying} AND arrival<=json_extract(n.value,'$.night')
-          AND (departure>json_extract(n.value,'$.night') OR (departure=json_extract(n.value,'$.night') AND status<>'blocked'))
+          AND departure>json_extract(n.value,'$.night')
         ) THEN json_extract(n.value,'$.id') END,
         json_extract(n.value,'$.room'),json_extract(n.value,'$.night'),json_extract(n.value,'$.departure'),
         json_extract(n.value,'$.guest'),?
@@ -756,7 +754,7 @@ async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
       await stmt(`UPDATE bookings SET status='pending', expired_at=NULL, hold_until=? WHERE id=? AND status='cancelled' AND expired_at IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM calendar_reservations WHERE id<>? AND room IN (${placeholders(conflicts)})
           AND ${occupying} AND ${reservationOverlap})`,
-        new Date(Date.now()+holdMs).toISOString(), row.booking, row.booking, ...conflicts, row.departure, row.arrival, row.arrival).run();
+        new Date(Date.now()+holdMs).toISOString(), row.booking, row.booking, ...conflicts, row.departure, row.arrival).run();
     }
   }
   const paymentId = String(charge?.payment_id ?? charge?.id ?? checkoutId);
@@ -1310,15 +1308,15 @@ async function api(request, env, url) {
     const conflicts = conflictingRooms(room);
     const start = today();
     const reservations = await all(
-      `SELECT arrival, departure, status FROM calendar_reservations
+      `SELECT arrival, departure FROM calendar_reservations
        WHERE room IN (${placeholders(conflicts)}) AND ${occupying}
-       AND (departure>? OR (departure=? AND status<>'blocked'))
-       ORDER BY arrival, departure`, ...conflicts, start, start
+       AND departure>?
+       ORDER BY arrival, departure`, ...conflicts, start
     );
     const blocked = [];
     for (const reservation of reservations) {
       const arrival = reservation.arrival < start ? start : reservation.arrival;
-      const departure = reservation.status==='blocked' ? reservation.departure : dateShift(reservation.departure,1);
+      const {departure} = reservation;
       const last = blocked.at(-1);
       if (last && arrival <= last.departure) {
         if (departure > last.departure) last.departure = departure;
@@ -1334,7 +1332,7 @@ async function api(request, env, url) {
     const isDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
     if (!isDay(arrival) || !isDay(departure) || arrival<today() || departure<=arrival || departure>dateShift(arrival,90)) fail('Choose a check-in date from today and a checkout date after it, up to 90 nights.');
     const [busy,partnerRows] = await Promise.all([all(`SELECT DISTINCT room FROM calendar_reservations
-      WHERE ${occupying} AND ${reservationOverlap}`,departure,arrival,arrival),all(partnerSelect+' WHERE p.published=1')]);
+      WHERE ${occupying} AND ${reservationOverlap}`,departure,arrival),all(partnerSelect+' WHERE p.published=1')]);
     const taken = new Set(busy.map(row=>row.room)), partners = partnerRows.map(partnerRoom);
     return json({free:[...rooms,...partners].filter(room=>!conflictingRooms(room).some(id=>taken.has(id))).map(room=>room.id)});
   }
@@ -1613,7 +1611,7 @@ async function api(request, env, url) {
   if (!user) fail('Sign in to continue.',401);
   const context = {path, get, url, data, user, env, stmt, all, json, fail, today, date, dates, requiredText, emailAddress, amountInKobo,
     phoneNumber:value=>{ const number = whatsappNumber(value); return number && parsePhoneNumber('+'+number)?.isPossible() ? number : null; },
-    operationalRoom, operationalRooms, rooms, conflictingRooms, occupying, placeholders, bookingInsert, paymentMethods, findBlocked,
+    operationalRoom, operationalRooms, rooms, conflictingRooms, occupying, placeholders, bookingInsert, reservationOverlap, paymentMethods, findBlocked,
     bookingMail:(booking,kind)=>bookingMail(env,stmt,booking,kind), requestMail:(id,staff)=>requestMail(env,stmt,id,staff),
     sendReceipts:async transaction=>{
       let receipt = null;
@@ -2249,12 +2247,11 @@ async function api(request, env, url) {
           LEFT JOIN walk_in_bookings w ON w.booking=b.id WHERE b.room=? AND b.arrival<? AND b.departure>?
           AND b.status IN ('pending','confirmed','checked_in') AND UPPER(TRIM(COALESCE(i.guest_name,w.guest_name)))=?)
         AND NOT EXISTS (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(related)}) AND ${occupying}
-          AND id NOT IN (SELECT value FROM json_each(?)) AND arrival<=?
-          AND (departure>? OR (departure=? AND status<>'blocked')))`,
+          AND id NOT IN (SELECT value FROM json_each(?)) AND ${reservationOverlap})`,
         id,from.id,guestKey,arrival,departure,user.id,ids,from.id,matches.length,
         from.id,departure,arrival,JSON.stringify(sourceHolds.map(row=>row.id)),destination?.id ?? null,destination?.id ?? null,
         to.id,arrival,departure,from.id,guestKey,departure,arrival,
-        from.id,departure,arrival,guestKey,...related,allowed,departure,arrival,arrival),
+        from.id,departure,arrival,guestKey,...related,allowed,departure,arrival),
       stmt(`DELETE FROM imported_booking_holds WHERE id IN (SELECT value FROM json_each(?)) AND ${saved}`,ids,id),
       ...(!destination ? [stmt(`INSERT INTO imported_booking_holds (id,room,arrival,departure,guest_name,imported_at)
         SELECT ?,?,?,?,?,? WHERE ${saved}`,id,to.id,arrival,departure,guest,time,id)] : []),
@@ -2324,8 +2321,8 @@ async function api(request, env, url) {
       if (!booking) fail('Booking not found.',404);
       const linked = conflictingRooms(await roomFor(stmt,booking.room));
       const result = undo ? await stmt(`UPDATE bookings SET status='confirmed',no_show_at=NULL WHERE id=? AND no_show_at IS NOT NULL AND departure>? AND NOT EXISTS
-          (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(linked)}) AND ${occupying} AND id<>? AND arrival<=? AND (departure>? OR (departure=? AND status<>'blocked')))`,
-          booking.id,today(),...linked,booking.id,booking.departure,booking.arrival,booking.arrival).run()
+          (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(linked)}) AND ${occupying} AND id<>? AND ${reservationOverlap})`,
+          booking.id,today(),...linked,booking.id,booking.departure,booking.arrival).run()
         : await stmt("UPDATE bookings SET status='cancelled',no_show_at=? WHERE id=? AND status='confirmed' AND arrival<=?",new Date().toISOString(),booking.id,today()).run();
       if (!result.meta.changes) fail(undo ? 'Those dates have been taken by another booking, or the stay is over.' : 'Only a confirmed booking can be marked as a no-show, from its check-in day.',409);
       await recordBooking(stmt,user,undo ? 'No-show undone' : 'Marked as a no-show',booking.id);
@@ -2368,19 +2365,19 @@ async function api(request, env, url) {
     if ((!get && data.room !== room.id) || booking.arrival > current || booking.departure < current) fail('An active booking for this room is required.');
     const conflicts = conflictingRooms(room);
     const conflictQuery = `FROM calendar_reservations WHERE room IN (${placeholders(conflicts)}) AND ${occupying} AND id<>?
-      AND (departure>? OR (departure=? AND status<>'blocked'))`;
-    const conflictArgs = [...conflicts,booking.id,booking.departure,booking.departure];
+      AND departure>?`;
+    const conflictArgs = [...conflicts,booking.id,booking.departure];
     if (get) {
       const next = await stmt(`SELECT MIN(arrival) AS arrival ${conflictQuery}`,...conflictArgs).first();
       const limit = shiftDate(booking.arrival,90);
-      const lastFree = next?.arrival ? shiftDate(next.arrival,-1) : limit;
+      const lastFree = next?.arrival ?? limit;
       const maxDeparture = lastFree < limit ? lastFree : limit;
       return json({maxDeparture:maxDeparture > booking.departure ? maxDeparture : null});
     }
     dates(booking.arrival,data.departure);
     if (data.departure <= booking.departure) fail('Choose a date after your current checkout.');
     const update = stmt(`UPDATE bookings SET departure=? WHERE id=? AND departure=? AND ${activeStay} AND NOT EXISTS
-      (SELECT 1 ${conflictQuery} AND arrival<=?)`,data.departure,booking.id,booking.departure,...conflictArgs,data.departure);
+      (SELECT 1 ${conflictQuery} AND arrival<?)`,data.departure,booking.id,booking.departure,...conflictArgs,data.departure);
     // Priced as the whole stay again, so a longer stay gets the long-stay discount its new length earns.
     const extra = extensionPrice(room,booking.arrival,booking.departure,data.departure);
     // The extra nights are held for 2 hours: the guest pays for them online, or the checkout goes back (expireHolds).

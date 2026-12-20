@@ -66,9 +66,9 @@ test('only the owner can upload records',async()=>{
 });
 
 test('the records workbook brings in stays, money, spending and caution deposits, once',async()=>{
-  // A website booking already holds a night the file also has.
+  // Leave the future worksheet night for the availability test below.
   assert.equal((await api('walk-in',{guestName:'Website Guest',room:'westmont-studio',arrival:today,departure:shiftDate(today,1)})).code,201);
-  const bytes = await workbook();
+  const bytes = await workbook({ahead:false});
   const preview = await upload(bytes);
   assert.equal(preview.code,200,JSON.stringify(preview));
   assert.ok(preview.notes.some(note=>note.includes('read as JULY')));
@@ -104,12 +104,13 @@ test('the records workbook brings in stays, money, spending and caution deposits
 test('upcoming nights in the file show as booked, unless the date is taken',async()=>{
   const nextDay = shiftDate(today,1);
   if (nextDay.slice(0,7)!==thisMonth) return;   // the fixture puts the upcoming night in this month
-  // The walk-in checks out tomorrow, so tomorrow stays with them: the file's guest for tomorrow can't have it.
+  const changeCheckout = departure=>db.prepare("UPDATE bookings SET departure=? WHERE id=(SELECT booking FROM walk_in_bookings WHERE guest_name='Website Guest')").run(departure);
+  assert.equal((await upload(await workbook())).upcomingNights,1);
+  changeCheckout(shiftDate(nextDay,1));
   const plan = await upload(await workbook());
   assert.deepEqual(plan.conflicts.map(c=>[c.room,c.night,c.guest,c.with]),[['Westmont Studio',nextDay,'SOON','Website Guest']]);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM imported_booking_holds WHERE id=?').get(`sheet-westmont-studio-${nextDay}`).n,0);
-  // Once that booking is cancelled, the night goes in.
-  db.prepare("UPDATE bookings SET status='cancelled' WHERE id=(SELECT booking FROM walk_in_bookings WHERE guest_name='Website Guest')").run();
+  changeCheckout(nextDay);
   const free = await upload(await workbook());
   assert.equal(free.conflicts.length,0);
   assert.equal(free.upcomingNights,1);

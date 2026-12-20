@@ -124,7 +124,7 @@ export function planSheetUpdates(months, reservations, current, relatedRooms, mo
         const sameManualHold = row => row.room===stay.room && (row.status==='blocked' || row.walk_in) &&
           row.departure>night && !linkedHold(row) && normalName(row.guest_name)===normalName(stay.guest);
         const rows = related.flatMap(room=>(byRoom.get(room) ?? []).filter(row=>row.arrival<=night &&
-          (row.departure>night || (row.departure===night && row.status!=='blocked'))));
+          row.departure>night));
         const other = rows.find(row=>!sameManualHold(row));
         const workbookRoom = related.find(room=>desired.has(slotKey(room,night)));
         if (other || workbookRoom) {

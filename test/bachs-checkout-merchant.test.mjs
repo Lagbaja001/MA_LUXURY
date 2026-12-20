@@ -93,9 +93,11 @@ test('a new booking charges and records its refundable caution deposit once', as
     return booking;
   };
   db.prepare(`INSERT INTO bookings (id,account,room,arrival,departure,status)
-    VALUES ('incoming','guest','countryside-max',?,?,'confirmed')`).run(date(11),date(13));
+    VALUES ('outgoing','guest','countryside-max',?,?,'confirmed'),
+           ('incoming','guest','countryside-max',?,?,'confirmed')`).run(date(1),date(3),date(11),date(13));
   const overlap = await book('countryside-max',{},9,409);
   assert.match(overlap.error,/unavailable/);
+  assert.match((await book('countryside-max',{arrival:date(2),departure:date(4)},2,409)).error,/unavailable/);
   const booking = await book('countryside-max',{whatsappCountryCode:'+44',whatsapp:'07700 900123'},8);
   assert.equal(db.prepare('SELECT whatsapp FROM booking_identity WHERE booking=?').get(booking.id).whatsapp,'447700900123');
   const price = db.prepare('SELECT total_kobo,caution_kobo,discount_kobo FROM booking_prices WHERE booking=?').get(booking.id);

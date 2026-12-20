@@ -115,7 +115,8 @@ test('walk-ins, the log book, working hours and paused staff', async t=>{
   assert.equal((await manager('booking-change',{id:ada.id,departure:day(6),total:'600000'})).status,200);
   assert.equal(await taken('westmont',day(5)),true);
   assert.equal((await owner('walk-in',{guestName:'Eno',room:'westmont',arrival:day(9),departure:day(10)})).status,201);
-  assert.equal((await manager('booking-change',{id:ada.id,departure:day(9)})).status,409);
+  assert.equal((await manager('booking-change',{id:ada.id,departure:day(10)})).status,409);
+  assert.equal((await manager('booking-change',{id:ada.id,departure:day(9)})).status,200);
 
   // One saved by mistake can be cancelled, which frees the dates. Managers act on bookings made online too.
   assert.equal((await manager('booking-action',{id:ada.id,action:'cancel'})).status,200);
@@ -167,8 +168,11 @@ test('walk-ins, the log book, working hours and paused staff', async t=>{
   assert.equal(overlap.status,409);
   assert.match(overlap.error,/Darien Max is taken by Incoming guest/);
   assert.equal((await manager('walk-in',previousNight)).status,201);
-  const turnoverDay = await owner('walk-in',{guestName:'Too early',room:'derry-studio',arrival:day(52),departure:day(53)});
-  assert.equal(turnoverDay.status,409);
+  const hold = (await owner('walk-in')).holds.find(item=>item.room==='derry-studio' && item.label==='Incoming guest');
+  assert.equal(hold.departure,day(52));
+  const turnoverDay = await owner('walk-in',{guestName:'Next guest',room:'derry-studio',arrival:day(52),departure:day(53)});
+  assert.equal(turnoverDay.status,201);
+  assert.equal((await manager('walk-in',{guestName:'Overlapping guest',room:'derry',arrival:day(51),departure:day(52)})).status,409);
 });
 
 test('a walk-in that is also typed in the Google Sheet does not stop the nightly sync', ()=>{
