@@ -1878,8 +1878,8 @@ async function api(request, env, url) {
       GROUP BY t.paid_on ORDER BY t.paid_on DESC`,start,end,...scopeArgs),
     customerId ? all(`SELECT b.id,b.room,b.arrival,b.departure,b.status,p.name AS roomName,(SELECT number FROM booking_numbers WHERE booking=b.id) AS number,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS net_kobo,
-      q.total_kobo AS quoted_kobo,q.priced_through
-      FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN booking_prices q ON q.booking=b.id
+      q.total_kobo AS quoted_kobo,q.priced_through,w.booking IS NOT NULL AS walk_in
+      FROM bookings b LEFT JOIN partner_listings p ON p.id=b.room LEFT JOIN booking_prices q ON q.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
       WHERE b.account=? AND b.reason='' ORDER BY b.arrival DESC`,customerId) : [],
     customerId ? all(`SELECT t.id,t.booking,t.kind,t.amount_kobo,t.paid_on,t.reference,t.method,t.receipt_sent,t.whatsapp_sent,
       COALESCE((SELECT whatsapp FROM booking_identity WHERE booking=t.booking),(SELECT phone FROM walk_in_bookings WHERE booking=t.booking)) AS whatsapp

@@ -100,6 +100,13 @@ test('walk-ins, the log book, working hours and paused staff', async t=>{
   // The same phone number is the same guest; a real email becomes an account the guest can claim.
   const again = await owner('walk-in',{guestName:'Bola',phone:'+2348031234567',room:'streamwood',arrival:day(5),departure:day(6)});
   assert.equal(again.account,bola.account);
+  const bolaFinance = await owner('finance?customer='+bola.account);
+  assert.equal(bolaFinance.bookings.length,2);
+  for (const [id,net] of [[again.id,0],[bola.id,15_000_000]]) {
+    const booking = bolaFinance.bookings.find(b=>b.id===id);
+    assert.deepEqual([booking.walk_in,booking.net_kobo],[1,net]);
+  }
+  assert.deepEqual(bolaFinance.transactions.map(t=>[t.booking,t.kind,t.amount_kobo]),[[bola.id,'payment',15_000_000]]);
   const chi = await owner('walk-in',{guestName:'Chi',email:'Chi@example.test',room:'countryside-max',arrival:day(2),departure:day(4)});
   assert.equal(chi.status,201);
   const guest = client();
@@ -122,6 +129,8 @@ test('walk-ins, the log book, working hours and paused staff', async t=>{
   assert.equal((await manager('booking-action',{id:ada.id,action:'cancel'})).status,200);
   assert.equal(await taken('westmont-max',day(1)),false);
   db.prepare("INSERT INTO bookings (id,account,room,arrival,departure,status) VALUES ('web',?,'plydon-hills',?,?,'confirmed')").run(chi.account,day(1),day(2));
+  const chiFinance = await owner('finance?customer='+chi.account);
+  assert.deepEqual(chiFinance.bookings.map(b=>[b.id,b.walk_in]),[[chi.id,1],['web',0]]);
   assert.equal((await cleaner('booking-action',{id:'web',action:'cancel'})).status,403);
   assert.equal((await manager('booking-action',{id:'web',action:'cancel'})).status,200);
 

@@ -1915,7 +1915,8 @@ function ownerMore(b) {
   const block = user.role==='owner' && b.guest_name && !b.blocked?.sure ? `<a class="button outline small" href="/owner/blocked?${esc(new URLSearchParams(Object.entries({name:b.guest_name,phone:b.phone ?? b.whatsapp,email:b.email}).filter(([,value])=>value)))}">Block guest</a>` : '';
   // Any booking with a price, made at the desk or online, old or new: the invoice is drawn from what it says now.
   const invoice = b.quoted_kobo && !['cancelled','blocked'].includes(b.status) ? `<button type="button" class="outline small" data-booking-invoice="${esc(b.id)}">${icon.download}<span>Download invoice</span></button>${invoiceEmail(b.id,b.email)}` : '';
-  const pay = balanceDue(b) && user.role==='owner' ? `<a class="button outline small" href="${esc(financeLink({customer:b.account,booking:b.id}))}">Record payment</a>` : '';
+  const pay = user.role==='owner' && (b.walk_in || balanceDue(b))
+    ? `<a class="button outline small" href="${esc(financeLink({customer:b.account,booking:b.id}))}">${balanceDue(b) ? 'Record payment' : 'View in Finances'}</a>` : '';
   const notes = (b.notes ?? []).map(entry=>`<p class="stay-log"><span class="log-kind" data-kind="${entry.kind}">${logKinds[entry.kind]}</span>${esc(entry.details)} <small>${esc(clockLabel.format(new Date(entry.created)))}</small></p>`).join('');
   return `${b.blocked ? `<p class="blocked-note">${icon.ban}<span><strong>${b.blocked.sure ? 'This guest is blocked' : 'A blocked guest has this name'}</strong> ${esc(b.blocked.reason)}</span></p>` : ''}<dl class="row-facts">${facts.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
     ${notes}${identityControls(b)}${bookingChange(b)}${invoice || pay || noShow || block || cancel ? `<div class="row-danger">${invoice}${pay}${noShow}${cancel}${block}</div>` : ''}`;
@@ -1924,9 +1925,10 @@ function bookingRow(b, groups='', directory=false) {
   const name = b.roomName ?? roomName(b.room);
   const block = b.status==='blocked';
   const more = ownerMore(b);
-  const search = [name,b.email,b.guest_name,bookingReference(b),oldReference(b.id),b.reason,b.phone,b.walk_in && 'walk-in'].filter(Boolean).join(' ').toLowerCase();
+  const source = b.walk_in ? 'Manual' : 'Website';
+  const search = [name,b.email,b.guest_name,bookingReference(b),oldReference(b.id),b.reason,b.phone,!block && source,b.walk_in && 'walk-in'].filter(Boolean).join(' ').toLowerCase();
   return `<li class="row" data-groups="${groups}" data-search="${esc(search)}"${b.status==='cancelled' ? ' data-cancelled' : ''}>
-    <div class="row-main"><strong>${esc(directory ? b.guest_name ?? name : name)}${b.walk_in ? ' <span class="tag">Walk-in</span>' : ''}${b.blocked ? ` <span class="tag tag-warn">${b.blocked.sure ? 'Blocked guest' : 'Check name'}</span>` : ''}</strong><span class="row-sub">${esc(directory ? b.guest_name ? name : '' : block ? b.reason : b.guest_name ?? b.email)}</span>${directory && b.email ? `<span class="row-sub">${emailHtml(b.email)}</span>` : ''}${b.number ? `<span class="row-number">Booking number <b class="booking-number">${esc(b.number)}</b></span>` : ''}</div>
+    <div class="row-main"><strong>${esc(directory ? b.guest_name ?? name : name)}${!block && (directory || b.walk_in || groups==='online') ? ` <span class="tag">${source}</span>` : ''}${b.blocked ? ` <span class="tag tag-warn">${b.blocked.sure ? 'Blocked guest' : 'Check name'}</span>` : ''}</strong><span class="row-sub">${esc(directory ? b.guest_name ? name : '' : block ? b.reason : b.guest_name ?? b.email)}</span>${directory && b.email ? `<span class="row-sub">${emailHtml(b.email)}</span>` : ''}${b.number ? `<span class="row-number">Booking number <b class="booking-number">${esc(b.number)}</b></span>` : ''}</div>
     <div class="row-dates"><span>${stayRange(b)}</span><small>${nightLabel(nightsBetween(b.arrival,b.departure))}${b.guest_count?' · '+guestLabel(b.guest_count):''}</small></div>
     <div class="row-amount">${b.quoted_kobo ? `<span>${esc(naira(b.quoted_kobo))}</span><small>${balanceDue(b) ? esc(naira(balanceDue(b)))+' to pay' : b.priced_through===b.departure?'Stay total':'Partly priced'}</small>` : (block ? '' : '<small>No quote</small>')}${directory ? `<small>${esc(naira(b.paid_kobo ?? 0))} recorded</small>` : ''}</div>
     <div class="row-status"><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span>${b.status==='pending' && b.hold_until ? `<small>Held until ${esc(holdLabel(b.hold_until))}</small>` : ''}</div>
@@ -2256,7 +2258,7 @@ async function newBooking(saved) {
       </aside>
     </form>
     ${manager ? `<section class="panel filtered-panel" id="desk-bookings">${panelHead('Bookings')}
-      <div class="toolbar">${filterTabs([['walk-in','Walk-ins'],['online','Booked online']],{'walk-in':desk.recent.filter(b=>b.walk_in && b.status!=='cancelled').length,online:desk.recent.filter(b=>!b.walk_in && b.status!=='cancelled').length})}${searchBox('Guest, email or booking number','')}</div>
+      <div class="toolbar">${filterTabs([['walk-in','Manual bookings'],['online','Website bookings']],{'walk-in':desk.recent.filter(b=>b.walk_in && b.status!=='cancelled').length,online:desk.recent.filter(b=>!b.walk_in && b.status!=='cancelled').length})}${searchBox('Guest, email or booking number','')}</div>
       ${cancelledSwitch(desk.recent.filter(b=>b.status==='cancelled').length)}
       ${bookingRows(desk.recent,'Confirmed bookings appear here.',b=>b.walk_in ? 'walk-in' : 'online')}
       <p class="filter-empty" id="desk-empty" hidden>No bookings match.</p></section>` : ''}`,
@@ -3239,12 +3241,16 @@ function externalReservationsPanel(holds) {
 async function ownerBookings(feedback='') {
   const [data,sheetSettings,external] = await Promise.all([loadOwnerBookings(),api('booking-sheet-sync').catch(()=>null),api('external-reservations')]);
   // Cancelled bookings are left out of the tabs and their counts; "Show cancelled bookings" brings them back.
-  const tabs = [['all','All'],['walk-in','Walk-ins'],['pending','Awaiting payment'],['upcoming','Upcoming'],['in-house','In house'],['past','Checked out']];
+  const tabs = [['all','All'],['website','Website bookings'],['walk-in','Manual bookings'],['pending','Awaiting payment'],['upcoming','Upcoming'],['in-house','In house'],['past','Checked out']];
   const groupOf = b => ({pending:'pending',confirmed:'upcoming',checked_in:'in-house',checked_out:'past',cancelled:'cancelled'})[b.status];
+  const sourceOf = b => b.walk_in ? 'walk-in' : 'website';
   const live = data.stays.filter(b=>b.status!=='cancelled'), cancelled = data.stays.length-live.length;
   const counts = {all:live.length};
-  for (const b of live) counts[groupOf(b)] = (counts[groupOf(b)] ?? 0)+1;
-  counts['walk-in'] = live.filter(b=>b.walk_in).length;
+  for (const b of live) {
+    const source = sourceOf(b), status = groupOf(b);
+    counts[source] = (counts[source] ?? 0)+1;
+    counts[status] = (counts[status] ?? 0)+1;
+  }
   const tests = data.stays.filter(b => b.room==='test-apartment');
   main.innerHTML = ownerShell('Reservations',`
     ${data.marketplaceBookings?.length ? `<section class="panel">
@@ -3257,7 +3263,7 @@ async function ownerBookings(feedback='') {
     <section class="panel filtered-panel">
       <div class="toolbar">${filterTabs(tabs,counts)}${searchBox('Guest, email or booking number',params.get('q') ?? '')}</div>
       ${cancelledSwitch(cancelled)}
-      ${bookingRows(data.stays,'No reservations yet. New bookings appear here.',b=>'all '+groupOf(b)+(b.walk_in ? ' walk-in' : ''),['Guest and apartment','Dates','Amount','Status',''],true)}
+      ${bookingRows(data.stays,'No reservations yet. New bookings appear here.',b=>`all ${groupOf(b)} ${sourceOf(b)}`,['Guest and apartment','Dates','Amount','Status',''],true)}
       <p class="filter-empty" id="bookings-empty" hidden>No reservations match.</p>
     </section>
     ${externalReservationsPanel(external.holds)}
@@ -3704,7 +3710,7 @@ function stayHistory(bookings) {
   return `<ul class="list">${bookings.map(booking=>{
     const nights = (Date.parse(booking.departure)-Date.parse(booking.arrival))/86400000;
     const complete = booking.status==='checked_out';
-    return `<li><div class="reservation-row"><strong>${esc(booking.roomName ?? roomName(booking.room))}</strong><span class="booking-status">${esc(bookingLabels[booking.status])}</span></div>
+    return `<li><div class="reservation-row"><strong>${esc(booking.roomName ?? roomName(booking.room))} <span class="tag">${booking.walk_in ? 'Manual' : 'Website'}</span></strong><span class="booking-status">${esc(bookingLabels[booking.status])}</span></div>
       <p>${dateLabel.format(new Date(booking.arrival))} to ${dateLabel.format(new Date(booking.departure))} · ${nights} ${nights===1?'night':'nights'}</p>
       ${bookedQuote(booking)}
       <p>${esc(naira(booking.net_kobo))} net spend · Booking ${esc(bookingReference(booking))}</p>
