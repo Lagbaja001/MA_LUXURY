@@ -791,6 +791,8 @@ async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
 /* ── Payment receipts: emailed to the guest whenever a stay payment is recorded (online or by the owner) ── */
 const paymentMethods = {bank_transfer:'Bank Transfer', card:'Card', pos:'POS', cash:'Cash', online:'Online payment'};
 const receiptMoney = kobo => '₦'+(kobo/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+// Older desk bookings have no deposit quote. Use the apartment’s configured deposit unless one has been collected.
+const bookingCaution = (room, quoted, collected) => collected ?? (quoted || room?.cautionFeeKobo || 0);
 const receiptDay = iso => new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(iso));
 const receiptNumber = (paidOn, id) => `RCT-${paidOn.replaceAll('-','')}-${parseInt(id.replace(/-/g,'').slice(0,8),16)%9000+1000}`;
 const bachsMethod = (charge, session) => {
@@ -854,7 +856,7 @@ async function bookingInvoice(stmt, bookingId) {
   const {room, name, nights, stayTotal, discount, discountNote, subtotal, lines} = await stayLines(stmt, b, b.total_kobo);
   // The refundable caution deposit is always on the invoice: what was collected, else what the booking owes (set when
   // booked online), else the apartment's usual deposit (₦50,000 for MA Luxury apartments). Until collected it is owed.
-  const collected = b.caution_kobo ?? null, caution = collected ?? (b.quoted_caution_kobo || room?.cautionFeeKobo || 0);
+  const collected = b.caution_kobo ?? null, caution = bookingCaution(room,b.quoted_caution_kobo,collected);
   const owedCaution = collected===null ? caution : 0;
   const number = await bookingNumber(stmt, b.id), email = hasEmail(b.email) ? b.email : '';
   return {kind:'invoice', number:'INV-'+number, paidOn:b.created ? b.created.slice(0,10) : today(), method:paymentMethods[b.method] ?? 'Bank Transfer',
@@ -1086,9 +1088,11 @@ async function bookingMail(env, stmt, booking, kind) {
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return null;
   let claimed = false;
   try {
-    const b = await stmt(`SELECT b.id,b.room,b.arrival,b.departure,a.email,COALESCE(i.guest_name,w.guest_name) AS guest,COALESCE(i.guest_count,w.guest_count) AS guests,q.total_kobo
+    const b = await stmt(`SELECT b.id,b.room,b.arrival,b.departure,a.email,COALESCE(i.guest_name,w.guest_name) AS guest,COALESCE(i.guest_count,w.guest_count) AS guests,q.total_kobo,
+        q.caution_kobo AS quoted_caution_kobo,f.amount_kobo AS caution_kobo
       FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN booking_identity i ON i.booking=b.id LEFT JOIN walk_in_bookings w ON w.booking=b.id
-      LEFT JOIN booking_prices q ON q.booking=b.id WHERE b.id=? AND b.status IN ('confirmed','checked_in')`,booking).first();
+      LEFT JOIN booking_prices q ON q.booking=b.id LEFT JOIN caution_fees f ON f.booking=b.id
+      WHERE b.id=? AND b.status IN ('confirmed','checked_in')`,booking).first();
     if (!b || !hasEmail(b.email)) return null;
     if (kind!=='changed') {
       claimed = (await stmt('INSERT INTO booking_messages (booking,kind,sent_at) VALUES (?,?,?) ON CONFLICT(booking,kind) DO NOTHING',b.id,kind,new Date().toISOString()).run()).meta.changes>0;
@@ -1097,9 +1101,14 @@ async function bookingMail(env, stmt, booking, kind) {
     const room = await roomFor(stmt,b.room);
     const [heading,intro] = bookingMails[kind];
     const nights = Math.round((Date.parse(b.departure)-Date.parse(b.arrival))/86400000);
+    const caution = bookingCaution(room,b.quoted_caution_kobo,b.caution_kobo);
+    const priceRows = b.total_kobo && kind!=='reminder' ? [
+      ['Stay price',receiptMoney(b.total_kobo)],
+      ...(caution ? [['Refundable caution deposit',receiptMoney(caution)],['Total including deposit',receiptMoney(b.total_kobo+caution)]] : [])
+    ] : [];
     const list = [['Guest',b.guest],['Apartment',room.name],['Check-in',longDay(b.arrival)+', from 2 p.m.'],['Checkout',longDay(b.departure)+', by 11 a.m.'],
       ['Stay',`${nights} ${nights===1?'night':'nights'}${b.guests ? `, ${b.guests} ${b.guests===1?'guest':'guests'}` : ''}`],
-      ...(kind==='changed' && b.total_kobo ? [['Price',receiptMoney(b.total_kobo).replace('.00','')]] : []),
+      ...priceRows,
       ['Address',room.partner ? room.location : BUSINESS.address],['Booking number',await bookingNumber(stmt,b.id)]].filter(([,value])=>value);
     const footer = `Questions? Call or WhatsApp ${BUSINESS.phone}, or reply to this email.`;
     await sendEmail(env,b.email,kind==='reminder' ? `Your stay at ${room.name} starts tomorrow` : `${heading}: ${room.name}`,

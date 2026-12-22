@@ -7,6 +7,7 @@ import {test} from 'node:test';
 import {quoteBooking, regularStay} from '../public/pricing.js';
 
 test('the owner makes receipts and invoices by hand, in the receipt design', async t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-20T12:00:00Z')});
   const directory = await mkdtemp(join(tmpdir(),'luxury-invoice-test-'));
   t.after(()=>rm(directory,{force:true,recursive:true}));
   const password = 'isolated-fixture-password';
@@ -163,6 +164,21 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   // A number no booking has doesn't name the document.
   assert.match((await owner('receipt-manual',{...filled, booking:'ZZ000000'})).number,/^RCT-20261219-\d{4}$/);
   for (const part of ['−'+naira(found.discount),'(agreed price)','₦650,000.00','₦400,000.00']) assert.ok(fromBooking.html.includes(part),part);
+
+  // The automatic booking email and its invoice agree on the deposit before it is collected.
+  mail.length = 0;
+  const automatic = await owner('walk-in',{guestName:'Example Guest',email:'example@example.test',room:'derry-studio',
+    arrival:later(25),departure:later(26),total:'70000'});
+  assert.equal(automatic.status,201);
+  assert.equal(automatic.caution,0);
+  const confirmation = mail.find(message=>message.subject.startsWith('Your booking is confirmed'));
+  assert.ok(confirmation);
+  for (const part of ['Stay price','Refundable caution deposit','Total including deposit','₦70,000.00','₦50,000.00','₦120,000.00']) {
+    assert.ok(confirmation.html.includes(part),part);
+    assert.ok(confirmation.text.includes(part),part);
+  }
+  const automaticInvoice = await owner('booking-invoice?booking='+automatic.id);
+  assert.ok(automaticInvoice.html.includes('₦120,000.00'));
 
   // An offer from Prices: the regular price on the line, the offer as the discount, named.
   assert.equal((await owner('offers',{name:'Easter offer',percent:'20',room:'derry',from:later(40),to:later(45)})).status,201);
