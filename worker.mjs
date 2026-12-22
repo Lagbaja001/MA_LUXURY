@@ -790,6 +790,7 @@ async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
 }
 /* ── Payment receipts: emailed to the guest whenever a stay payment is recorded (online or by the owner) ── */
 const paymentMethods = {bank_transfer:'Bank Transfer', card:'Card', pos:'POS', cash:'Cash', online:'Online payment'};
+const manualInvoiceAccount = {bank:'OPay', number:'6569494092'};
 const receiptMoney = kobo => '₦'+(kobo/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 // Older desk bookings have no deposit quote. Use the apartment’s configured deposit unless one has been collected.
 const bookingCaution = (room, quoted, collected) => collected ?? (quoted || room?.cautionFeeKobo || 0);
@@ -860,6 +861,7 @@ async function bookingInvoice(stmt, bookingId) {
   const owedCaution = collected===null ? caution : 0;
   const number = await bookingNumber(stmt, b.id), email = hasEmail(b.email) ? b.email : '';
   return {kind:'invoice', number:'INV-'+number, paidOn:b.created ? b.created.slice(0,10) : today(), method:paymentMethods[b.method] ?? 'Bank Transfer',
+    transferAccount:b.created ? manualInvoiceAccount : null,
     guestName:b.guest_name || email.split('@')[0] || 'Guest', contact:[email, b.phone && '+'+b.phone].filter(Boolean).join(' · '),
     booking:number, room:name, arrival:b.arrival, departure:b.departure, nights, lines,
     subtotal, discount, discountNote, tax:0, caution, total:stayTotal+caution, paid:b.paid_kobo+(collected ?? 0),
@@ -873,6 +875,7 @@ function receiptEmail(r, withHouseRules = false) {
   // r.kind 'invoice' (from the invoice maker) draws the same page as an invoice: what is owed rather than what was received.
   const invoice = r.kind==='invoice', heading = invoice ? 'Invoice' : 'Receipt';
   const paid = r.balance<=0, unpaid = invoice && !paid && r.paid<=0;
+  const transferAccount = unpaid ? r.transferAccount : null;
   const stamp = paid ? '#3da25e' : unpaid ? '#d0473b' : '#edb12d', stampText = paid ? 'PAID' : unpaid ? 'UNPAID' : 'PART PAID';
   const contact = r.contact ?? (r.guestEmail || (r.guestWhatsapp ? '+'+r.guestWhatsapp : 'Walk-in guest'));
   // The discount is taken off, so it shows as a minus, with why when known ("Christmas offer, long stay 5%").
@@ -938,6 +941,7 @@ function receiptEmail(r, withHouseRules = false) {
   </table>
   <div style="height:1px;background:#e2e0da;margin:44px 0 30px;font-size:0;line-height:0">&nbsp;</div>
   ${label(invoice ? 'Payment method' : 'Payment received via')}<div style="font:400 12px/1.5 ${sans};color:#676662;padding-top:8px">${e(r.method)}</div>
+  ${transferAccount ? `<div style="margin-top:16px">${label('Bank transfer details')}<div style="font:700 13px/1.5 ${sans};color:#222;padding-top:8px">${e(transferAccount.bank)} · Account number ${e(transferAccount.number)}</div></div>` : ''}
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:22px"><tr><td align="right">
     <table role="presentation" cellpadding="0" cellspacing="0"><tr><td align="center">
       <img src="${SITE}/email/receipt-signature.png" width="86" height="37" alt="" style="display:block;border:0;margin:0 auto">
@@ -955,6 +959,7 @@ ${withHouseRules ? '<tr><td align="center" style="padding:24px 28px 0;color:#555
     ...r.lines.map(line => `${line.description}: ${line.nights} × ${receiptMoney(line.rate)} = ${receiptMoney(line.total)}`), '',
     `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount${why ? ` (${why})` : ''}: ${off}`, `Tax: ${receiptMoney(r.tax)}`, `Refundable caution deposit: ${receiptMoney(r.caution)}`,
     `TOTAL: ${receiptMoney(r.total)}`, `Deposit Paid: ${receiptMoney(r.paid)}`, `BALANCE DUE: ${receiptMoney(r.balance)}`, '',
+    ...(transferAccount ? [`Bank transfer: ${transferAccount.bank}`, `Account number: ${transferAccount.number}`, ''] : []),
     `${BUSINESS.name} · ${BUSINESS.phone}`, `Bookings: ${BUSINESS.bookingEmail}`, `Other enquiries: ${BUSINESS.infoEmail}`, BUSINESS.address, '', ...(withHouseRules ? ['Please read the attached guest house rules before your stay.', ''] : []), 'Thank you for choosing M.A Luxury Apartments.'].join('\n');
   return [`Your M.A Luxury ${heading.toLowerCase()} #${r.number}`, text, html];
 }
@@ -1050,7 +1055,7 @@ function manualReceipt(data, knownBooking = false) {
   // With a real booking's number, the document is numbered after the booking (INV-AB123456), the same as its "Download invoice".
   const prefix = kind==='invoice' ? 'INV' : 'RCT';
   const number = knownBooking ? `${prefix}-${booking}` : `${prefix}-${data.date.replaceAll('-','')}-${suffix}`;
-  return {kind, number, paidOn:data.date, method,
+  return {kind, number, paidOn:data.date, method, transferAccount:manualInvoiceAccount,
     guestName, guestEmail, guestWhatsapp, contact:[guestEmail, guestWhatsapp && '+'+guestWhatsapp].filter(Boolean).join(' · '),
     booking, room:lines[0].description, arrival:data.arrival, departure:data.departure, nights, lines,
     subtotal, discount, discountNote, tax, caution, total, paid, amount:paid, balance:total-paid};

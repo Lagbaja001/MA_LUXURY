@@ -50,12 +50,14 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   for (const part of ['RECEIPT','>PAID<','Date paid','Kemi Adeyemi','+2348031234567','Westmont Max','₦255,000.00','₦300,000.00','₦5,000.00','₦50,000.00'])
     assert.ok(receipt.html.includes(part),part);
   assert.equal(receipt.balance,0);
+  assert.doesNotMatch(receipt.html,/6569494092/);
   assert.equal(receipt.whatsapp,'2348031234567');
 
   // The same document as an invoice keeps its number's last four digits; nothing paid makes it UNPAID.
   const invoice = await owner('receipt-manual',{...filled, kind:'invoice', number:receipt.number});
   assert.equal(invoice.number,'INV-20261219-'+receipt.number.slice(-4));
-  for (const part of ['INVOICE','UNPAID','Invoice date','Payment method']) assert.ok(invoice.html.includes(part),part);
+  for (const part of ['INVOICE','UNPAID','Invoice date','Payment method','Bank transfer details','OPay · Account number 6569494092'])
+    assert.ok(invoice.html.includes(part),part);
   assert.equal(invoice.balance,30_000_000);
   assert.ok((await owner('receipt-manual',{...filled, kind:'invoice', paid:'100000'})).html.includes('PART PAID'));
 
@@ -66,11 +68,12 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   const unpaid = await owner('receipt-manual',{...darien, paymentStatus:'unpaid', paid:'100000'});
   assert.equal(unpaid.total,224_225_000);
   assert.equal(unpaid.balance,224_225_000);
-  for (const part of ['>UNPAID<','₦2,370,000.00','₦177,750.00','₦50,000.00','₦2,242,250.00','receipt-header.jpg'])
+  for (const part of ['>UNPAID<','₦2,370,000.00','₦177,750.00','₦50,000.00','₦2,242,250.00','receipt-header.jpg','OPay · Account number 6569494092'])
     assert.ok(unpaid.html.includes(part),part);
   const fullyPaid = await owner('receipt-manual',{...darien, paymentStatus:'paid'});
   assert.equal(fullyPaid.balance,0);
   assert.ok(fullyPaid.html.includes('>PAID<'));
+  assert.doesNotMatch(fullyPaid.html,/6569494092/);
   assert.equal(fullyPaid.receiptAvailable,true);
   assert.equal(fullyPaid.receipt,null);
   assert.equal(unpaid.receiptAvailable,false);
@@ -84,6 +87,7 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   const partPaid = await owner('receipt-manual',{...darien, paymentStatus:'part_paid', paid:'100000'});
   assert.equal(partPaid.balance,214_225_000);
   assert.ok(partPaid.html.includes('>PART PAID<'));
+  assert.doesNotMatch(partPaid.html,/6569494092/);
   assert.equal(partPaid.receiptAvailable,false);
   for (const paid of ['', '2242250'])
     assert.equal((await owner('receipt-manual',{...darien, paymentStatus:'part_paid', paid})).status,400);
@@ -104,6 +108,8 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   assert.equal(emailed.email,'kemi@example.test');
   assert.deepEqual(mail[0].to,['kemi@example.test']);
   assert.match(mail[0].subject,/invoice #INV-/);
+  assert.match(mail[0].html,/OPay · Account number 6569494092/);
+  assert.match(mail[0].text,/Bank transfer: OPay\nAccount number: 6569494092/);
   assert.equal(mail[0].attachments,undefined);
   await owner('receipt-manual',{...filled, guestEmail:'kemi@example.test', send:true});
   assert.match(mail[1].subject,/receipt #RCT-/);
@@ -179,6 +185,8 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   }
   const automaticInvoice = await owner('booking-invoice?booking='+automatic.id);
   assert.ok(automaticInvoice.html.includes('₦120,000.00'));
+  assert.match(automaticInvoice.html,/OPay · Account number 6569494092/);
+  assert.doesNotMatch(confirmation.html,/6569494092/);
 
   // An offer from Prices: the regular price on the line, the offer as the discount, named.
   assert.equal((await owner('offers',{name:'Easter offer',percent:'20',room:'derry',from:later(40),to:later(45)})).status,201);
