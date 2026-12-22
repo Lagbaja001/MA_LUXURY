@@ -3751,14 +3751,24 @@ function whatsappRow(item) {
   const status = item.whatsapp_sent ? `${icon.check} Sent on WhatsApp ${dateLabel.format(new Date(item.whatsapp_sent))}`
     : item.whatsapp ? `Not sent on WhatsApp yet · +${esc(item.whatsapp)}` : 'Not sent on WhatsApp yet · no number on this booking';
   return `<div class="receipt-row"><small>${status}</small>
-    <span class="receipt-buttons">${item.whatsapp ? `<button type="button" class="text-button small" data-whatsapp-chat="${esc(item.id)}" data-phone="${esc(item.whatsapp)}" hidden>Open chat</button>` : ''}
+    <span class="receipt-buttons"><button type="button" class="outline small" data-download-receipt="${esc(item.id)}">Download receipt PDF</button>
+    ${item.whatsapp ? `<button type="button" class="text-button small" data-whatsapp-chat="${esc(item.id)}" data-phone="${esc(item.whatsapp)}" hidden>Open chat</button>` : ''}
     <button type="button" class="outline small" data-whatsapp-pdf="${esc(item.id)}" data-phone="${esc(item.whatsapp ?? '')}">${item.whatsapp_sent ? 'Send PDF again' : 'Send PDF on WhatsApp'}</button></span></div>`;
 }
-const loadScript = src => new Promise((resolve,reject)=>{
-  if (document.querySelector(`script[src="${src}"]`)) return resolve();
-  const script = Object.assign(document.createElement('script'),{src,onload:resolve,onerror:()=>{ script.remove(); reject(Error('The PDF maker didn’t load. Check your connection and try again.')); }});
-  document.head.appendChild(script);
-});
+const loadingScripts = new Map();
+const loadScript = src => {
+  if (!loadingScripts.has(src)) {
+    loadingScripts.set(src,new Promise((resolve,reject)=>{
+      const script = Object.assign(document.createElement('script'),{src,onload:resolve,onerror:()=>{
+        script.remove();
+        loadingScripts.delete(src);
+        reject(Error('The PDF maker didn’t load. Check your connection and try again.'));
+      }});
+      document.head.appendChild(script);
+    }));
+  }
+  return loadingScripts.get(src);
+};
 // A receipt page (receiptEmail in worker.mjs), drawn exactly as guests see it, as a one-page PDF.
 async function documentPdf(html, filename) {
   await Promise.all([loadScript('/lib/html2canvas-1.4.1/html2canvas.min.js'),
@@ -3906,18 +3916,19 @@ async function invoiceMaker() {
         <div class="fields"><label><span data-date-label>Date paid</span><input name="date" type="date" value="${today}" required></label>
           <label><span data-method-label>Paid by</span><select name="method">${methods.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label></div>
         <p class="notice" role="status" aria-live="polite"></p>
-        <div class="invoice-actions">
-          <button type="button" id="invoice-download">${icon.download}<span>Download PDF</span></button>
-          <button type="button" class="outline" id="invoice-whatsapp">Send on WhatsApp</button>
-          <button type="button" class="outline" id="invoice-email">Email to guest</button>
-        </div>
         <div id="paid-invoice-receipt" class="form" hidden>
           <h2 class="invoice-step">Payment receipt</h2>
-          <label>Date paid<input name="paymentDate" type="date" max="${today}"></label>
+          <label>Date paid<input name="paymentDate" type="date" max="${today}" aria-describedby="paid-receipt-hint"></label>
+          <p class="muted invoice-hint" id="paid-receipt-hint">Enter the date the guest paid to download or email their receipt.</p>
           <div class="invoice-actions">
-            <button type="button" class="outline" id="paid-receipt-download">${icon.download}<span>Download receipt PDF</span></button>
+            <button type="button" id="paid-receipt-download">${icon.download}<span>Download receipt PDF</span></button>
             <button type="button" class="outline" id="paid-receipt-email">Email receipt to guest</button>
           </div>
+        </div>
+        <div class="invoice-actions">
+          <button type="button" id="invoice-download">${icon.download}<span>Download receipt PDF</span></button>
+          <button type="button" class="outline" id="invoice-whatsapp">Send on WhatsApp</button>
+          <button type="button" class="outline" id="invoice-email">Email to guest</button>
         </div>
         <p class="invoice-sent" id="invoice-sent" role="status" hidden></p>
         <p class="muted invoice-hint">This doesn’t record a payment. To record one, use Finances.</p>
@@ -3935,6 +3946,16 @@ async function invoiceMaker() {
   const noteEl = formEl.querySelector('.notice'), frame = main.querySelector('.invoice-preview iframe');
   const kind = () => fields.kind.value || 'receipt';
   const paidReceiptPanel = document.getElementById('paid-invoice-receipt');
+  const downloadButton = document.getElementById('invoice-download');
+  const syncReceiptActions = () => {
+    const status = fields.paymentStatus.value;
+    const isInvoice = kind()==='invoice';
+    const available = isInvoice && (status==='paid' || (status==='auto' && fields.guestName.value.trim() && current?.receiptAvailable));
+    paidReceiptPanel.hidden = !available;
+    downloadButton.classList.toggle('outline',Boolean(available));
+    const downloadLabel = downloadButton.querySelector('span');
+    if (downloadLabel) downloadLabel.textContent = isInvoice ? 'Download invoice PDF' : 'Download receipt PDF';
+  };
   const values = () => ({kind:kind(), guestName:fields.guestName.value, guestEmail:fields.guestEmail.value, guestPhone:fields.guestPhone.value,
     arrival:fields.arrival.value, departure:fields.departure.value, booking:fields.booking.value,
     discount:fields.discount.value, discountNote:fields.discountNote.value, tax:fields.tax.value, caution:fields.caution.value, paid:fields.paid.value,
@@ -4005,7 +4026,7 @@ async function invoiceMaker() {
     const manualAmount = !invoice || ['auto','part_paid'].includes(fields.paymentStatus.value);
     formEl.querySelector('[data-payment-status]').hidden = !invoice;
     formEl.querySelector('[data-paid-field]').hidden = !manualAmount;
-    paidReceiptPanel.hidden = !invoice || !current?.receiptAvailable;
+    syncReceiptActions();
     formEl.querySelector('[data-date-label]').textContent = invoice ? 'Invoice date' : 'Date paid';
     formEl.querySelector('[data-method-label]').textContent = invoice ? 'Payment method' : 'Paid by';
     formEl.querySelector('[data-paid-label]').textContent = invoice ? 'Already paid (₦)' : 'Amount paid (₦)';
@@ -4022,7 +4043,7 @@ async function invoiceMaker() {
     if (mine===asked) {
       if (result.html!==current?.html) pdf = null;
       current = result;
-      paidReceiptPanel.hidden = !result.receiptAvailable;
+      syncReceiptActions();
       frame.srcdoc = result.html;
       frame.hidden = false;
       document.getElementById('invoice-empty').hidden = true;
@@ -4035,7 +4056,7 @@ async function invoiceMaker() {
     clearTimeout(timer);
     ++asked;
     pdf = null;
-    if (!fields.guestName.value.trim()) paidReceiptPanel.hidden = true;
+    syncReceiptActions();
     whatsappButton.textContent = 'Send on WhatsApp';
     timer = setTimeout(()=>{ if (fields.guestName.value.trim()) refresh().catch(error=>showError(error.message)); },400);
   };
@@ -4084,15 +4105,19 @@ async function invoiceMaker() {
     catch (error) { showError(error.message); }
     finally { button.disabled = false; button.innerHTML = label; }
   };
-  document.getElementById('invoice-download').addEventListener('click',event=>busy(event.currentTarget,'Making PDF…',async()=>{
-    const {file} = await ready();
-    downloadFile(file);
-    toast('PDF downloaded.');
-  }));
+  downloadButton.addEventListener('click',async event=>{
+    await busy(event.currentTarget,'Making PDF…',async()=>{
+      const {file} = await ready();
+      downloadFile(file);
+      toast('PDF downloaded.');
+    });
+    syncReceiptActions();
+  });
   const receiptReady = async () => {
+    if (!fields.guestName.value.trim()) { fields.guestName.focus(); throw Error('Enter the guest’s name.'); }
+    if (!fields.paymentDate.value) { fields.paymentDate.focus(); throw Error('Enter the date paid to make the receipt.'); }
     const doc = await refresh();
     if (!doc.receiptAvailable) throw Error('The invoice needs to be paid in full to make a receipt.');
-    if (!doc.receipt) { fields.paymentDate.focus(); throw Error('Enter the date paid to make the receipt.'); }
     return doc.receipt;
   };
   document.getElementById('paid-receipt-download').addEventListener('click',event=>busy(event.currentTarget,'Making receipt…',async()=>{
@@ -4250,6 +4275,15 @@ async function finance(feedback='') {
     if (!making.has(id)) making.set(id,receiptPdf(id).then(pdf=>{ made.set(id,pdf); return pdf; },error=>{ making.delete(id); throw error; }));
     return making.get(id);
   };
+  for (const button of main.querySelectorAll('[data-download-receipt]')) button.addEventListener('click',async()=>{
+    button.disabled = true;
+    try {
+      const {file} = await makePdf(button.dataset.downloadReceipt);
+      downloadFile(file);
+      toast('Receipt PDF downloaded.');
+    } catch (error) { toast(error.message,true); }
+    finally { button.disabled = false; }
+  });
   const markSent = async (button,note)=>{
     await api('receipt-whatsapp-sent',{transaction:button.dataset.whatsappPdf}).catch(()=>{});
     if (note) note.innerHTML = `${icon.check} Sent on WhatsApp ${esc(dateLabel.format(new Date()))}`;

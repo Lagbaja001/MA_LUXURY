@@ -1523,7 +1523,7 @@ body:has(.ready) .site-footer { margin-top: 0; }
 .receipt-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
 .receipt-row small { display: inline-flex; align-items: center; gap: 6px; }
 .receipt-row small svg { width: 14px; height: 14px; color: var(--success); }
-.receipt-buttons { display: inline-flex; align-items: center; gap: 6px; }
+.receipt-buttons { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .receipt-hint { margin: 0; font-size: .86rem; }
 
 /* ── Long email addresses: wrap at the @ onto a second line instead of being cut off ── */
@@ -2144,6 +2144,8 @@ body:has(.ready) .site-footer { margin-top: 0; }
 #add-line { justify-self: start; }
 .invoice-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .invoice-actions button { display: inline-flex; align-items: center; gap: 8px; }
+#paid-invoice-receipt { padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
+#paid-invoice-receipt .invoice-step { margin-top: 0; }
 .invoice-preview { position: sticky; top: 16px; }
 .invoice-frame { overflow: auto; max-height: calc(100dvh - 120px); border-radius: 10px; background: #f6f5f0; }
 .invoice-frame iframe { display: block; width: 100%; min-height: 400px; border: 0; }
