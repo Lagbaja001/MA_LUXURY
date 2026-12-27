@@ -425,6 +425,55 @@ const plural = (count, one, many=one+'s') => `${count} ${count===1 ? one : many}
 
 const sheetSettings = stmt => stmt('SELECT * FROM booking_sheet_sync WHERE id=1').first();
 
+async function shortenCalendarReservation(env, stmt, all, user, data, guest, guestKey) {
+  const {arrival, departure, newArrival, newDeparture} = data;
+  const current = today();
+  dates(newArrival,newDeparture);
+  if (newArrival<arrival || newDeparture>departure || (newArrival===arrival && newDeparture===departure))
+    fail('Choose a shorter date range within the original stay.');
+  if ((newArrival>arrival && arrival<current) || newDeparture<=current)
+    fail('Choose dates that only release nights from today onward.');
+  const room = await operationalRoom(stmt,data.from);
+  const source = await all(`SELECT id,arrival,departure,guest_name FROM imported_booking_holds
+    WHERE room=? AND arrival<=? AND departure>=? ORDER BY arrival,departure,id`,room.id,departure,arrival);
+  const holds = source.filter(row=>externalGuestKey(row.guest_name)===guestKey);
+  if (!holds.length || holds[0].arrival!==arrival || holds.at(-1).departure!==departure ||
+      holds.some((row,index)=>index>0 && holds[index-1].departure!==row.arrival)) {
+    fail('This reservation changed or includes overlapping entries. Refresh and check the calendar dates.',409);
+  }
+
+  const revision = crypto.randomUUID();
+  const saved = 'EXISTS (SELECT 1 FROM booking_sheet_sync WHERE id=1 AND revision=?)';
+  // Invalidate pending sheet previews and compare the exact source rows before changing any hold.
+  const guard = stmt(`UPDATE booking_sheet_sync SET revision=? WHERE id=1
+    AND (SELECT COUNT(*) FROM imported_booking_holds WHERE room=? AND arrival<=? AND departure>=?)=?
+    AND NOT EXISTS (SELECT 1 FROM json_each(?) old WHERE NOT EXISTS (
+      SELECT 1 FROM imported_booking_holds current WHERE current.room=?
+        AND current.id=json_extract(old.value,'$.id') AND current.arrival=json_extract(old.value,'$.arrival')
+        AND current.departure=json_extract(old.value,'$.departure') AND current.guest_name=json_extract(old.value,'$.guest_name')
+    ))`,revision,room.id,departure,arrival,source.length,JSON.stringify(source),room.id);
+  const changes = [];
+  for (const hold of holds) {
+    if (hold.departure<=newArrival || hold.arrival>=newDeparture) {
+      changes.push(stmt(`DELETE FROM imported_booking_holds WHERE id=? AND ${saved}`,hold.id,revision));
+      continue;
+    }
+    const start = hold.arrival<newArrival ? newArrival : hold.arrival;
+    const end = hold.departure>newDeparture ? newDeparture : hold.departure;
+    if (start!==hold.arrival || end!==hold.departure)
+      changes.push(stmt(`UPDATE imported_booking_holds SET arrival=?,departure=? WHERE id=? AND ${saved}`,start,end,hold.id,revision));
+  }
+  // The sheet importer already respects this record of dates released by the owner.
+  for (const [start,end] of [[arrival,newArrival],[newDeparture,departure]]) {
+    if (start<end) changes.push(stmt(`INSERT OR IGNORE INTO external_booking_moves
+      (id,from_room,guest_key,arrival,departure,moved_by)
+      SELECT ?,?,?,?,?,? WHERE ${saved}`,crypto.randomUUID(),room.id,guestKey,start,end,user.id,revision));
+  }
+  const [result] = await env.DB.batch([guard,...changes]);
+  if (!result.meta.changes) fail('The calendar changed while saving. Refresh the reservation and try again.',409);
+  return json({room:room.id,arrival:newArrival,departure:newDeparture,guest});
+}
+
 async function buildSheetPreview(settings, sheet, account, fileId, monthYear, all) {
   const current = today();
   let months, onRecord;
@@ -2233,6 +2282,7 @@ async function api(request, env, url) {
     const {arrival,departure} = data;
     dates(arrival,departure);
     if (departure<=today()) fail('Choose a stay that has not ended.');
+    if (data.action==='shorten') return shortenCalendarReservation(env,stmt,all,user,data,guest,guestKey);
     const [from,to] = await Promise.all([operationalRoom(stmt,data.from),operationalRoom(stmt,data.room)]);
     if (from.id===to.id || to.retired || to.unlisted) fail('Choose a different apartment that is available to book.');
     const sourceHolds = await all(`SELECT id,arrival,departure,guest_name FROM imported_booking_holds

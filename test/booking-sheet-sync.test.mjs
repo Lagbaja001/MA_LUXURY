@@ -143,4 +143,23 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
   assert.equal((await send(external,absent)).status,409);
   assert.equal((await read(external,{...absent,external:true})).room,'countryside-max');
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM stay_transactions').get().n,0);
+
+  workbookBookings.push(...[12,13,14].map(day=>[day,'Shorten Fixture','FFFFC000']));
+  await read(cron,undefined,cronHeaders);
+  const shorten = {action:'shorten',guest:'Shorten Fixture',from:room.id,arrival:next(12),departure:next(15),
+    newArrival:next(13),newDeparture:next(14)};
+  assert.equal((await send(external,{...shorten,newArrival:next(11)})).status,400);
+  assert.equal((await send(external,{...shorten,arrival:next(13)})).status,409);
+  const saved = await read(external,shorten);
+  assert.deepEqual([saved.arrival,saved.departure],[next(13),next(14)]);
+  assert.equal((await send(external,shorten)).status,409);
+  assert.deepEqual((await read(cron,undefined,cronHeaders)).added,0);
+  assert.deepEqual((await read(availability)).blocked,[{arrival:next(8),departure:next(9)},{arrival:next(13),departure:next(14)}]);
+
+  sqlite.prepare('INSERT INTO imported_booking_holds (id,room,arrival,departure,guest_name,imported_at) VALUES (?,?,?,?,?,?)')
+    .run('single-import',room.id,next(20),next(23),'Single Hold Fixture',new Date().toISOString());
+  await read(external,{action:'shorten',guest:'Single Hold Fixture',from:room.id,arrival:next(20),departure:next(23),
+    newArrival:next(21),newDeparture:next(23)});
+  const singleHold = sqlite.prepare("SELECT arrival,departure FROM imported_booking_holds WHERE id='single-import'").get();
+  assert.deepEqual([singleHold.arrival,singleHold.departure],[next(21),next(23)]);
 });

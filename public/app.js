@@ -3220,6 +3220,15 @@ function externalReservationsPanel(holds) {
     <p class="muted">Reservations from the sheet or desk calendar. Guest emails and payments are only available for bookings with a guest account.</p>
     ${stays.length ? `<ul class="list">${stays.map(stay=>`<li><details class="walk-in-change">
       <summary>${esc(stay.guest_name)} · ${esc(roomName(stay.room))} · ${esc(stayRange(stay))}</summary>
+      ${nightsBetween(stay.arrival>today ? stay.arrival : today,stay.departure)>1 ? `<form class="form" data-calendar-move data-calendar-shorten>
+        <input type="hidden" name="guest" value="${esc(stay.guest_name)}"><input type="hidden" name="from" value="${esc(stay.room)}">
+        <input type="hidden" name="arrival" value="${esc(stay.arrival)}"><input type="hidden" name="departure" value="${esc(stay.departure)}">
+        <div class="fields">
+          <label>Keep check-in<input type="date" name="newArrival" value="${esc(stay.arrival)}" min="${esc(stay.arrival)}" max="${esc(addDays(stay.departure,-1))}" ${stay.arrival<today ? 'readonly' : ''} required></label>
+          <label>Keep checkout<input type="date" name="newDeparture" value="${esc(stay.departure)}" min="${esc(addDays(stay.arrival>today ? stay.arrival : today,1))}" max="${esc(stay.departure)}" required></label>
+        </div>
+        <button class="small">Shorten reservation</button>${note}
+      </form>` : ''}
       <form class="form" data-calendar-move>
         <input type="hidden" name="guest" value="${esc(stay.guest_name)}"><input type="hidden" name="from" value="${esc(stay.room)}">
         <input type="hidden" name="arrival" value="${esc(stay.arrival)}"><input type="hidden" name="departure" value="${esc(stay.departure)}">
@@ -3273,11 +3282,13 @@ async function ownerBookings(feedback='') {
     form.addEventListener('submit',async event=>{
       event.preventDefault();
       const button = form.querySelector('button'), notice = form.querySelector('.notice');
+      const shorten = form.hasAttribute('data-calendar-shorten');
       button.disabled = true;
       notice.textContent = '';
       try {
-        const moved = await api('external-reservations',{...Object.fromEntries(new FormData(form)),external:form.hasAttribute('data-external')});
-        await ownerBookings(`${moved.guest} moved to ${roomName(moved.room)}.`);
+        const saved = await api('external-reservations',{...Object.fromEntries(new FormData(form)),...(shorten ? {action:'shorten'} : {external:form.hasAttribute('data-external')})});
+        await ownerBookings(shorten ? `${saved.guest} · ${stayRange(saved)} · ${nightLabel(nightsBetween(saved.arrival,saved.departure))}`
+          : `${saved.guest} moved to ${roomName(saved.room)}.`);
       } catch (error) { notice.setAttribute('data-error',''); notice.textContent = error.message; button.disabled = false; }
     });
   }
