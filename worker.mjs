@@ -795,17 +795,11 @@ async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
     console.error('Bachs payment did not cover the checkout total including the caution deposit', checkoutId);
     fail('Payment needs a manual check.', 500);
   }
-  // A bank transfer can land after the 2-hour hold ran out: take the dates back if nobody else has them.
-  if (row.booking_status==='cancelled' && row.expired_at) {
-    const room = await roomFor(stmt, row.room).catch(() => null);
-    if (room) {
-      const conflicts = conflictingRooms(room);
-      await stmt(`UPDATE bookings SET status='pending', expired_at=NULL, hold_until=? WHERE id=? AND status='cancelled' AND expired_at IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM calendar_reservations WHERE id<>? AND room IN (${placeholders(conflicts)})
-          AND ${occupying} AND ${reservationOverlap})`,
-        new Date(Date.now()+holdMs).toISOString(), row.booking, row.booking, ...conflicts, row.departure, row.arrival).run();
-    }
-  }
+  // Only a newly recorded payment can reclaim expired dates. Do it in the same
+  // write batch so retries cannot revive a booking already sent for review.
+  const expiredRoom = row.booking_status==='cancelled' && row.expired_at
+    ? await roomFor(stmt,row.room).catch(()=>null) : null;
+  const conflicts = expiredRoom ? conflictingRooms(expiredRoom) : [];
   const paymentId = String(charge?.payment_id ?? charge?.id ?? checkoutId);
   const transaction = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -814,6 +808,14 @@ async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
       SELECT ?,b.id,'payment',? - CASE WHEN f.booking IS NULL THEN ? ELSE 0 END,?,?,b.account,?,?
       FROM bookings b LEFT JOIN caution_fees f ON f.booking=b.id WHERE b.id=? ON CONFLICT(kind,reference) DO NOTHING`,
       transaction, amount, row.caution_kobo, today(), 'Bachs '+paymentId, now, bachsMethod(charge, session), row.booking),
+    ...(conflicts.length ? [stmt(`UPDATE bookings SET status='pending', expired_at=NULL, hold_until=?
+      WHERE id=? AND status='cancelled' AND expired_at IS NOT NULL AND departure>?
+      AND room=? AND arrival=? AND departure=?
+      AND EXISTS (SELECT 1 FROM stay_transactions WHERE id=? AND booking=bookings.id)
+      AND NOT EXISTS (SELECT 1 FROM calendar_reservations WHERE id<>? AND room IN (${placeholders(conflicts)})
+        AND ${occupying} AND ${reservationOverlap})`,
+      new Date(Date.now()+holdMs).toISOString(),row.booking,today(),row.room,row.arrival,row.departure,
+      transaction,row.booking,...conflicts,row.departure,row.arrival)] : []),
     ...(row.caution_kobo ? [stmt(`INSERT INTO caution_fees (booking,amount_kobo,status,collected_by,collected_at,payment)
       SELECT b.id,?,'held',b.account,?,? FROM bookings b WHERE b.id=?
         AND EXISTS (SELECT 1 FROM stay_transactions WHERE id=?) ON CONFLICT(booking) DO NOTHING`,
@@ -826,7 +828,7 @@ async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
       <= COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=?),0)`, row.booking, row.booking, row.booking)
   ]);
   // Only the first time this payment is recorded (the webhook and the guest's return can both arrive).
-  const confirmedNow = results[row.caution_kobo ? 2 : 1].meta.changes>0;
+  const confirmedNow = results.at(-3).meta.changes>0; // confirmation precedes checkout and extension updates
   if (results[0].meta.changes) {
     const guest = await stmt('SELECT account AS id FROM bookings WHERE id=?',row.booking).first();
     await recordBooking(stmt,guest,`Online payment of ${receiptMoney(amount).replace('.00','')} received${confirmedNow ? ', booking confirmed' : ''}`,row.booking);
@@ -835,7 +837,7 @@ async function settleBachsCheckout(env, stmt, checkoutId, merchant) {
     await whatsappReceiptFor(env, stmt, transaction);
   }
   const booking = await stmt('SELECT status,departure FROM bookings WHERE id=?', row.booking).first();
-  return {paid:true, confirmed:booking?.status==='confirmed', booking:row.booking, departure:booking?.departure};
+  return {paid:true, needsReview:booking?.status==='cancelled', confirmed:booking?.status==='confirmed', booking:row.booking, departure:booking?.departure};
 }
 /* ── Payment receipts: emailed to the guest whenever a stay payment is recorded (online or by the owner) ── */
 const paymentMethods = {bank_transfer:'Bank Transfer', card:'Card', pos:'POS', cash:'Cash', online:'Online payment'};
@@ -894,7 +896,7 @@ async function receiptFor(stmt, transactionId) {
 // booking says now. Its number is the booking number, so the same booking always gets the same invoice number.
 async function bookingInvoice(stmt, bookingId) {
   const b = await stmt(`SELECT b.id,b.room,b.arrival,b.departure,b.status,a.email,COALESCE(i.guest_name,w.guest_name) AS guest_name,COALESCE(i.whatsapp,w.phone) AS phone,
-      w.created,p.total_kobo,p.priced_through,p.discount_kobo,p.caution_kobo AS quoted_caution_kobo,f.amount_kobo AS caution_kobo,
+      w.created,p.total_kobo,p.priced_through,p.discount_kobo,p.caution_kobo AS quoted_caution_kobo,f.amount_kobo AS caution_kobo,f.status AS deposit_status,
       COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=b.id),0) AS paid_kobo,
       (SELECT method FROM stay_transactions WHERE booking=b.id AND kind='payment' ORDER BY paid_on DESC, created DESC LIMIT 1) AS method,
       (SELECT paid_on FROM stay_transactions WHERE booking=b.id AND kind='payment' ORDER BY paid_on DESC, created DESC LIMIT 1) AS last_payment_date
@@ -906,11 +908,13 @@ async function bookingInvoice(stmt, bookingId) {
   const {room, name, nights, stayTotal, discount, discountNote, subtotal, lines} = await stayLines(stmt, b, b.total_kobo);
   // The refundable caution deposit is always on the invoice: what was collected, else what the booking owes (set when
   // booked online), else the apartment's usual deposit (₦50,000 for MA Luxury apartments). Until collected it is owed.
-  const collected = b.caution_kobo ?? null, caution = bookingCaution(room,b.quoted_caution_kobo,collected);
+  const refunded = b.deposit_status==='refunded';
+  const collected = refunded ? 0 : b.caution_kobo ?? null;
+  const caution = bookingCaution(room,b.quoted_caution_kobo,collected);
   const owedCaution = collected===null ? caution : 0;
   const number = await bookingNumber(stmt, b.id), email = hasEmail(b.email) ? b.email : '';
   return {kind:'invoice', number:'INV-'+number, paidOn:b.created ? b.created.slice(0,10) : today(), method:paymentMethods[b.method] ?? 'Bank Transfer',
-    transferAccount:b.created ? manualInvoiceAccount : null,
+    transferAccount:b.created ? manualInvoiceAccount : null, refundedDeposit:refunded ? b.caution_kobo : 0,
     guestName:b.guest_name || email.split('@')[0] || 'Guest', contact:[email, b.phone && '+'+b.phone].filter(Boolean).join(' · '),
     booking:number, room:name, arrival:b.arrival, departure:b.departure, nights, lines,
     subtotal, discount, discountNote, tax:0, caution, total:stayTotal+caution, paid:b.paid_kobo+(collected ?? 0),
@@ -983,7 +987,7 @@ function receiptEmail(r, withHouseRules = false) {
     ${r.lines.map(line => `<tr>${td(e(line.description),'left')}${td(line.nights,'right')}${td(receiptMoney(line.rate),'right')}${td(receiptMoney(line.total),'right')}</tr>`).join('')}
   </table>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:26px">
-    ${total('Subtotal',receiptMoney(r.subtotal))}${total(why ? `Discount <span style="color:#a3a19b">(${e(why)})</span>` : 'Discount',off)}${total('Tax',receiptMoney(r.tax))}${total('Refundable caution deposit',receiptMoney(r.caution))}
+    ${total('Subtotal',receiptMoney(r.subtotal))}${total(why ? `Discount <span style="color:#a3a19b">(${e(why)})</span>` : 'Discount',off)}${total('Tax',receiptMoney(r.tax))}${r.refundedDeposit ? total('Caution deposit refunded ('+receiptMoney(r.refundedDeposit)+')',receiptMoney(0)) : total('Refundable caution deposit',receiptMoney(r.caution))}
     ${rule(1,'#77756f')}${big('TOTAL',receiptMoney(r.total))}${rule(2,'#c7a230')}
     ${total('Deposit Paid',receiptMoney(r.paid))}
     ${rule(1,'#77756f')}${big('BALANCE DUE',receiptMoney(r.balance))}${rule(2,'#c7a230')}
@@ -1006,7 +1010,7 @@ ${withHouseRules ? '<tr><td align="center" style="padding:24px 28px 0;color:#555
     `${invoice ? 'Invoice date' : 'Date paid'}: ${receiptDay(r.paidOn)}`, `Payment method: ${r.method}`, '', `Bill to: ${r.guestName}${r.guestEmail ? ` (${r.guestEmail})` : ''}`,
     `Check-in: ${receiptDay(r.arrival)}  Check-out: ${receiptDay(r.departure)}  Duration: ${r.nights} ${r.nights===1?'night':'nights'}`, ...(r.booking ? [`Booking number: ${r.booking}`] : []), ...(r.invoiceNumber ? [`Invoice: ${r.invoiceNumber}`] : []), '',
     ...r.lines.map(line => `${line.description}: ${line.nights} × ${receiptMoney(line.rate)} = ${receiptMoney(line.total)}`), '',
-    `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount${why ? ` (${why})` : ''}: ${off}`, `Tax: ${receiptMoney(r.tax)}`, `Refundable caution deposit: ${receiptMoney(r.caution)}`,
+    `Subtotal: ${receiptMoney(r.subtotal)}`, `Discount${why ? ` (${why})` : ''}: ${off}`, `Tax: ${receiptMoney(r.tax)}`, r.refundedDeposit ? `Caution deposit refunded: ${receiptMoney(r.refundedDeposit)}` : `Refundable caution deposit: ${receiptMoney(r.caution)}`,
     `TOTAL: ${receiptMoney(r.total)}`, `Deposit Paid: ${receiptMoney(r.paid)}`, `BALANCE DUE: ${receiptMoney(r.balance)}`, '',
     ...(transferAccount ? [`Bank transfer: ${transferAccount.bank}`, `Account number: ${transferAccount.number}`, ''] : []),
     `${BUSINESS.name} · ${BUSINESS.phone}`, `Bookings: ${BUSINESS.bookingEmail}`, `Other enquiries: ${BUSINESS.infoEmail}`, BUSINESS.address, '', ...(withHouseRules ? ['Please read the attached guest house rules before your stay.', ''] : []), 'Thank you for choosing M.A Luxury Apartments.'].join('\n');
@@ -1607,7 +1611,7 @@ async function api(request, env, url) {
       'SELECT c.checkout_id FROM bachs_checkouts c JOIN bookings b ON b.id=c.booking WHERE c.checkout_id=? AND b.account=?', data.checkout, user.id).first();
     if (!mine) fail('Payment not found.',404);
     const result = await settleBachsCheckout(env, stmt, data.checkout);
-    return json({paid:result.paid, confirmed:Boolean(result.confirmed), status:result.status ?? null, departure:result.departure ?? null});
+    return json({paid:result.paid, needsReview:Boolean(result.needsReview), confirmed:Boolean(result.confirmed), status:result.status ?? null, departure:result.departure ?? null});
   }
   if (!get && path==='/api/password-reset') {
     const password = passwordValue(data.password);
@@ -2436,29 +2440,37 @@ async function api(request, env, url) {
       const limit = shiftDate(booking.arrival,90);
       const lastFree = next?.arrival ?? limit;
       const maxDeparture = lastFree < limit ? lastFree : limit;
-      return json({maxDeparture:maxDeparture > booking.departure ? maxDeparture : null});
+      const pending=await stmt('SELECT booking FROM stay_extensions WHERE booking=?',booking.id).first();
+      return json({maxDeparture:!pending && maxDeparture > booking.departure ? maxDeparture : null});
     }
     dates(booking.arrival,data.departure);
     if (data.departure <= booking.departure) fail('Choose a date after your current checkout.');
-    const update = stmt(`UPDATE bookings SET departure=? WHERE id=? AND departure=? AND ${activeStay} AND NOT EXISTS
-      (SELECT 1 ${conflictQuery} AND arrival<?)`,data.departure,booking.id,booking.departure,...conflictArgs,data.departure);
-    // Priced as the whole stay again, so a longer stay gets the long-stay discount its new length earns.
+    // Apply only the change in the quoted price, keeping any prior negotiated
+    // adjustment. Crossing a discount threshold can reduce a mixed-rate bill.
     const extra = extensionPrice(room,booking.arrival,booking.departure,data.departure);
-    // The extra nights are held for 2 hours: the guest pays for them online, or the checkout goes back (expireHolds).
-    const result = extra ? (await env.DB.batch([update,stmt(
-      `UPDATE booking_prices SET total_kobo=total_kobo+?,priced_through=? WHERE booking=? AND priced_through=?
-       AND changes()>0`,
-      extra.totalKobo,data.departure,booking.id,booking.departure),
-      stmt(`INSERT INTO stay_extensions (booking,previous_departure,previous_priced_through,extra_kobo,hold_until,created)
-        SELECT ?,?,?,?,?,? WHERE changes()>0
-        ON CONFLICT(booking) DO UPDATE SET extra_kobo=extra_kobo+excluded.extra_kobo, hold_until=excluded.hold_until`,
-        booking.id,booking.departure,booking.departure,extra.totalKobo,new Date(Date.now()+holdMs).toISOString(),new Date().toISOString())
-    ]))[0] : await update.run();
+    if (!extra) fail('Please contact reception for a quote for this extension.',409);
+    const delta = extra.totalKobo;
+    const update = stmt(`UPDATE bookings SET departure=? WHERE id=? AND departure=? AND room=? AND ${activeStay}
+      AND EXISTS (SELECT 1 FROM booking_prices WHERE booking=bookings.id AND priced_through=bookings.departure AND total_kobo+?>0)
+      AND NOT EXISTS (SELECT 1 FROM stay_extensions WHERE booking=bookings.id)
+      AND NOT EXISTS (SELECT 1 ${conflictQuery} AND arrival<?)`,
+      data.departure,booking.id,booking.departure,booking.room,delta,...conflictArgs,data.departure);
+    const statements = [update,stmt(`UPDATE booking_prices SET total_kobo=total_kobo+?,priced_through=?
+      WHERE booking=? AND priced_through=? AND changes()>0`,delta,data.departure,booking.id,booking.departure)];
+    // Hold only a positive unpaid increase. Zero-cost extensions and credits
+    // do not require checkout and must not create a zero-value payment hold.
+    if (delta>0) statements.push(stmt(`INSERT INTO stay_extensions
+      (booking,previous_departure,previous_priced_through,extra_kobo,hold_until,created)
+      SELECT booking,?,?,?,?,? FROM booking_prices WHERE booking=? AND changes()>0
+      AND total_kobo>COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=?),0)`,
+      booking.departure,booking.departure,delta,new Date(Date.now()+holdMs).toISOString(),new Date().toISOString(),booking.id,booking.id));
+    const [result]=await env.DB.batch(statements);
     if (!result.meta.changes) fail('The apartment is unavailable for those extra nights, or your booking has changed.',409);
-    await recordBooking(stmt,user,`Guest extended to ${data.departure}${extra ? ', waiting for payment' : ''}`,booking.id);
     const due = await stmt(`SELECT q.total_kobo - COALESCE((SELECT SUM(${transactionNet}) FROM stay_transactions WHERE booking=q.booking),0) AS kobo
       FROM booking_prices q WHERE q.booking=?`,booking.id).first();
-    return json({id:booking.id, due:Math.max(0,due?.kobo ?? 0)});
+    const credit=Math.max(0,-due.kobo);
+    await recordBooking(stmt,user,`Guest extended to ${data.departure}${credit?', credit for review':due.kobo>0?', balance outstanding':''}`,booking.id);
+    return json({id:booking.id,due:Math.max(0,due.kobo),credit});
   }
   if (!get && path === '/api/reports') {
     if (!categories[user.role]?.includes(data.category)) fail('Select a valid category.');

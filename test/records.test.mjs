@@ -111,10 +111,12 @@ test('upcoming nights in the file show as booked, unless the date is taken',asyn
   assert.deepEqual(plan.conflicts.map(c=>[c.room,c.night,c.guest,c.with]),[['Westmont Studio',nextDay,'SOON','Website Guest']]);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM imported_booking_holds WHERE id=?').get(`sheet-westmont-studio-${nextDay}`).n,0);
   changeCheckout(nextDay);
-  const free = await upload(await workbook());
+  // Excel embeds timestamps. Send the exact bytes that were previewed.
+  const bytes=await workbook();
+  const free = await upload(bytes);
   assert.equal(free.conflicts.length,0);
   assert.equal(free.upcomingNights,1);
-  assert.equal((await upload(await workbook(),free.token)).saved,true);
+  assert.equal((await upload(bytes,free.token)).saved,true);
   assert.equal((await api('availability?room=westmont-studio')).blocked.some(b=>b.arrival<=nextDay && nextDay<b.departure),true);
 });
 

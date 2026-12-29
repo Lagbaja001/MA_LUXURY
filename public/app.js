@@ -270,11 +270,18 @@ function bookedQuote(booking) {
 function stayRate(room, stay) {
   const quote = quoteBooking(room,stay.arrival,stay.departure);
   if (!quote) return '<div class="listing-rate"><span>Rates on request</span></div>';
-  return `<div class="listing-rate"><p class="rate-now"><strong>${esc(naira(quote.totalKobo))}</strong> <span>for ${nightLabel(stay.nights)}</span></p>
+  const deposit = room.cautionFeeKobo ?? 0;
+  return `<div class="listing-rate"><p class="rate-now"><strong>${esc(naira(quote.totalKobo+deposit))}</strong> <span>total · ${nightLabel(stay.nights)}</span></p>
+    ${deposit ? `<small class="rate-note">${esc(naira(quote.totalKobo))} stay + ${esc(naira(deposit))} refundable deposit</small>` : ''}
     ${quote.discountKobo ? `<small class="rate-note">${quote.discountPercent}% long-stay discount included</small>` : ''}</div>`;
 }
+const requestedGuests = () => {
+  const n=Number(params.get('guests'));
+  return Number.isInteger(n) && n>=1 && n<=maximumGuests ? n : 1;
+};
+const guestParam = () => requestedGuests()>1 ? {guests:String(requestedGuests())} : {};
 const listing = (room, eager, heading, order=0, stay=null) => `<article class="apartment-card" data-reveal style="--d:${order%4}">
-  <a class="listing-link" href="/apartment/${room.id}${stay ? `?arrival=${stay.arrival}&amp;departure=${stay.departure}` : ''}">
+  <a class="listing-link" href="/apartment/${room.id}${stay ? `?${esc(new URLSearchParams({arrival:stay.arrival,departure:stay.departure,...guestParam()}))}` : ''}">
     <div class="card-image">${photo(room,eager?'':'loading="lazy"') || '<span class="photo-pending">Photo coming soon</span>'}${stay ? '' : priceFlag(room)}</div>
     <div class="listing-caption">
       <${heading}>${esc(room.name)}</${heading}>
@@ -311,7 +318,7 @@ async function catalog() {
     }
     main.querySelectorAll('.catalog [data-reveal]').forEach(item=>item.removeAttribute('data-reveal'));   // already on screen: no entrance
   }
-  wireDateSearch();
+  wireDateSearch(stay);
   wireReveals(main);
   if (home) wireStayScroll();
 }
@@ -519,10 +526,10 @@ function dateSearch(stay, type) {
   const arrival = stay?.arrival ?? (usable(params.get('arrival')) ? params.get('arrival') : today);
   const departure = stay?.departure ?? addDays(arrival,1);
   return `<form class="find-dates" id="find-dates" action="/stays" aria-label="Find free apartments">
-      <label>Check-in<input type="date" name="arrival" required min="${today}" value="${arrival}"></label><label>Checkout<input type="date" name="departure" required min="${addDays(arrival,1)}" max="${addDays(arrival,90)}" value="${departure}"></label>${type ? `<input type="hidden" name="type" value="${type}">` : ''}<button type="submit">Check availability</button>
+      <label>Check-in<input type="date" name="arrival" required min="${today}" value="${arrival}"></label><label>Checkout<input type="date" name="departure" required min="${addDays(arrival,1)}" max="${addDays(arrival,90)}" value="${departure}"></label>${requestedGuests()>1 ? `<input type="hidden" name="guests" value="${requestedGuests()}">` : ''}${type ? `<input type="hidden" name="type" value="${type}">` : ''}<button type="submit">Check availability</button>
     </form>`;
 }
-function wireDateSearch() {
+function wireDateSearch(stay) {
   const form = document.getElementById('find-dates');
   if (!form) return;
   const {arrival, departure} = form.elements;
@@ -533,6 +540,22 @@ function wireDateSearch() {
     departure.max = addDays(arrival.value,90);
     if (!validDate(departure.value) || departure.value<departure.min || departure.value>departure.max) departure.value = departure.min;
   });
+  if (stay) {
+    const notice = document.createElement('p');
+    notice.className='notice';
+    notice.setAttribute('role','status');
+    notice.textContent='Dates changed. Check availability again for updated prices and layouts.';
+    form.after(notice);
+    const changed = () => {
+      const dirty = arrival.value!==stay.arrival || departure.value!==stay.departure;
+      notice.hidden = !dirty;
+      for (const el of main.querySelectorAll('.search-result,.apartment-category,.category-nav')) el.hidden=dirty;
+    };
+    form.addEventListener('input',changed);
+    form.addEventListener('change',changed);
+    window.addEventListener('pageshow',changed);
+    changed();
+  }
   if (location.hash==='#find-dates') arrival.focus();
 }
 function searchResult(stay, rooms, type) {
@@ -545,15 +568,16 @@ function searchResult(stay, rooms, type) {
     const call = document.querySelector('.footer-contact a[href^="tel:"]');
     return `<div class="search-result" role="status"><p><strong>No ${kind}s are free for ${when}.</strong> Try other dates${type ? `, <a href="/stays?arrival=${stay.arrival}&amp;departure=${stay.departure}">see all apartments</a>` : ''}${call ? ` or call or WhatsApp <a href="${esc(call.href)}">${esc(call.textContent)}</a>` : ''}.</p>${everything}</div>`;
   }
-  const deposits = new Set(rooms.map(room=>room.cautionFeeKobo ?? 0));
-  const deposit = deposits.size===1 && [...deposits][0] ? ` Prices don’t include the ${esc(naira([...deposits][0]))} refundable deposit.` : '';
-  return `<div class="search-result" role="status"><p><strong>${rooms.length} ${kind}${rooms.length===1 ? '' : 's'} free</strong> for ${when} (${nightLabel(stay.nights)}).${deposit}</p>${everything}</div>`;
+  const linked = rooms.some(room=>room.resources?.length>1 && rooms.some(other=>
+    other!==room && other.resources?.some(id=>room.resources.includes(id))));
+  const layout = type ? kind : 'layout';
+  return `<div class="search-result" role="status"><p><strong>${rooms.length} ${layout}${rooms.length===1 ? '' : 's'} available</strong> for ${when} (${nightLabel(stay.nights)}).${linked?' Each Max with a connecting studio uses both the two-bedroom and studio shown separately.':''}</p>${everything}</div>`;
 }
 function renderCatalog(home, search=null) {
   const stay = search?.free ? search : null;
   const selected = apartmentTypes.some(type => type.id === params.get('type')) ? params.get('type') : '';
   const tabs = [{id:'',label:'All'},...apartmentTypes];
-  const filter = type => { const query = new URLSearchParams({...(type ? {type} : {}),...(stay ? {arrival:stay.arrival,departure:stay.departure} : {})}).toString(); return '/stays'+(query ? '?'+esc(query) : ''); };
+  const filter = type => { const query = new URLSearchParams({...(type ? {type} : {}),...(stay ? {arrival:stay.arrival,departure:stay.departure,...guestParam()} : {})}).toString(); return '/stays'+(query ? '?'+esc(query) : ''); };
   const heading = home ? 'h2' : 'h1';
   const categoryHeading = home ? 'h3' : 'h2';
   const listingHeading = selected ? 'h2' : home ? 'h4' : 'h3';
@@ -798,6 +822,7 @@ const longStaySummary = longStayTiers.map(({minNights,percent},index)=>{
 function reservationSection(room) {
   if (room.retired) return '<p>This preview apartment has been retired.</p>';
   return `<form id="book" class="form reservation-form">
+    <a class="text-button edit-stay-dates" href="#dates">Edit dates</a>
     <ol class="booking-steps" aria-label="Booking steps"><li aria-current="step">Dates</li><li>Guest and ID</li><li>Review</li></ol>
     <div id="booking-dates" class="booking-step">
       ${dateControls(true)}
@@ -859,7 +884,52 @@ async function wireAvailability(room) {
   let arrival = params.get('arrival') ?? '';
   let departure = params.get('departure') ?? '';
   let activeDate = 'arrival';
-  const initialGuests = Number(params.get('guests'));
+  const initialGuests = requestedGuests();
+  const comparison = document.createElement('p');
+  comparison.className = 'notice';
+  comparison.setAttribute('role','status');
+  comparison.hidden = true;
+  reservation.prepend(comparison);
+  let unavailable = null;
+  let tooMany = initialGuests>(room.capacity ?? maximumGuests);
+  if (tooMany) {
+    fields.guestCount.insertAdjacentHTML('afterbegin','<option value="" disabled selected>Choose guest count</option>');
+    fields.guestCount.value='';
+  }
+  const bookingLinks = main.querySelectorAll('a.button[href="#dates"]');
+  const catalogLinks = document.querySelectorAll('a[href="/stays"]');
+  const warningLink = document.createElement('a');
+  warningLink.hidden=true;
+  warningLink.className='text-button';
+  instructions.after(warningLink);
+  function syncComparison() {
+    const guests = fields.guestCount.value || String(initialGuests);
+    const selected = unavailable ?? {arrival,departure};
+    const query = new URLSearchParams();
+    if (selected.arrival) query.set('arrival',selected.arrival);
+    if (selected.departure) query.set('departure',selected.departure);
+    if (guests!=='1') query.set('guests',guests);
+    const suffix = query.size ? '?'+query : '';
+    const back = '/stays'+(selected.departure ? suffix : '');
+    for (const link of main.querySelectorAll('.related-layouts a')) link.href=link.pathname+suffix;
+    for (const link of catalogLinks) link.href=back;
+    warningLink.hidden=!unavailable;
+    warningLink.href=back;
+    if (unavailable) {
+      instructions.textContent='This layout is unavailable for your dates. Choose new dates or compare other layouts.';
+      warningLink.textContent='See options for '+dateLabel.format(new Date(unavailable.arrival))+' – '+dateLabel.format(new Date(unavailable.departure));
+    }
+    for (const link of bookingLinks) link.hash=departure ? 'reserve' : 'dates';
+    const warning = [
+      unavailable && `${dateLabel.format(new Date(unavailable.arrival))} – ${dateLabel.format(new Date(unavailable.departure))} is unavailable for this layout.`,
+      tooMany && `This layout fits ${guestLabel(room.capacity)}. Choose a smaller group or another layout for ${guestLabel(initialGuests)}.`
+    ].filter(Boolean).join(' ');
+    reservation.querySelector('.edit-stay-dates').hidden=!departure;
+    comparison.hidden=!warning;
+    comparison.innerHTML=warning ? esc(warning)+' <a href="'+esc(back)+'">See other layouts</a>' : '';
+    submit.disabled=!ready || !departure || tooMany;
+  }
+  fields.guestCount.addEventListener('change',()=>{ tooMany=false; syncComparison(); });
   if (Number.isInteger(initialGuests) && initialGuests>=1 && initialGuests<=(room.capacity ?? maximumGuests)) fields.guestCount.value=String(initialGuests);
   let ready = false;
   const booked = value => blocked.some(range=>range.arrival <= value && value < range.departure);
@@ -986,7 +1056,7 @@ async function wireAvailability(room) {
     const length = nights(departure);
     document.getElementById('stay-length').textContent = departure ? nightLabel(length) : '';
     document.getElementById('date-quote').innerHTML = departure ? stayQuote(room,arrival,departure) : '';
-    submit.disabled = !ready || !departure;
+    syncComparison();
   }
   async function refresh() {
     ready = false;
@@ -998,6 +1068,9 @@ async function wireAvailability(room) {
       const availability = await api('availability?room='+encodeURIComponent(room.id));
       start = availability.today;
       blocked = availability.blocked;
+      if (validDate(arrival) && validDate(departure) && arrival>=start && departure>arrival && (!freeArrival(arrival) || !freeDeparture(departure))) {
+        unavailable={arrival,departure};
+      }
       if (!freeArrival(arrival)) arrival = '';
       if (!arrival || !freeDeparture(departure)) departure = '';
       activeDate = departure ? null : arrival ? 'departure' : 'arrival';
@@ -1014,7 +1087,7 @@ async function wireAvailability(room) {
   prev.onclick = ()=>{ month = shiftMonth(month,-1); render(); };
   next.onclick = ()=>{ month = shiftMonth(month,1); render(); };
   clear.onclick = ()=>{
-    arrival = ''; departure = ''; activeDate = 'arrival';
+    unavailable=null; arrival = ''; departure = ''; activeDate = 'arrival';
     showStage(1);
     render();
     calendarControls.querySelector('[data-date-part="arrival"]').focus({preventScroll:true});
@@ -1036,6 +1109,7 @@ async function wireAvailability(room) {
     const button = event.target.closest('[data-date]');
     if (!ready || !button || button.disabled) return;
     const {date} = button.dataset;
+    unavailable=null;
     if (activeDate==='departure') {
       if (!freeDeparture(date)) return;
       departure = date;
@@ -1052,7 +1126,7 @@ async function wireAvailability(room) {
   });
   reservation.addEventListener('submit',async event=>{
     event.preventDefault();
-    if (!ready || !departure) return;
+    if (!ready || !departure || tooMany) return;
     if (!user) {
       const dates = new URLSearchParams({arrival,departure,guests:fields.guestCount.value});
       location.href = '/account?next='+encodeURIComponent(path+'?'+dates+'#reserve');
@@ -1338,6 +1412,7 @@ function stayCard(b) {
   const money = [
     b.quoted_kobo && [b.priced_through===b.departure ? 'Stay total' : 'Priced so far', naira(b.quoted_kobo)],
     Number.isFinite(b.net_kobo) && b.net_kobo>0 && ['Paid', naira(b.net_kobo)],
+    b.quoted_kobo && b.net_kobo>b.quoted_kobo && ['Credit for review',naira(b.net_kobo-b.quoted_kobo)],
     b.feeStatus ? ['Caution deposit', naira(b.amount_kobo)+' · '+feeLabels[b.feeStatus]]
       : cautionDue(b) && ['Refundable caution deposit', naira(cautionDue(b))]
   ].filter(Boolean);
@@ -1383,10 +1458,12 @@ function wirePayButtons() {
     }
   });
 }
+const reviewPayment = b => b.status==='cancelled' && !b.no_show_at && b.paid_kobo>0;
 function pastStays(list) {
   return `<ul class="list past-list">${list.map(b=>`<li><a href="/apartment/${esc(b.room)}"><strong>${esc(b.roomName ?? roomName(b.room))}</strong></a>
     <span>${stayRange(b)}</span><span class="booking-status" data-status="${esc(b.status)}">${esc(statusLabel(b))}</span>
     <small>Booking <b class="booking-number">${esc(bookingReference(b))}</b></small>
+    ${reviewPayment(b) ? '<small>Payment received. Contact reception about alternative dates or a refund.</small>' : ''}
     ${b.feeStatus ? `<small>Caution fee ${esc(naira(b.amount_kobo))} · ${esc(feeLabels[b.feeStatus])}${b.feeReason?' · '+esc(b.feeReason):''}</small>` : ''}</li>`).join('')}</ul>`;
 }
 let paymentConfirmed = false;
@@ -1441,11 +1518,13 @@ async function account(view=viewFromPath(), feedback='') {
     try {
       const result = await api('pay-check',{checkout});
       if (result.confirmed) { paymentConfirmed = true; return account(); }   // reload with the confirmed booking
-      paymentBanner = result.paid
+      paymentBanner = result.needsReview
+        ? '<div class="banner" role="alert"><div><strong>Payment received, dates not reserved</strong><p>Reception needs to review your payment. Please contact us about alternative dates or a refund. Do not pay again.</p></div></div>'
+        : result.paid
         ? '<div class="banner" role="status">'+icon.check+'<div><strong>Payment received</strong><p>Thank you. We’ve recorded your payment and will confirm your booking shortly.</p></div></div>'
-        : '<div class="banner" role="status">'+icon.check+'<div><strong>We’re waiting for your payment to arrive</strong><p>Bank transfers can take a few minutes. Your booking confirms automatically once the money arrives, so you can close this page.</p></div></div>';
+        : '<div class="banner" role="status">'+icon.check+'<div><strong>We’re waiting for your payment to arrive</strong><p>Bank transfers can take a few minutes. Check My stays for confirmation before travelling.</p></div></div>';
     } catch (error) {
-      paymentBanner = `<div class="banner" role="status"><div><strong>We couldn’t check your payment yet</strong><p>${esc(error.message)} If you paid, your booking will confirm automatically.</p></div></div>`;
+      paymentBanner = `<div class="banner" role="status"><div><strong>We couldn’t check your payment yet</strong><p>${esc(error.message)} If you paid, check with reception before paying again.</p></div></div>`;
     }
   }
   const joined = params.has('joined');
@@ -1686,8 +1765,13 @@ async function services(preferRoom='', feedback='') {
   const extendForm = document.getElementById('extend');
   const showQuote = () => {
     const quote = room && extensionPrice(room, stay.arrival, stay.departure, extendForm.departure.value);
-    extendForm.querySelector('.extend-quote').textContent = quote ? `${plural(nightsBetween(stay.departure, extendForm.departure.value),'extra night')} · ${naira(quote.totalKobo)}${
-      quote.discountPercent ? ` (your whole stay now gets ${quote.discountPercent}% off for staying longer)` : ''}` : '';
+    const submit=extendForm.querySelector('button');
+    submit.disabled = !quote;
+    submit.textContent=quote?.totalKobo>0 ? 'Continue to payment' : 'Confirm new checkout';
+    const amount=quote?.totalKobo ?? 0;
+    const price=amount<0 ? `Stay total drops by ${naira(-amount)}` : amount===0 ? 'No extra charge' : naira(amount);
+    extendForm.querySelector('.extend-quote').textContent = quote ? `${plural(nightsBetween(stay.departure, extendForm.departure.value),'extra night')} · ${price}${
+      quote.discountPercent ? ` (${quote.discountPercent}% off the full stay)` : ''}` : 'Contact reception for an extension quote.';
   };
   if (extendForm) {
     extendForm.departure.addEventListener('input', showQuote);
@@ -1696,7 +1780,8 @@ async function services(preferRoom='', feedback='') {
   document.getElementById('retry-extension')?.addEventListener('click',()=>services(preferRoom));
   wire('extend', async (values, status) => {
     const result = await api('extend',{...values,id:stay.id,room:stay.room});
-    if (result.due < 10000) return services(preferRoom,'Checkout updated.');
+    if (result.credit) return services(preferRoom,`Checkout updated. Reception will review your ${naira(result.credit)} credit.`);
+    if (result.due < 10000) return services(preferRoom,result.due ? 'Checkout updated. Contact reception about the remaining balance.' : 'Checkout updated.');
     status.textContent = 'Opening secure payment…';
     try { location.href = (await api('pay',{booking:stay.id})).url; }
     catch (error) { await services(preferRoom); toast(error.message, true); }
@@ -1876,7 +1961,7 @@ const dayMonth = new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',ti
 const keepTogether = text => text.replaceAll(' ','\u00a0');   // a date never splits across lines; the range may break at the dash
 const stayRange = b => `${keepTogether(shortDate.format(new Date(b.arrival)))} – ${keepTogether(shortDate.format(new Date(b.departure)))}`;
 const plural = (count, one, many=one+'s') => `${count} ${count===1?one:many}`;
-const ownedRooms = partnerRooms => [...rooms.filter(room=>!room.partner),...partnerRooms];
+
 
 async function loadOwnerBookings() {
   const data = await api('dashboard');
@@ -2046,31 +2131,135 @@ const filterTabs = (tabs, counts) => `<div class="segmented" role="group" aria-l
   `<button type="button" data-filter="${key}" aria-pressed="false">${label}<span class="count">${counts[key] ?? 0}</span></button>`).join('')}</div>`;
 const searchBox = (placeholder, value='') => `<label class="search">${icon.search}<span class="visually-hidden">Search</span><input type="search" data-search-input placeholder="${placeholder}" value="${esc(value)}"></label>`;
 
-function occupancyChart(all, roomList, days=14) {
-  const dates = Array.from({length:days},(_,i)=>addDays(today,i));
-  const end = addDays(today,days);
-  const live = all.filter(b=>['pending','confirmed','checked_in','blocked'].includes(b.status) && b.departure>today && b.arrival<end);
-  const weekday = new Intl.DateTimeFormat('en-GB',{weekday:'narrow',timeZone:'UTC'});
-  const cellClass = d => { const dow = new Date(d).getUTCDay(); return `tape-cell${dow===0||dow===6?' weekend':''}${d===today?' today':''}`; };
-  const dayCells = dates.map((d,i)=>`<span class="${cellClass(d)}" style="grid-column:${2+2*i}/span 2"></span>`).join('');
-  const rowsHtml = roomList.map(room=>{
-    const bars = live.filter(b=>b.room===room.id).map(b=>{
-      const a = nightsBetween(today,b.arrival), d = nightsBetween(today,b.departure);
-      const from = a<0 ? 2 : 3+2*a, to = d>=days ? 2+2*days : 3+2*d;
-      const label = b.status==='blocked' ? 'Repair' : (b.guest_name ?? b.email ?? '').split(/[\s@]/)[0];
-      const title = `${b.status==='blocked' ? 'Repair block' : (b.guest_name ?? b.email)} · ${stayRange(b)} · ${bookingLabels[b.status]}`;
-      const href = b.status==='blocked' ? '/owner/rooms' : '/owner/bookings?view=all&q='+encodeURIComponent(bookingReference(b).toLowerCase());
-      return `<a class="tape-bar${a<0?' cut':''}" data-status="${esc(b.status)}" style="grid-column:${from}/${to}" href="${href}" title="${esc(title)}"><span>${esc(label)}</span></a>`;
-    }).join('');
-    return `<div class="tape-row"><span class="tape-room" title="${esc(room.name)}"><span>${esc(room.name)}</span></span>${dayCells}${bars}</div>`;
-  }).join('');
-  return `<div class="tape-scroll" tabindex="0" role="region" aria-label="Occupancy for the next ${days} days"><div class="tape" style="--cols:repeat(${days*2},minmax(0,1fr))">
-    <div class="tape-row tape-dates" aria-hidden="true"><span class="tape-room"></span>${dates.map((d,i)=>{
-      const date = new Date(d);
-      return `<span class="${cellClass(d)}" style="grid-column:${2+2*i}/span 2"><small>${weekday.format(date)}</small>${date.getUTCDate()}</span>`;
-    }).join('')}</div>${rowsHtml}</div></div>`;
+const unitStates = {free:'Free', occupied:'Booked', held:'Held', blocked:'Blocked', conflict:'Overlap'};
+const calendarSources = {website:'Website',desk:'Front desk',marketplace:'Make It Sell',sheet:'Booking sheet',repair:'Maintenance'};
+const sourceCodes = {website:'Web',desk:'Desk',marketplace:'MIS',sheet:'Sheet',repair:'Fix'};
+const calendarPanel = () => `<section class="panel unit-calendar" id="availability-calendar" aria-label="Live occupancy">
+  ${panelHead('Live occupancy','<div class="unit-update"><span role="status">Loading…</span><button type="button" class="text-button" data-refresh>Refresh</button></div>')}
+  <div class="unit-toolbar">
+    <div class="unit-dates">
+      <button type="button" class="icon-button" data-step="-14" aria-label="Previous fortnight">${chevron('left')}</button>
+      <input type="date" min="${today}" max="${addDays(today,730)}" value="${today}" aria-label="Calendar start">
+      <button type="button" class="icon-button" data-step="14" aria-label="Next fortnight">${chevron('right')}</button>
+      <button type="button" class="text-button" data-today>Today</button>
+    </div>
+    <div class="unit-legend">${Object.entries(unitStates).map(([state,label])=>`<span data-unit-state="${state}">${label}</span>`).join('')}</div>
+  </div>
+  <div class="unit-scroll" tabindex="0" role="region" aria-label="Physical units by night"></div>
+  <div class="unit-detail" aria-live="polite"></div>
+  <p class="panel-note">A connecting Max takes both the two-bedroom and studio. Free counts cover MA Luxury only. MIS means Make It Sell. Check room readiness before check-in.</p>
+</section>`;
+
+const calendarDay = new Intl.DateTimeFormat('en-GB',{weekday:'short',timeZone:'UTC'});
+function calendarGrid({units,days,today}) {
+  const header = days.map(({day})=>`<th scope="col" ${day===today?'aria-current="date"':''}>
+    <small>${calendarDay.format(new Date(day))}</small>${day.slice(-2)}
+    <span class="visually-hidden">${dayMonth.format(new Date(day)).slice(2)}</span></th>`).join('');
+  const rows=units.map((unit,i)=>`<tr><th scope="row">${esc(unit.name)}${unit.partner?'<small>Partner</small>':''}</th>
+    ${days.map(({day,cells},j)=>{
+      const {state,events}=cells[i], event=events[0];
+      const label = [unit.name, dateLabel.format(new Date(day)),unitStates[state],...events.map(e=>calendarSources[e.source])].join(' · ');
+      const code = state==='conflict' ? '!' : event ? sourceCodes[event.source] : state==='free' ? '·' : '–';
+      return `<td><button type="button" data-unit-state="${state}" data-row="${i}" data-col="${j}" aria-label="${esc(label)}" title="${esc(label)}">${code}</button></td>`;
+    }).join('')}</tr>`).join('');
+  return `<table><thead><tr><th scope="col">${esc(dayMonth.format(new Date(days[0].day)))} – ${esc(dayMonth.format(new Date(days.at(-1).day)))}</th>${header}</tr></thead>
+    <tbody>${rows}</tbody><tfoot><tr><th scope="row">Free units</th>${days.map(({counts})=>`<td>${counts.free}</td>`).join('')}</tr></tfoot></table>`;
 }
-const tapeLegend = `<div class="legend"><span data-status="confirmed">Confirmed</span><span data-status="pending">Awaiting payment</span><span data-status="blocked">Repair</span></div>`;
+function calendarDetail(unit,night,cell) {
+  const title=`<strong>${esc(unit.name)} · ${esc(shortDate.format(new Date(night.day)))}</strong>`;
+  if (cell.state==='free') {
+    const query=new URLSearchParams({room:unit.room,arrival:night.day,departure:addDays(night.day,1)});
+    return title+`<span>Free for this night</span><a href="${deskPath('new-booking')}?${esc(query)}">New booking →</a>`;
+  }
+  if (!cell.events.length) return title+'<span>Unpublished partner listing</span>';
+  return title+(cell.state==='conflict' ? '<strong>Check overlapping reservations</strong>' : '')+cell.events.map(event=>{
+    const details = [calendarSources[event.source], event.layout, event.extension?'Extension hold':
+      event.status==='checked_in'?'Checked in':event.source==='sheet'?'Reserved':unitStates[cell.state==='conflict'? 'occupied':cell.state],
+      stayRange(event),event.until && 'Held until '+holdLabel(event.until)].filter(Boolean);
+    const link=event.number && user.role==='owner' ? ` <a href="/owner/bookings?view=all&amp;q=${encodeURIComponent(event.number)}">${esc(event.number)} →</a>` : '';
+    return `<span>${esc(details.join(' · '))}${link}</span>`;
+  }).join('');
+}
+
+// Only the live panel refreshes. Leave desk forms, filters and scroll position alone.
+let stopCalendar;
+function wireCalendar() {
+  stopCalendar?.();
+  const panel=document.getElementById('availability-calendar');
+  const picker=panel.querySelector('input'), grid=panel.querySelector('.unit-scroll');
+  const detail=panel.querySelector('.unit-detail'), status=panel.querySelector('[role=status]');
+  const tonight=document.querySelector('[data-occupied-tonight]');
+  let current, selected, sequence=0, timer;
+  const describe = () => {
+    grid.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed','false');
+    const i=current.units.findIndex(unit=>unit.id===selected?.unit);
+    const j=current.days.findIndex(night=>night.day===selected?.day);
+    if (i<0 || j<0) {
+      detail.textContent='Select a night to view its booking channel or start a reservation.';
+      return;
+    }
+    grid.querySelector(`[data-row="${i}"][data-col="${j}"]`).setAttribute('aria-pressed','true');
+    detail.innerHTML=calendarDetail(current.units[i],current.days[j],current.days[j].cells[i]);
+  };
+  grid.onclick=event=>{
+    const button=event.target.closest('button[data-row]');
+    if (!button || !current) return;
+    selected={unit:current.units[button.dataset.row].id,day:current.days[button.dataset.col].day};
+    describe();
+  };
+  async function refresh(from=picker.value) {
+    if (!panel.isConnected) return stop();
+    clearTimeout(timer);
+    const request=++sequence;
+    if (!validDate(from) || from<picker.min || from>picker.max) from=picker.min;
+    const changing=current?.days[0].day!==from;
+    if (changing) {
+      picker.value=from;
+      grid.textContent=''; detail.textContent=''; current=null; selected=null;
+      status.textContent='Loading…';
+    }
+    try {
+      const next=await api('live-calendar'+(from===picker.min?'':'?from='+from));
+      if (request!==sequence || !panel.isConnected) return;
+      picker.min=next.today; picker.max=addDays(next.today,730); picker.value=next.days[0].day;
+      panel.querySelector('[data-step="-14"]').disabled=picker.value<=picker.min;
+      panel.querySelector('[data-step="14"]').disabled=picker.value>=picker.max;
+      const count=next.units.filter(u=>!u.partner).length;
+      if (tonight) {
+        tonight.textContent=`${next.tonight.occupied} of ${count}`;
+        tonight.nextElementSibling.textContent=plural(next.bookingsTonight,'booking')+' · '+plural(next.tonight.free,'free unit');
+      }
+      if (JSON.stringify(current)!==JSON.stringify(next)) {
+        const focused=grid.contains(document.activeElement) && document.activeElement.dataset;
+        current=next;
+        grid.innerHTML=calendarGrid(current);
+        if (changing) grid.scrollLeft=0;
+        describe();
+        if (focused?.row) grid.querySelector(`[data-row="${focused.row}"][data-col="${focused.col}"]`)?.focus({preventScroll:true});
+      }
+      status.textContent='Updated '+new Date().toLocaleTimeString('en-GB',{timeZone:'Africa/Lagos'})+' WAT';
+    } catch {
+      if (request!==sequence) return;
+      status.textContent='Update failed. Check your connection and refresh.';
+      current=null; grid.textContent=''; detail.textContent='';
+      if (tonight) { tonight.textContent='—'; tonight.nextElementSibling.textContent='Update failed'; }
+    } finally {
+      if (request===sequence && !document.hidden) timer=setTimeout(()=>refresh(),30000);
+    }
+  }
+  const visibility=()=>{ if (document.hidden) clearTimeout(timer); else refresh(); };
+  function stop() { ++sequence; clearTimeout(timer); document.removeEventListener('visibilitychange',visibility); }
+  stopCalendar=stop;
+  document.addEventListener('visibilitychange',visibility);
+  picker.onchange=()=>refresh();
+  panel.querySelector('[data-refresh]').onclick=()=>refresh();
+  panel.querySelector('[data-today]').onclick=()=>refresh(picker.min);
+  for (const button of panel.querySelectorAll('[data-step]')) button.onclick=()=>{
+    const day=addDays(validDate(picker.value)?picker.value:picker.min, Number(button.dataset.step));
+    refresh(day<picker.min ? picker.min : day>picker.max ? picker.max : day);
+  };
+  refresh();
+}
 
 // Only for moves saved on 16 Dec 2026, when managers' answers still waited for the owner. Nothing new is added here.
 function movedPanel(moves) {
@@ -2101,9 +2290,7 @@ function wireMoved(refresh) {
 }
 async function owner(feedback='') {
   const [data, cleaning, fees] = await Promise.all([loadOwnerBookings(), api('cleaning').catch(()=>null), api('caution-fees').catch(()=>null)]);
-  const roomList = ownedRooms(data.partnerRooms);
   const live = data.stays.filter(b=>isConfirmedStay(b) || b.status==='checked_out');
-  const tonight = data.stays.filter(b=>isConfirmedStay(b) && b.arrival<=today && b.departure>today);
   const pending = data.stays.filter(b=>b.status==='pending');
   const toCheckIn = data.stays.filter(b=>b.status==='confirmed' && b.arrival<=today && b.departure>today);
   const toCheckOut = data.stays.filter(b=>b.status==='checked_in' && b.departure<=today);
@@ -2111,7 +2298,11 @@ async function owner(feedback='') {
   const feeDecisions = fees?.fees.filter(f=>(f.feeStatus==='held' && ['checked_out','cancelled'].includes(f.status)) || f.feeStatus==='refund_due') ?? [];
   const openReports = data.reports.filter(r=>r.status==='Open');
   const blocked = data.stays.filter(b=>b.blocked && ['pending','confirmed','checked_in'].includes(b.status));
+  const credits = live.filter(b=>b.quoted_kobo && b.paid_kobo>b.quoted_kobo);
+  const paymentReviews = data.stays.filter(reviewPayment);
   const attention = [
+    ...credits.map(b=>[1,`Review credit · ${bookingReference(b)} · ${naira(b.paid_kobo-b.quoted_kobo)}`,financeLink({customer:b.account,booking:b.id})]),
+    ...paymentReviews.map(b=>[1,`Review payment · ${bookingReference(b)} · ${naira(b.paid_kobo)} on a cancelled stay`,financeLink({customer:b.account,booking:b.id})]),
     [data.moves.length, plural(data.moves.length,'moved booking')+' to answer', '#moved'],
     [pending.length, plural(pending.length,'booking')+' awaiting payment', '/owner/bookings?view=pending'],
     [toCheckIn.length, plural(toCheckIn.length,'guest')+' to check in', '#moves'],
@@ -2126,7 +2317,7 @@ async function owner(feedback='') {
   ].filter(([count])=>count>0);
   main.innerHTML = ownerShell('Today',`
     ${statStrip([
-      ['Occupied tonight',`${tonight.length} of ${roomList.length}`],
+      ['Booked units tonight','—','MA Luxury'],
       ['Arrivals today',live.filter(b=>b.arrival===today).length],
       ['Departures today',live.filter(b=>b.departure===today).length],
       ['Awaiting payment',pending.length]
@@ -2141,9 +2332,11 @@ async function owner(feedback='') {
         <div id="operations-lists"></div>
       </section>
     </div>
-    <section class="panel">${panelHead('Next 14 days',tapeLegend)}${occupancyChart(data.all,roomList)}</section>`,
+    ${calendarPanel()}`,
     {detail:esc(fullDateLabel.format(new Date(today))),actions:newBookingButton()});
   wireLogout();
+  main.querySelector('.stats dd').setAttribute('data-occupied-tonight','');
+  wireCalendar();
   const day = document.getElementById('operations-date');
   const lists = document.getElementById('operations-lists');
   const renderMoves = () => {
@@ -2922,10 +3115,12 @@ async function staffRooms(feedback='') {
   const data = await api('room-status');
   today = data.today;
   main.innerHTML = deskShell('Rooms',`${roomBoard(data)}
+    ${calendarPanel()}
     ${repairForm(data.partnerRooms)}
     ${repairList(data.blocks)}`,{detail:esc(fullDateLabel.format(new Date(today)))});
   wireLogout();
   wireBookingActions(main.querySelector('.app-main'),staffRooms);
+  wireCalendar();
   wireRoomBoard(staffRooms);
   wireRepairForm(staffRooms);
   toast(feedback);
@@ -3343,6 +3538,7 @@ async function ownerRooms(feedback='') {
   today = board.today;
   main.innerHTML = ownerShell('Rooms',`
     ${roomBoard(board)}
+    ${calendarPanel()}
     <div class="split">
       ${repairForm(data.partnerRooms)}
       <section class="panel" id="owner-qr">${panelHead('Room services QR code')}
@@ -3354,6 +3550,7 @@ async function ownerRooms(feedback='') {
     ${repairList(data.blocks)}`);
   wireLogout();
   wireBookingActions(main.querySelector('.app-main'),ownerRooms);
+  wireCalendar();
   wireRoomBoard(ownerRooms);
   wireRepairForm(ownerRooms);
   document.getElementById('print').onclick = ()=>window.print();

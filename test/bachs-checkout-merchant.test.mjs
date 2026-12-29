@@ -59,7 +59,8 @@ test('each merchant can confirm or expire only its own checkout', async t=>{
   assert.equal(checkout('old').status,'open');
 });
 
-test('a new booking charges and records its refundable caution deposit once', async t=>{
+for (const collision of ['none','sheet','marketplace','held','expired','released','direct']) {
+test('late payment records one deposit and respects shared inventory · '+collision, async t=>{
   const db = new DatabaseSync(':memory:');
   t.after(()=>db.close());
   for (const [file, check] of migrations) {
@@ -126,10 +127,20 @@ test('a new booking charges and records its refundable caution deposit once', as
   assert.equal(db.prepare('SELECT status FROM bookings WHERE id=?').get(booking.id).status,'pending');
   paidAmount = checkoutTotal;
   db.prepare("UPDATE bookings SET status='cancelled',expired_at=? WHERE id=?").run(new Date().toISOString(),booking.id);
+  const blocked = ['sheet','marketplace','held','direct'].includes(collision);
+  if (collision==='sheet') db.prepare("INSERT INTO imported_booking_holds VALUES ('hold','countryside-max',?,?,'Fixture','fixture')").run(date(3),date(5));
+  else if (collision==='direct') db.prepare("INSERT INTO bookings(id,account,room,arrival,departure,status) VALUES ('direct','guest','countryside-max',?,?,'confirmed')").run(date(3),date(5));
+  else if (collision!=='none') db.prepare("INSERT INTO marketplace_calendar VALUES ('test','countryside-max',?,?,?,?)")
+    .run(date(3),date(5),date(collision==='expired'?-1:1),collision==='released'?'released':collision==='marketplace'?'confirmed':'held');
   for (let attempt=0; attempt<2; attempt++) {
     const confirmation = await post('/api/pay-check',{checkout:'chk_deposit'});
     assert.equal(confirmation.status,200);
-    assert.equal((await confirmation.json()).confirmed,true);
+    const result=await confirmation.json();
+    assert.equal(result.confirmed,!blocked);
+    assert.equal(result.needsReview,blocked);
+    // A replay after the other stay goes away must not reassign the guest.
+    db.exec("DELETE FROM imported_booking_holds; DELETE FROM marketplace_calendar; DELETE FROM bookings WHERE id='direct'");
+    assert.equal(db.prepare("SELECT status FROM bookings WHERE id=?").get(booking.id).status,blocked?'cancelled':'confirmed');
   }
   const [{id,amount_kobo}] = db.prepare('SELECT id,amount_kobo FROM stay_transactions WHERE booking=?').all(booking.id);
   assert.equal(amount_kobo,price.total_kobo);
@@ -137,3 +148,4 @@ test('a new booking charges and records its refundable caution deposit once', as
   assert.deepEqual({...deposit},{amount_kobo:5_000_000,status:'held',payment:id});
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stay_transactions').get().count,1);
 });
+}

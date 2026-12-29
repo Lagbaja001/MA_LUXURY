@@ -452,3 +452,84 @@ test('security sees today’s and tomorrow’s guests, where they stay, and thei
   assert.equal((await security('booking-id',{booking:request.id})).code,403);   // only the owner removes IDs
   assert.ok((await owner('log-book')).entries.some(e=>e.details.startsWith('Checked the guest’s ID number') && e.email==='gate@example.test'));
 });
+
+test('live calendar counts physical units and releases nights on checkout across channels', async()=>{
+  const start=day(400), end=day(402);
+  const path='live-calendar?from='+start;
+  assert.equal((await visitor(path)).code,401);
+  for (const account of [guest,cleaner]) assert.equal((await account(path)).code,403);
+  assert.equal((await owner('live-calendar?from=invalid')).code,400);
+  db.prepare("INSERT INTO marketplace_calendar VALUES ('live-max','streamwood-max',?,?,NULL,'confirmed')").run(start,end);
+  db.prepare("INSERT INTO marketplace_calendar VALUES ('live-held','westmont-studio',?,?,?,'held')").run(start,end,day(2));
+  db.prepare("INSERT INTO marketplace_calendar VALUES ('live-expired','westmont',?,?,?,'held')").run(start,end,day(-1));
+  db.prepare("INSERT INTO imported_booking_holds VALUES ('live-hold','derry',?,?,'Example',?)").run(start,end,today);
+  const onlineGuest=db.prepare("SELECT id FROM accounts WHERE email='guest@example.test'").get().id;
+  const add=db.prepare('INSERT INTO bookings (id,account,room,arrival,departure,status) VALUES (?,?,?,?,?,?)');
+  add.run('live-block',onlineGuest,'plydon-hills',start,end,'blocked');
+  add.run('live-online',onlineGuest,'countryside-max',start,end,'confirmed');
+  add.run('live-desk',onlineGuest,'derry-studio',start,end,'confirmed');
+  db.prepare("INSERT INTO walk_in_bookings(booking,guest_name,phone,recorded_by,created) VALUES ('live-desk','Example','123',?,?)").run(onlineGuest,today);
+  const view=await manager(path);
+  assert.equal(view.code,200);
+  assert.equal(view.days.length,14);
+  assert.equal(view.units.filter(u=>!u.partner).length,8);
+  assert.ok(!view.units.some(u=>u.room==='test-apartment'));
+  const cell=(id,night=0)=>view.days[night].cells[view.units.findIndex(u=>u.room===id)];
+  for (const [room,source] of Object.entries({streamwood:'marketplace','streamwood-studio':'marketplace',derry:'sheet',
+    'derry-studio':'desk','countryside-max':'website','plydon-hills':'repair'})) assert.equal(cell(room).events[0].source,source);
+  assert.equal(cell('westmont').state,'free');
+  assert.equal(cell('westmont-studio').state,'held');
+  assert.deepEqual(view.days[0].counts,{free:1,occupied:5,held:1,blocked:1,conflict:0});
+  assert.equal(view.days[0].bookings,4);
+  assert.equal(view.days[2].counts.free,8);
+  db.exec("UPDATE marketplace_calendar SET state='released' WHERE id='live-max'");
+  assert.equal((await owner(path)).days[0].counts.free,3);
+});
+
+test('a held extension applies the full-stay discount and reverts the date and amount on expiry', async()=>{
+  const account=db.prepare("SELECT id FROM accounts WHERE email='guest@example.test'").get().id;
+  const room=await apartment('streamwood-studio');
+  const id='held-extension';
+  const original=quoteBooking(room,today,day(7)).totalKobo;
+  const extended=quoteBooking(room,today,day(8)).totalKobo;
+  db.prepare("INSERT INTO bookings(id,account,room,arrival,departure,status) VALUES (?,?,?,?,?,'checked_in')")
+    .run(id,account,room.id,today,day(7));
+  db.prepare('INSERT INTO booking_prices(booking,total_kobo,priced_through) VALUES (?,?,?)').run(id,original,day(7));
+  db.prepare("INSERT INTO stay_transactions(id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created) VALUES ('ext-pay',?,'payment',?,?,'ext-pay',?,?)")
+    .run(id,original,today,account,today);
+  const extension=await guest('extend',{id,room:room.id,departure:day(8)});
+  assert.equal(extension.code,200,extension.error);
+  assert.equal(extension.due,extended-original);
+  const calendar=await owner('live-calendar');
+  const index=calendar.units.findIndex(u=>u.room===room.id);
+  assert.equal(calendar.days[7].cells[index].state,'held');
+  assert.equal(calendar.days[7].cells[index].events[0].extension,true);
+  assert.equal((await guest('extend',{id,room:room.id,departure:day(9)})).code,409);
+  db.prepare('UPDATE stay_extensions SET hold_until=? WHERE booking=?').run(day(-1),id);
+  await owner('live-calendar');
+  const saved=db.prepare('SELECT total_kobo,departure,priced_through FROM booking_prices JOIN bookings ON id=booking WHERE id=?').get(id);
+  assert.deepEqual({...saved},{total_kobo:original,departure:day(7),priced_through:day(7)});
+});
+
+test('a cheaper 32nd night leaves a credit without charging or issuing an automatic refund', async t=>{
+  // A December stay with a cheaper January extension crosses the 10% threshold.
+  const year=Number(today.slice(0,4))+4;
+  const starts=year+'-12-16', checkout=(year+1)+'-01-16', later=(year+1)+'-01-17';
+  const account=db.prepare("SELECT id FROM accounts WHERE email='guest@example.test'").get().id;
+  const room=await apartment('derry-max');
+  const before=quoteBooking(room,starts,checkout).totalKobo, after=quoteBooking(room,starts,later).totalKobo;
+  assert.ok(after<before);
+  const id='winter-credit';
+  db.prepare("INSERT INTO bookings(id,account,room,arrival,departure,status) VALUES (?,?,?,?,?,'checked_in')").run(id,account,room.id,starts,checkout);
+  db.prepare('INSERT INTO booking_prices(booking,total_kobo,priced_through) VALUES (?,?,?)').run(id,before,checkout);
+  db.prepare("INSERT INTO stay_transactions(id,booking,kind,amount_kobo,paid_on,reference,recorded_by,created) VALUES ('winter-pay',?,'payment',?,?,'winter-pay',?,?)")
+    .run(id,before,starts,account,starts);
+  db.prepare('UPDATE sessions SET expires=? WHERE account=?').run(Date.parse(later),account);
+  t.mock.timers.enable({apis:['Date'],now:Date.parse(starts+'T13:00Z')});
+  const extension=await guest('extend',{id,room:room.id,departure:later});
+  assert.equal(extension.code,200,extension.error);
+  assert.equal(extension.credit,before-after);
+  assert.equal(extension.due,0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM stay_transactions WHERE booking=?").get(id).n,1);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM stay_extensions WHERE booking=?").get(id).n,0);
+});

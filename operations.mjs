@@ -54,6 +54,45 @@ export const moneyReceived = (all, from) => all(`SELECT room,month,SUM(kobo) AS 
       WHERE ${keptMoney} AND t.paid_on>=? AND t.paid_on>COALESCE((SELECT value FROM business_settings WHERE name='income_records_to'),'')
   ) GROUP BY room,month`,from,from);
 export const recordsTo = async all => (await all("SELECT value FROM business_settings WHERE name='income_records_to'"))[0]?.value ?? null;
+// The booking calendar uses half-open nights. A Max occupies two rows but
+// is one reservation. Keep the ledger and historic occupancy report separate.
+export function physicalCalendar(rooms, reservations, from, today) {
+  const physical = rooms.filter(room=>!room.unlisted && !room.retired);
+  const resources = room=>room.partner ? [room.id] : room.resources;
+  const units = physical.filter(r=>resources(r).length===1).map(r=>({
+    id:resources(r)[0], room:r.id, name:r.name, partner:!!r.partner,
+    listed:!r.partner || r.published
+  }));
+  const layouts = new Map(physical.map(r=>[r.id,r]));
+  const byUnit = new Map(units.map(u=>[u.id,[]]));
+  for (const r of reservations) {
+    const layout=layouts.get(r.room);
+    if (!layout) continue;
+    for (const id of resources(layout)) byUnit.get(id)?.push({...r,layout:layout.name});
+  }
+  function night(day) {
+    const counts={free:0,occupied:0,held:0,blocked:0,conflict:0};
+    const booked=new Set();
+    const cells=units.map(unit=>{
+      const entries=byUnit.get(unit.id).filter(r=>r.arrival<=day && day<r.departure);
+      const events=entries.map(({extension_from,extension_until,...r})=>
+        extension_from && day>=extension_from ? {...r,status:'pending',until:extension_until,extension:true} : r);
+      const first=events[0];
+      const state=events.length>1 ? 'conflict' : !first ? (unit.listed?'free':'blocked')
+        : first.status==='pending' ? 'held' : first.status==='blocked' && first.source!=='sheet' ? 'blocked' : 'occupied';
+      if (!unit.partner) {
+        counts[state]++;
+        if (state==='occupied') booked.add(first.room);
+      }
+      return {state,events};
+    });
+    return {day,counts,cells,bookings:booked.size};
+  }
+  const days=Array.from({length:14},(_,i)=>night(shiftDate(from,i)));
+  const tonight=from===today ? days[0] : night(today);
+  return {today,units,days,tonight:tonight.counts,bookingsTonight:tonight.bookings};
+}
+
 /** Nights used in each month. A Max apartment uses two units, its two-bedroom apartment and its studio. */
 export function occupancy(stays, rooms, from, to) {
   const unitsOf = new Map(rooms.map(room=>[room.id,room.resources]));
@@ -184,6 +223,30 @@ export async function operations(ctx) {
       stmt('INSERT INTO business_settings (name,value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',name,value)));
     await record(stmt,user,`Work time set to ${data.start} – ${data.end}`);
     return json({});
+  }
+
+  if (get && path==='/api/live-calendar') {
+    deskOnly();
+    const day=today(), from=url.searchParams.get('from') || day;
+    date(from);
+    if (from<day || from>shiftDate(day,730)) fail('Choose a date within the next two years.');
+    // Read tonight and the visible fortnight in one snapshot. The shared view
+    // already removes released and expired Make It Sell holds.
+    const [rows, partners] = await Promise.all([all(`SELECT r.room,r.arrival,r.departure,r.status,
+        CASE WHEN m.id IS NOT NULL THEN 'marketplace' WHEN h.id IS NOT NULL THEN 'sheet'
+          WHEN r.status='blocked' THEN 'repair' WHEN w.booking IS NOT NULL THEN 'desk' ELSE 'website' END AS source,
+        n.number,CASE WHEN r.status='pending' THEN COALESCE(m.expires_at,b.hold_until) END AS until,
+        e.previous_departure AS extension_from,e.hold_until AS extension_until
+      FROM calendar_reservations r
+      LEFT JOIN bookings b ON b.id=r.id
+      LEFT JOIN booking_numbers n ON n.booking=b.id
+      LEFT JOIN walk_in_bookings w ON w.booking=b.id
+      LEFT JOIN stay_extensions e ON e.booking=b.id
+      LEFT JOIN imported_booking_holds h ON h.id=r.id
+      LEFT JOIN marketplace_calendar m ON m.id=substr(r.id,length('marketplace-')+1) AND r.id LIKE 'marketplace-%'
+      WHERE r.${occupying} AND ((r.arrival<? AND r.departure>?) OR (r.arrival<=? AND r.departure>?))
+      ORDER BY r.room,r.arrival`,shiftDate(from,14),from,day,day),operationalRooms()]);
+    return json(physicalCalendar([...rooms,...partners],rows,from,day));
   }
 
   if (path==='/api/occupancy') {

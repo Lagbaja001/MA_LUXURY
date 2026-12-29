@@ -215,6 +215,11 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   for (const part of ['−₦5,000.00','(Returning guest)']) assert.ok(reasoned.html.includes(part),part);
   assert.ok(!receipt.html.includes('Discount <span'),'no reason given, none shown');
 
+  db.prepare("UPDATE caution_fees SET status='refunded' WHERE booking=?").run(booked.id);
+  const refunded = await owner('booking-invoice?booking='+booked.id);
+  assert.match(refunded.html,/Caution deposit refunded/);
+  assert.ok(!refunded.html.includes('₦650,000.00'));
+  assert.ok(refunded.html.includes('₦400,000.00'));
   // An existing booking made online, from before invoices: it gets its invoice too, and a number if it had none.
   db.prepare("INSERT INTO accounts (id,email,password,role) VALUES ('guest-1','chioma@example.test','','guest')").run();
   db.prepare("INSERT INTO bookings (id,account,room,arrival,departure,status) VALUES ('online-1','guest-1','derry',?,?,'confirmed')").run(later(30),later(32));

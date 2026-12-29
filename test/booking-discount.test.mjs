@@ -52,3 +52,10 @@ test('extending a stay prices the whole stay again, so the long-stay discount fo
   // A short stay that stays short: just the extra nights.
   assert.equal(extensionPrice(room,arrival,at(2),at(4)).totalKobo,quoteStay(room,at(2),at(4)).totalKobo);
 });
+
+test('extending through each threshold costs the same as booking all nights together',()=>{
+  for (const count of [8,16,32]) {
+    const extra=extensionPrice(room,arrival,shiftDate(arrival,count-1),shiftDate(arrival,count));
+    assert.equal(quote(count-1).totalKobo+extra.totalKobo,quote(count).totalKobo);
+  }
+});

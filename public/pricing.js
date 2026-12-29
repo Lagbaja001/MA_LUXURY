@@ -128,7 +128,7 @@ export function longStayNote(quote) {
 // discount follows the new length (6 nights extended to 10 get 5% off all 10), less what the shorter stay cost.
 export function extensionPrice(room, arrival, departure, later) {
   const before = quoteBooking(room, arrival, departure), after = quoteBooking(room, arrival, later);
-  if (before && after) return {totalKobo:Math.max(0,after.totalKobo-before.totalKobo), discountPercent:after.discountPercent, quote:after};
+  if (before && after) return {totalKobo:after.totalKobo-before.totalKobo, discountPercent:after.discountPercent, quote:after};
   const extra = quoteStay(room, departure, later);
   return extra ? {totalKobo:extra.totalKobo, discountPercent:0, quote:null} : null;
 }
