@@ -2135,6 +2135,23 @@ body:has(.ready) .site-footer { margin-top: 0; }
 }
 
 /* ── Invoice maker (/owner/invoice): the form beside a live preview of the receipt ── */
+#document-history { margin-bottom: 16px; }
+#document-history summary { cursor: pointer; font-weight: 700; color: var(--accent); }
+#document-history .invoice-hint { margin: 12px 0 16px; }
+.document-filters { grid-template-columns: minmax(0,1fr) minmax(200px,28%); }
+#document-history ul.list { margin: 16px 0 0; }
+#document-history li p span { white-space: nowrap; }
+#document-history li, .document-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#document-history li { justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
+#document-history [role=status]:empty { display: none; }
+.document-tools select { padding: 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--white); color: var(--ink); }
+#document-title { overflow-wrap: anywhere; }
+#invoice-prices { justify-self: start; }
+#document-saved { margin: 0; color: var(--accent); font-size: .9rem; }
+@media (max-width: 600px) {
+  .document-filters { grid-template-columns: minmax(0,1fr); }
+  .document-filters label { min-width: 0; }
+}
 .invoice-maker { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 640px); gap: 16px; align-items: start; }
 .invoice-maker > .panel + .panel { margin-top: 0; }
 .invoice-maker .fields { align-items: end; }

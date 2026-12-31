@@ -246,4 +246,120 @@ test('the owner makes receipts and invoices by hand, in the receipt design', asy
   // A deposit the online booking owes is used as it is.
   db.prepare("UPDATE booking_prices SET caution_kobo=3000000 WHERE booking='online-1'").run();
   assert.ok((await owner('booking-invoice?booking=online-1')).html.includes(naira(chioma+3_000_000)));
+
+  await t.test('only owners can open documents, previews leave no history',async()=>{
+    assert.equal((await visitor('document-history')).status,401);
+    assert.equal((await visitor('document?source=invoice&id='+booked.id)).status,401);
+    const email = 'desk-manager@example.test';
+    const invite = await owner('staff-invite',{email,role:'manager'});
+    const token = new URLSearchParams(new URL(invite.link).hash.slice(1)).get('token');
+    const manager = client();
+    assert.equal((await manager('staff-activate',{email,password,token})).status,200);
+    assert.equal((await manager('document-history')).status,403);
+    assert.equal((await manager('document?source=invoice&id='+booked.id)).status,403);
+    assert.equal((await manager('receipt-manual',{...filled,save:true})).status,403);
+    assert.deepEqual((await owner('document-history?source=saved')).items,[]);
+    assert.equal((await owner('document?source=receipt&id=missing')).status,404);
+    assert.equal((await owner('document?source=saved&id=missing')).status,404);
+    assert.equal((await owner('document-history?q=not-found')).items.length,0);
+    assert.equal((await owner('document-history?q='+booked.number)).items.length,2);
+    assert.equal((await owner('document-history?q='+online.number)).items[0].id,'online-1');
+    assert.equal((await owner('document-history?q=chioma&source=invoice')).items.length,1);
+  });
+
+  await t.test('invoices are versioned, with exact historical amounts and linked receipts',async()=>{
+    const original = {...filled,kind:'invoice',apartment:'westmont-max',paymentStatus:'paid',paymentDate:'2026-12-18',
+      tax:'20.50',discountNote:'Returning guest',save:true};
+    const saved = await owner('receipt-manual',original);
+    assert.equal(saved.status,200);
+    const {id,version} = saved.origin;
+    assert.equal(version,1);
+    const open = 'document?source=saved&id='+id;
+    const v1 = await owner(open);
+    assert.equal(v1.html,saved.html);
+    assert.equal(v1.receipt.html,saved.receipt.html);
+    assert.equal(v1.editor.room,'westmont-max');
+    assert.equal(v1.editor.tax,2050);
+    assert.equal(v1.editor.paymentStatus,'paid');
+    assert.equal(v1.editor.paymentDate,'2026-12-18');
+    assert.equal((await owner('document-history?q='+saved.receipt.number)).items[0].id,id);
+    const again = {...original,origin:saved.origin,number:saved.number};
+    assert.deepEqual((await owner('receipt-manual',again)).origin,saved.origin);
+    assert.equal((await owner('receipt-manual',{...again,departure:filled.arrival})).status,400);
+    const changes = {...again,date:'2026-12-10',guestName:'Kemi Eze',guestPhone:'',guestEmail:'kemi@example.test',
+      method:'card',apartment:'derry',arrival:'2026-12-11',departure:'2026-12-13',caution:'0',
+      discount:'1000',paymentStatus:'part_paid',paid:'40000',lines:[{description:'Darien',rate:'45000',nights:2}]};
+    const revised = await owner('receipt-manual',changes);
+    assert.equal(revised.number,saved.number);
+    assert.equal(revised.origin.version,2);
+    assert.equal(revised.total,8_902_050);
+    assert.equal(revised.balance,4_902_050);
+    assert.equal(revised.receipt,null);
+    assert.equal((await owner('receipt-manual',again)).status,409);
+    assert.equal((await owner(open+'&version=1')).html,saved.html);
+    assert.equal((await owner(open+'&version=1')).receipt.html,saved.receipt.html);
+    assert.equal((await owner(open+'&version=3')).status,404);
+    const latest = await owner(open);
+    assert.equal(latest.html,revised.html);
+    assert.equal(latest.editor.date,changes.date);
+    assert.equal(latest.editor.method,'card');
+    assert.equal(latest.editor.room,'derry');
+    assert.equal(latest.editor.paymentDate,'');
+    const rows = (await owner('document-history?q='+saved.number)).items;
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].version,2);
+    assert.equal(rows[0].guest,'Kemi Eze');
+    const copy = await owner('receipt-manual',{...changes,origin:revised.origin,copy:true});
+    assert.notEqual(copy.origin.id,id);
+    assert.equal(copy.origin.version,1);
+    assert.match(copy.number,/^INV-20261210-/);
+    assert.equal((await owner(open)).html,revised.html);
+    // The receipt issued with version 1 survives version 2 becoming part-paid.
+    const linked = (await owner('document-history?q='+saved.receipt.number)).items[0];
+    assert.equal(linked.source,'linked');
+    assert.deepEqual(linked.versions,[1]);
+    const linkedDoc = await owner('document?source=linked&id='+id);
+    assert.equal(linkedDoc.html,saved.receipt.html);
+    assert.equal(linkedDoc.editor.date,original.paymentDate);
+    assert.equal((await owner('document?source=linked&id='+id+'&version=2')).status,404);
+    const corrected = await owner('receipt-manual',{...filled,guestName:'Kemi',origin:linkedDoc.origin,save:true});
+    assert.equal(corrected.number,saved.receipt.number);
+    assert.ok(corrected.html.includes(saved.number));
+    assert.notEqual(corrected.origin.id,id);
+    assert.equal((await owner(open)).html,revised.html);
+    // Editing an earlier version adds a new revision without discarding the newer one.
+    const prior = await owner(open+'&version=1');
+    const restored = await owner('receipt-manual',{...original,origin:prior.origin});
+    assert.equal(restored.origin.version,3);
+    assert.equal(restored.html,saved.html);
+    assert.equal((await owner(open+'&version=2')).html,revised.html);
+    assert.equal((await owner('receipt-manual',{...original,origin:prior.origin})).status,409);
+    const versions = (await owner('document-history?q='+saved.number)).items[0].versions;
+    assert.deepEqual(versions,[3,2,1]);
+  });
+
+  await t.test('editing a payment receipt or booking invoice never changes the ledger or sends mail',async()=>{
+    const ledger = ()=>['bookings','booking_prices','stay_transactions','caution_fees'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all());
+    const before = ledger(), sent = mail.length;
+    const source = await owner('document?source=receipt&id='+payment.id);
+    assert.equal(source.html,(await owner('receipt-document?transaction='+payment.id)).html);
+    assert.equal(source.editor.method,'pos');
+    assert.equal((await owner('document-history?source=receipt&q='+source.number)).items[0].id,payment.id);
+    const first = {...filled,origin:source.origin,booking:source.booking,paid:'100000',date:'2026-12-10',save:true};
+    const saved = await owner('receipt-manual',first);
+    assert.equal(saved.number,source.number);
+    assert.equal(saved.origin.version,1);
+    assert.equal((await owner('document?source=saved&id='+saved.origin.id)).html,saved.html);
+    assert.equal((await owner('document?source=receipt&id='+payment.id)).html,source.html);
+    const booking = await owner('document?source=invoice&id='+booked.id);
+    assert.equal(booking.html,refunded.html);
+    const changed = await owner('receipt-manual',{...filled,origin:booking.origin,kind:'invoice',booking:booking.booking,save:true});
+    assert.equal(changed.number,refunded.number);
+    assert.match(changed.html,/Caution deposit refunded/);
+    const web = await owner('document?source=invoice&id=online-1');
+    const webEdit = await owner('receipt-manual',{...filled,origin:web.origin,kind:'invoice',booking:web.booking,save:true});
+    assert.doesNotMatch(webEdit.html,/6569494092/);
+    assert.deepEqual(ledger(),before);
+    assert.equal(mail.length,sent);
+  });
 });

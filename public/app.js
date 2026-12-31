@@ -3941,7 +3941,7 @@ function transactionForm(bookings,hasEmail=true) {
 }
 const paymentMethodLabels = {bank_transfer:'Bank transfer', pos:'POS', card:'Card', cash:'Cash', online:'Paid online'};
 function receiptPanel() {
-  return `<section class="panel receipt-panel">${panelHead('Guest receipts','<a class="button outline small" href="/owner/invoice">Make one by hand</a>')}
+  return `<section class="panel receipt-panel">${panelHead('Guest receipts','<a class="button outline small" href="/owner/invoice">Manage invoices &amp; receipts</a>')}
     <p class="muted">Every payment — online or recorded here — emails the guest a receipt. Send it on WhatsApp as a PDF from “Receipts to send on WhatsApp” above, or from the guest’s payments. Send yourself a sample to see the email: a two-bedroom apartment for 3 nights.</p>
     ${form('receipt-sample',`${input('Send to (separate addresses with commas)','email','text','inputmode="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" maxlength="400"')}
       <label><span>Guest name <span class="muted">(optional)</span></span><input name="name" maxlength="80" placeholder="Sample Guest"></label>`,'Send sample receipt')}
@@ -3955,7 +3955,7 @@ function customerLedger(transactions,bookings,hasEmail=true) {
     return `<li><div class="reservation-row"><strong>${payment?'Payment received':'Refund sent'}</strong><strong>${esc(naira(item.amount_kobo))}</strong></div>
       <p>${dateLabel.format(new Date(item.paid_on))} · ${esc(booking?.roomName ?? roomName(booking?.room))}${payment && paymentMethodLabels[item.method] ? ' · '+paymentMethodLabels[item.method] : ''}</p><small>${esc(item.reference)}</small>
       ${payment && hasEmail ? `<div class="receipt-row"><small>${item.receipt_sent ? `${icon.check} Receipt emailed ${dateLabel.format(new Date(item.receipt_sent))}` : 'No receipt sent yet'}</small>
-        <button type="button" class="outline small" data-receipt="${esc(item.id)}">${item.receipt_sent ? 'Send again' : 'Email receipt'}</button></div>` : ''}${payment ? whatsappRow(item) : ''}</li>`;
+        <button type="button" class="outline small" data-receipt="${esc(item.id)}">${item.receipt_sent ? 'Send again' : 'Email receipt'}</button></div>` : ''}${payment ? whatsappRow(item)+editDocumentLink('receipt',item.id) : ''}</li>`;
   }).join('')}</ul>`;
 }
 // Receipts go to guests on WhatsApp as a PDF of the emailed receipt, from MA Luxury's own WhatsApp: the first tap
@@ -4022,7 +4022,7 @@ function receiptMessage(guestName, room, arrival, departure, booking, member) {
 }
 // "Email invoice" beside "Download invoice": the customer's email on the booking, ready to send; when the booking has
 // none (a walk-in who gave no email), the box is empty to type one in.
-const invoiceEmail = (id, email='') => `<details class="invoice-email"><summary class="button outline small">${icon.share}<span>Email invoice</span></summary>
+const invoiceEmail = (id, email='') => `${editDocumentLink('invoice',id)}<details class="invoice-email"><summary class="button outline small">${icon.share}<span>Email invoice</span></summary>
   <form class="invoice-email-form" data-invoice-email="${esc(id)}"><label><span class="visually-hidden">Customer’s email</span><input type="email" name="email" required maxlength="254"
     value="${esc(email ?? '')}" placeholder="Customer’s email" autocapitalize="off" spellcheck="false"></label><button type="submit" class="small">Send</button></form></details>`;
 document.addEventListener('toggle',event=>{
@@ -4084,6 +4084,78 @@ function whatsappQueue(items) {
 /* ── Invoice maker: a receipt or invoice filled in by hand, in the design of the automatic receipt ──
    The server draws the page (/api/receipt-manual, receiptEmail in worker.mjs), so it always matches what guests get.
    Nothing is recorded: payments still go in through Finances. */
+const editDocumentLink = (source,id) => user.role==='owner'
+  ? `<a class="button small outline" href="/owner/invoice?source=${source}&amp;id=${encodeURIComponent(id)}">Edit ${source}</a>` : '';
+const documentFileName = doc => `MA Luxury ${doc.kind} ${doc.number}.pdf`;
+function wireDocumentHistory() {
+  const panel = document.getElementById('document-history');
+  const search = panel.querySelector('input'), filter = panel.querySelector('select');
+  const list = panel.querySelector('ul'), status = panel.querySelector('[role=status]');
+  const back = panel.querySelector('[data-back]'), more = panel.querySelector('[data-more]');
+  let offset = 0, request = 0, timer;
+  const load = async () => {
+    const mine = ++request;
+    const params = new URLSearchParams({q:search.value,source:filter.value,offset});
+    status.textContent = 'Loading documents…';
+    back.hidden = more.hidden = true;
+    try {
+      const {items,more:hasMore} = await api('document-history?'+params);
+      if (mine!==request) return;
+      status.textContent = items.length ? '' : 'No matching documents.';
+      back.hidden = !offset;
+      more.hidden = !hasMore;
+      list.innerHTML = items.map(row=>{
+        const key = esc(new URLSearchParams({source:row.source,id:row.id}));
+        const type = row.kind==='invoice' ? 'Invoice' : 'Receipt';
+        const label = {saved:'Saved',linked:'From paid invoice',invoice:'Booking',receipt:'Payment'}[row.source];
+        const room = row.version ? row.room : roomName(row.room);
+        const day = iso=>dateLabel.format(new Date(iso));
+        const versions = row.versions.length>1 ? `<select aria-label="Version for ${esc(row.number)}">
+          ${row.versions.map(v=>`<option value="${v}">Version ${v}${v===row.version ? ' (latest)' : ''}</option>`).join('')}</select>` : '';
+        return `<li data-document="${key}">
+          <div><strong>${esc(row.guest)}</strong> · ${type} ${esc(row.number)}
+            <p>${esc(room)} · <span>Check-in ${day(row.arrival)}</span>${row.paidOn ? ' · <span>'+(row.kind==='invoice' ? 'Issued ' : 'Paid ')+day(row.paidOn)+'</span>' : ''}</p>
+            <small>${label}${row.booking && !row.number?.endsWith(row.booking) ? ' · '+esc(row.booking) : ''}</small></div>
+          <div class="document-tools">
+            ${versions}<a class="button small" href="/owner/invoice?${key}">Edit</a>
+            <button type="button" class="outline small" data-pdf>Regenerate PDF</button>
+          </div></li>`;
+      }).join('');
+    } catch (error) {
+      if (mine===request) { list.replaceChildren(); status.textContent = error.message; }
+    }
+  };
+  panel.addEventListener('toggle',()=>{ if (panel.open) load(); });
+  search.addEventListener('input',()=>{
+    clearTimeout(timer);
+    ++request;
+    offset = 0;
+    timer = setTimeout(load,250);
+  });
+  filter.addEventListener('change',()=>{ offset = 0; load(); });
+  back.addEventListener('click',()=>{ offset = Math.max(0,offset-10); load(); });
+  more.addEventListener('click',()=>{ offset += 10; load(); });
+  list.addEventListener('change',event=>{
+    const row = event.target.closest('li');
+    row.querySelector('a').href = '/owner/invoice?'+row.dataset.document+'&version='+event.target.value;
+  });
+  list.addEventListener('click',async event=>{
+    const button = event.target.closest('[data-pdf]');
+    if (!button) return;
+    const row = button.closest('li'), version = row.querySelector('select')?.value;
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = 'Making PDF…';
+    try {
+      const doc = await api('document?'+row.dataset.document+(version ? '&version='+version : ''));
+      downloadFile(await documentPdf(doc.html,documentFileName(doc)));
+      toast('PDF downloaded.');
+    } catch (error) { toast(error.message,true); }
+    finally { button.disabled = false; button.textContent = label; }
+  });
+  return () => { if (panel.open) load(); };
+}
+
 async function invoiceMaker() {
   const listed = [...rooms.filter(room=>!room.unlisted && !room.retired),...rooms.filter(room=>room.unlisted && !room.retired)];
   const amountText = kobo => kobo ? (kobo/100).toLocaleString('en-US',{maximumFractionDigits:2}) : '';
@@ -4094,8 +4166,20 @@ async function invoiceMaker() {
       <label>Price per night (₦)<input name="rate" data-amount inputmode="decimal" value="${esc(amountText(line.rate))}" placeholder="0"></label>
       <button type="button" class="text-button danger" data-remove-line>Remove</button></div>`;
   const methods = Object.entries(paymentMethodLabels);
-  main.innerHTML = ownerShell('Invoice maker',`<div class="invoice-maker">
+  main.innerHTML = ownerShell('Invoice maker',`<details id="document-history" class="panel">
+      <summary>Previous invoices &amp; receipts</summary>
+      <p class="muted invoice-hint">Saved versions keep your edits. Booking invoices and payment receipts use the current stay records.</p>
+      <div class="form document-filters">
+        <label>Search<input type="search" placeholder="Guest, booking or document number" maxlength="100" autocomplete="off"></label>
+        <label>Show<select><option value="">All documents</option><option value="saved">Saved versions</option><option value="invoice">Booking invoices</option><option value="receipt">Payment receipts</option></select></label>
+      </div>
+      <ul class="list"></ul>
+      <p class="muted" role="status"></p>
+      <div class="document-tools"><button type="button" class="outline small" data-back hidden>Previous</button><button type="button" class="outline small" data-more hidden>Next</button></div>
+    </details>
+    <div class="invoice-maker">
     <section class="panel">
+      <div class="panel-head"><h2 id="document-title">New document</h2><a href="/owner/invoice" id="document-new" hidden>Start new</a></div>
       <form id="invoice-form" class="form" novalidate>
         <div>${choice('kind',[['receipt','Receipt'],['invoice','Invoice']],'receipt','aria-label="Document"')}</div>
         <div class="invoice-lookup"><label>${optional('Booking number')}<input name="booking" maxlength="20" autocapitalize="characters" spellcheck="false" placeholder="AB123456" aria-describedby="invoice-lookup-hint"></label>
@@ -4110,7 +4194,8 @@ async function invoiceMaker() {
         <div class="fields"><label>Check-in<input name="arrival" type="date" value="${today}" required></label>
           <label>Checkout<input name="departure" type="date" value="${shiftDate(today,1)}" required></label></div>
         <h2 class="invoice-step">Lines</h2>
-        <p class="muted invoice-hint">Choosing an apartment and dates fills these in with its prices. You can change them.</p>
+        <p class="muted invoice-hint" id="invoice-price-hint"></p>
+        <button type="button" class="outline small" id="invoice-prices" hidden>Use current rates</button>
         <div id="invoice-lines">${lineRow({nights:1})}</div>
         <button type="button" class="outline small" id="add-line">Add a line</button>
         <h2 class="invoice-step">Amounts</h2>
@@ -4130,6 +4215,12 @@ async function invoiceMaker() {
         <div class="fields"><label><span data-date-label>Date paid</span><input name="date" type="date" value="${today}" required></label>
           <label><span data-method-label>Paid by</span><select name="method">${methods.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label></div>
         <p class="notice" role="status" aria-live="polite"></p>
+        <div class="invoice-actions">
+          <button type="button" id="document-save">Save document</button>
+          <button type="button" id="document-copy" class="outline" hidden>Save with new number</button>
+        </div>
+        <p id="document-saved" role="status"></p>
+        <p class="muted invoice-hint">Downloading or sharing also saves this version. Edits here leave bookings and payments unchanged.</p>
         <div id="paid-invoice-receipt" class="form" hidden>
           <h2 class="invoice-step">Payment receipt</h2>
           <label>Date paid<input name="paymentDate" type="date" max="${today}" aria-describedby="paid-receipt-hint"></label>
@@ -4152,9 +4243,11 @@ async function invoiceMaker() {
       <div class="panel-head"><h2 id="invoice-preview-title">Preview</h2><span class="muted" id="invoice-number"></span></div>
       <div class="invoice-frame"><iframe title="Preview of the receipt" sandbox="allow-same-origin" tabindex="-1"></iframe><p class="muted" id="invoice-empty">Enter the guest’s name to see the preview.</p></div>
     </section></div>`,
-    {detail:'Make a receipt or invoice by hand, in the same design guests get by email.',actions:'<a class="button outline" href="/owner/finance">Finances</a>'});
+    {detail:'Create, edit or regenerate invoices and receipts.',actions:'<a class="button outline" href="/owner/finance">Finances</a>'});
   wireLogout();
+  const reloadHistory = wireDocumentHistory();
   const formEl = document.getElementById('invoice-form');
+  formEl.addEventListener('submit',event=>event.preventDefault());
   wireAmounts(formEl);
   const fields = formEl.elements, lines = document.getElementById('invoice-lines');
   const noteEl = formEl.querySelector('.notice'), frame = main.querySelector('.invoice-preview iframe');
@@ -4170,7 +4263,7 @@ async function invoiceMaker() {
     const downloadLabel = downloadButton.querySelector('span');
     if (downloadLabel) downloadLabel.textContent = isInvoice ? 'Download invoice PDF' : 'Download receipt PDF';
   };
-  const values = () => ({kind:kind(), guestName:fields.guestName.value, guestEmail:fields.guestEmail.value, guestPhone:fields.guestPhone.value,
+  const values = () => ({origin,apartment:fields.apartment.value,kind:kind(), guestName:fields.guestName.value, guestEmail:fields.guestEmail.value, guestPhone:fields.guestPhone.value,
     arrival:fields.arrival.value, departure:fields.departure.value, booking:fields.booking.value,
     discount:fields.discount.value, discountNote:fields.discountNote.value, tax:fields.tax.value, caution:fields.caution.value, paid:fields.paid.value,
     paymentStatus:kind()==='invoice' ? fields.paymentStatus.value : 'auto', date:fields.date.value, method:fields.method.value,
@@ -4201,28 +4294,75 @@ async function invoiceMaker() {
   // night at its regular price, any discount and why, the caution deposit and what has been paid.
   const bookingNumberOf = value => value.replace(/[\s-]/g,'').toUpperCase();
   let filledFrom = '';
+  // Loading a stored document never requotes a stay. Only "Use current rates" replaces its prices.
+  let origin = null, loaded = null, lastNights, lastRoom, dirty = false;
+  const saveButton = document.getElementById('document-save'), copyButton = document.getElementById('document-copy');
+  const savedLine = document.getElementById('document-saved');
+  const priceButton = document.getElementById('invoice-prices');
+  const updateHeading = () => {
+    const editing = origin && loaded.kind===kind() && loaded.booking===fields.booking.value.trim().toUpperCase();
+    document.getElementById('document-title').textContent = editing
+      ? loaded.number+(origin.source==='saved' ? ' · Version '+origin.version : ' · From '+({invoice:'booking',receipt:'payment',linked:'paid invoice'}[origin.source]))
+      : 'New document';
+    document.getElementById('document-new').hidden = !origin && !dirty;
+    saveButton.textContent = editing && origin.source==='saved'
+      ? (origin.latest>origin.version ? 'Save as version '+(origin.latest+1) : 'Save changes') : 'Save document';
+    copyButton.hidden = !editing;
+    priceButton.hidden = !origin || !roomFor(fields.apartment.value);
+    document.getElementById('invoice-price-hint').textContent = origin
+      ? 'Rates stay as entered. Review the days and descriptions on each line after a change. Use current rates to replace all lines, the discount and deposit.'
+      : 'Choosing an apartment and dates fills in its prices. You can change them.';
+  };
+  const changeStay = field => {
+    if (!origin) return fillLines();
+    const room = roomFor(fields.apartment.value), nights = nightsOf();
+    if (field==='apartment') {
+      if (room) {
+        const descriptions = lines.querySelectorAll('[name=description]');
+        descriptions.forEach((input,i)=>{
+          if (lastRoom && input.value.startsWith(lastRoom)) input.value = room.name+input.value.slice(lastRoom.length);
+          else if (!i) input.value = room.name;
+        });
+      }
+      lastRoom = room?.name;
+    } else if (nights>0) {
+      const days = lines.querySelector('[name=nights]');
+      if (lines.children.length===1 && Number(days.value)===lastNights) days.value = nights;
+      lastNights = nights;
+    }
+  };
+  priceButton.addEventListener('click',()=>{ fillLines(); schedule(); });
+  const applyDetails = b => {
+    filledFrom = b.booking;
+    if (b.kind) fields.kind.value = b.kind;
+    if (b.date) fields.date.value = b.date;
+    fields.booking.value = b.booking;
+    fields.guestName.value = b.guestName;
+    fields.guestEmail.value = b.guestEmail || '';
+    fields.guestPhone.value = b.guestPhone ? '+'+b.guestPhone.replace(/^\+/,'') : '';
+    if (b.room && ![...fields.apartment.options].some(option=>option.value===b.room))
+      fields.apartment.add(new Option(b.roomName || b.room,b.room));
+    fields.apartment.value = b.room || '';
+    fields.arrival.value = b.arrival;
+    fields.departure.value = b.departure;
+    lastNights = nightsOf();
+    lastRoom = roomFor(b.room)?.name || b.roomName;
+    lines.innerHTML = b.lines.map(lineRow).join('');
+    for (const key of ['discount','tax','caution','paid']) fields[key].value = amountText(b[key]);
+    fields.discountNote.value = b.discountNote || '';
+    fields.paymentStatus.value = b.paymentStatus || 'auto';
+    fields.paymentDate.value = b.paymentDate || '';
+    if ([...fields.method.options].some(option=>option.value===b.method)) fields.method.value = b.method;
+    syncKind();
+    updateHeading();
+    clearNote();
+  };
   const fillFromBooking = async () => {
     const number = bookingNumberOf(fields.booking.value);
     if (!/^[A-Z]{2}\d{6}$/.test(number)) { fields.booking.focus(); throw Error('Enter a booking number like AB123456.'); }
     const b = await api('booking-lookup?number='+encodeURIComponent(number));
-    filledFrom = number;
-    fields.booking.value = b.booking;
-    fields.guestName.value = b.guestName;
-    fields.guestEmail.value = b.guestEmail;
-    fields.guestPhone.value = b.guestPhone ? '+'+b.guestPhone : '';
-    fields.apartment.value = [...fields.apartment.options].some(option=>option.value===b.room) ? b.room : '';
-    fields.arrival.value = b.arrival;
-    fields.departure.value = b.departure;
-    lines.innerHTML = b.lines.map(line=>lineRow({description:line.description, nights:line.nights, rate:line.rate})).join('');
-    fields.discount.value = amountText(b.discount);
-    fields.discountNote.value = b.discount ? b.discountNote : '';
-    fields.caution.value = amountText(b.caution);
-    fields.paid.value = amountText(b.paid);
-    fields.paymentStatus.value = 'auto';
-    fields.paymentDate.value = b.paymentDate;
-    syncKind();
-    if ([...fields.method.options].some(option=>option.value===b.method)) fields.method.value = b.method;
-    clearNote();
+    if (bookingNumberOf(fields.booking.value)!==number) return;
+    applyDetails(b);
     toast(`Filled in from booking ${b.booking}${b.status==='cancelled' ? '. This booking was cancelled' : ''}.`, b.status==='cancelled');
     schedule();
   };
@@ -4233,7 +4373,7 @@ async function invoiceMaker() {
   // A whole booking number typed or pasted in fills in by itself, once.
   fields.booking.addEventListener('input',()=>{
     const number = bookingNumberOf(fields.booking.value);
-    if (/^[A-Z]{2}\d{6}$/.test(number) && number!==filledFrom) fill();
+    if (!origin && /^[A-Z]{2}\d{6}$/.test(number) && number!==filledFrom) fill();
   });
   const syncKind = () => {
     const invoice = kind()==='invoice';
@@ -4249,31 +4389,72 @@ async function invoiceMaker() {
   let current = null, pdf = null, asked = 0, timer;
   const showError = message => { noteEl.setAttribute('data-error',''); noteEl.textContent = message; };
   const clearNote = () => { noteEl.removeAttribute('data-error'); noteEl.textContent = ''; };
-  // Asks the server for the page; the latest answer wins. Returns the document, or throws why it can't be made.
-  const refresh = async () => {
+  const preview = result => {
+    if (result.html!==current?.html) pdf = null;
+    current = result;
+    syncReceiptActions();
+    frame.srcdoc = result.html;
+    frame.hidden = false;
+    document.getElementById('invoice-empty').hidden = true;
+    document.getElementById('invoice-number').textContent = '#'+result.number;
+    clearNote();
+  };
+  const refresh = async (save=false,copy=false) => {
     clearTimeout(timer);
     const mine = ++asked;
-    const result = await api('receipt-manual',values());
-    if (mine===asked) {
-      if (result.html!==current?.html) pdf = null;
-      current = result;
-      syncReceiptActions();
-      frame.srcdoc = result.html;
-      frame.hidden = false;
-      document.getElementById('invoice-empty').hidden = true;
-      document.getElementById('invoice-number').textContent = '#'+result.number;
-      clearNote();
+    const result = await api('receipt-manual',{...values(),save,copy});
+    if (save) {
+      origin = result.origin;
+      loaded = result;
+      dirty = false;
+      lastNights = nightsOf();
+      lastRoom = roomFor(fields.apartment.value)?.name;
+      history.replaceState(null,'','/owner/invoice?'+new URLSearchParams({source:'saved',id:origin.id}));
+      savedLine.textContent = `Saved ${result.number} · Version ${origin.version}`;
+      updateHeading();
+      reloadHistory();
     }
+    if (mine===asked) preview(result);
     return result;
+  };
+  const persist = async (copy=false) => {
+    formEl.inert = true;
+    try { return await refresh(true,copy); }
+    finally { formEl.inert = false; }
+  };
+  const emailDocument = async (sendReceipt=false) => {
+    await persist();
+    return api('receipt-manual',{...values(),send:true,sendReceipt});
   };
   const schedule = () => {
     clearTimeout(timer);
-    ++asked;
+    const mine = ++asked;
     pdf = null;
+    dirty = true;
+    savedLine.textContent = 'Unsaved changes';
+    sentLine.hidden = true;
+    updateHeading();
     syncReceiptActions();
     whatsappButton.textContent = 'Send on WhatsApp';
-    timer = setTimeout(()=>{ if (fields.guestName.value.trim()) refresh().catch(error=>showError(error.message)); },400);
+    const empty = document.getElementById('invoice-empty');
+    const hidePreview = message => {
+      frame.hidden = true;
+      empty.hidden = false;
+      empty.textContent = message;
+      document.getElementById('invoice-number').textContent = '';
+    };
+    if (!fields.guestName.value.trim()) return hidePreview('Enter the guest’s name to see the preview.');
+    timer = setTimeout(()=>{
+      refresh().catch(error=>{
+        if (mine+1!==asked) return;
+        hidePreview(error.message);
+        showError(error.message);
+      });
+    },400);
   };
+  window.addEventListener('beforeunload',event=>{
+    if (dirty) { event.preventDefault(); event.returnValue = true; }
+  });
   frame.hidden = true;
   frame.addEventListener('load',()=>{ frame.style.height = (frame.contentDocument?.documentElement.scrollHeight ?? 1400)+'px'; });
   formEl.addEventListener('input',event=>{
@@ -4281,8 +4462,9 @@ async function invoiceMaker() {
     schedule();
   });
   formEl.addEventListener('change',event=>{
-    if (['apartment','arrival','departure'].includes(event.target.name)) fillLines();
-    if (event.target.name==='arrival' && fields.departure.value<=fields.arrival.value) { fields.departure.value = shiftDate(fields.arrival.value,1); fillLines(); }
+    if (event.target.name==='arrival' && fields.arrival.value && fields.departure.value<=fields.arrival.value)
+      fields.departure.value = shiftDate(fields.arrival.value,1);
+    if (['apartment','arrival','departure'].includes(event.target.name)) changeStay(event.target.name);
     schedule();
   });
   document.getElementById('add-line').addEventListener('click',()=>{
@@ -4297,7 +4479,14 @@ async function invoiceMaker() {
     event.target.closest('.invoice-line').remove();
     schedule();
   });
-  const fileName = doc => `MA Luxury ${doc.kind} ${doc.number}.pdf`;
+  for (const button of [saveButton,copyButton]) {
+    button.addEventListener('click',async()=>{
+      try {
+        const result = await persist(button===copyButton);
+        toast('Saved '+result.number+'.');
+      } catch (error) { showError(error.message); }
+    });
+  }
   const message = doc => {
     const first = doc.guestName.trim().split(/\s+/)[0], day = iso => shortDate.format(new Date(iso));
     return doc.kind==='invoice'
@@ -4307,8 +4496,8 @@ async function invoiceMaker() {
   // Makes the page and its PDF for what the form says now, or shows why it can't.
   const ready = async () => {
     if (!fields.guestName.value.trim()) { fields.guestName.focus(); throw Error('Enter the guest’s name.'); }
-    const doc = await refresh();
-    if (!pdf || pdf.html!==doc.html) pdf = {html:doc.html, file:await documentPdf(doc.html,fileName(doc))};
+    const doc = await persist();
+    if (!pdf || pdf.html!==doc.html) pdf = {html:doc.html, file:await documentPdf(doc.html,documentFileName(doc))};
     return {doc, file:pdf.file};
   };
   const busy = async (button, working, task) => {
@@ -4330,19 +4519,19 @@ async function invoiceMaker() {
   const receiptReady = async () => {
     if (!fields.guestName.value.trim()) { fields.guestName.focus(); throw Error('Enter the guest’s name.'); }
     if (!fields.paymentDate.value) { fields.paymentDate.focus(); throw Error('Enter the date paid to make the receipt.'); }
-    const doc = await refresh();
+    const doc = await persist();
     if (!doc.receiptAvailable) throw Error('The invoice needs to be paid in full to make a receipt.');
     return doc.receipt;
   };
   document.getElementById('paid-receipt-download').addEventListener('click',event=>busy(event.currentTarget,'Making receipt…',async()=>{
     const receipt = await receiptReady();
-    downloadFile(await documentPdf(receipt.html,fileName(receipt)));
+    downloadFile(await documentPdf(receipt.html,documentFileName(receipt)));
     toast('Receipt PDF downloaded.');
   }));
   document.getElementById('paid-receipt-email').addEventListener('click',event=>busy(event.currentTarget,'Sending receipt…',async()=>{
     if (!fields.guestEmail.value.trim()) { fields.guestEmail.focus(); throw Error('Enter the guest’s email address to email it.'); }
     if (!fields.paymentDate.value) { fields.paymentDate.focus(); throw Error('Enter the date paid to make the receipt.'); }
-    const sent = await api('receipt-manual',{...values(),send:true,sendReceipt:true});
+    const sent = await emailDocument(true);
     sentLine.textContent = `Receipt ${sent.receipt.number} sent to ${sent.email} · ${clockLabel.format(new Date())}`;
     sentLine.hidden = false;
     toast(`Receipt emailed to ${sent.email}.`);
@@ -4353,7 +4542,7 @@ async function invoiceMaker() {
     const sent = await busy(emailButton,'Sending…',async()=>{
       if (!fields.guestEmail.value.trim()) { fields.guestEmail.focus(); throw Error('Enter the guest’s email address to email it.'); }
       if (!fields.guestName.value.trim()) { fields.guestName.focus(); throw Error('Enter the guest’s name.'); }
-      return api('receipt-manual',{...values(),send:true});
+      return emailDocument();
     });
     if (!sent) return;
     const what = sent.kind==='invoice' ? 'Invoice' : 'Receipt';
@@ -4401,8 +4590,22 @@ async function invoiceMaker() {
     toast('PDF saved. In the chat, tap 📎 → Document → the PDF → Send.');
   });
   syncKind();
-  fillLines();
-  fields.guestName.focus();
+  updateHeading();
+  if (params.has('source')) {
+    formEl.inert = true;
+    try {
+      const query = new URLSearchParams({source:params.get('source'),id:params.get('id') || ''});
+      if (params.has('version')) query.set('version',params.get('version'));
+      const result = await api('document?'+query);
+      origin = result.origin;
+      loaded = result;
+      preview(result);
+      applyDetails(result.editor);
+      if (origin.source==='saved' && origin.latest>origin.version)
+        savedLine.textContent = 'Editing an earlier version. Saving keeps all later versions in history.';
+    } catch (error) { toast(error.message,true); showError(error.message); }
+    finally { formEl.inert = false; }
+  } else fillLines();
 }
 // The business's money by day: received (from the records workbook, then the website), refunds and spending.
 function moneyTable(rows) {

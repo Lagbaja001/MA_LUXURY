@@ -886,7 +886,7 @@ async function receiptFor(stmt, transactionId) {
   if (!t) return null;
   const {name, nights, stayTotal, discount, discountNote, subtotal, lines} = await stayLines(stmt, t, t.total_kobo ?? t.paid_kobo);
   const caution = t.caution_kobo ?? 0;
-  return {number:receiptNumber(t.paid_on,t.id), paidOn:t.paid_on, method:paymentMethods[t.method] ?? 'Bank Transfer',
+  return {roomId:t.room, methodKey:t.method ?? 'bank_transfer', number:receiptNumber(t.paid_on,t.id), paidOn:t.paid_on, method:paymentMethods[t.method] ?? 'Bank Transfer',
     guestName:t.guest_name || t.email.split('@')[0], booking:await bookingNumber(stmt,t.booking), member:Boolean(t.member), guestEmail:hasEmail(t.email) ? t.email : '', guestWhatsapp:t.whatsapp ?? null,
     amount:t.amount_kobo+(t.caution_payment===t.id ? caution : 0), room:name,
     arrival:t.arrival, departure:t.departure, nights, lines,
@@ -1064,7 +1064,7 @@ function sampleReceipt() {
 // A receipt or invoice the owner fills in by hand on /owner/invoice, drawn by receiptEmail like every other receipt.
 // It records nothing: payments still go in through Finances.
 const isoDay = value => typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(Date.parse(value) || 0).toISOString().slice(0,10)===value;
-function manualReceipt(data, knownBooking = false) {
+function manualReceipt(data, knownBooking = false, previous = null) {
   const kind = data.kind==='invoice' ? 'invoice' : 'receipt';
   const money = (value, label) => {
     const text = String(value ?? '').replace(/[₦,\s]/g,'');
@@ -1082,14 +1082,18 @@ function manualReceipt(data, knownBooking = false) {
   const nights = Math.round((Date.parse(data.departure)-Date.parse(data.arrival))/86400000);
   if (nights<1 || nights>366) fail('Checkout must be 1 to 366 nights after check-in.');
   if (!isoDay(data.date)) fail(`Choose the ${kind==='invoice' ? 'invoice date' : 'date it was paid'}.`);
-  const method = paymentMethods[data.method] ?? fail('Choose how it is paid.');
+  if (!Object.hasOwn(paymentMethods,data.method)) fail('Choose how it is paid.');
+  const method = paymentMethods[data.method];
   if (!Array.isArray(data.lines) || !data.lines.length || data.lines.length>10) fail('Add one to ten lines.');
   const lines = data.lines.map((line, i) => {
     const description = requiredText(line?.description,`a description on line ${i+1}`,120);
     const days = Number(line?.nights);
     if (!Number.isInteger(days) || days<1 || days>366) fail(`Enter 1 to 366 days on line ${i+1}.`);
     const rate = money(line?.rate,`the price on line ${i+1}`);
-    return {description, nights:days, rate, total:rate*days};
+    // An agreed flat price may not divide evenly into whole kobo per night.
+    const old = previous?.lines[i];
+    const total = old && old.rate===rate && old.nights===days ? old.total : rate*days;
+    return {description, nights:days, rate, total};
   });
   const subtotal = lines.reduce((sum, line) => sum+line.total, 0);
   const discount = money(data.discount,'the discount'), tax = money(data.tax,'the tax'), caution = money(data.caution,'the caution deposit');
@@ -1108,7 +1112,8 @@ function manualReceipt(data, knownBooking = false) {
   // With a real booking's number, the document is numbered after the booking (INV-AB123456), the same as its "Download invoice".
   const prefix = kind==='invoice' ? 'INV' : 'RCT';
   const number = knownBooking ? `${prefix}-${booking}` : `${prefix}-${data.date.replaceAll('-','')}-${suffix}`;
-  return {kind, number, paidOn:data.date, method, transferAccount:manualInvoiceAccount,
+  return {kind, number, paidOn:data.date, method, methodKey:data.method, paymentStatus:status,
+    roomId:typeof data.apartment==='string' ? data.apartment.slice(0,100) : '', transferAccount:manualInvoiceAccount,
     guestName, guestEmail, guestWhatsapp, contact:[guestEmail, guestWhatsapp && '+'+guestWhatsapp].filter(Boolean).join(' · '),
     booking, room:lines[0].description, arrival:data.arrival, departure:data.departure, nights, lines,
     subtotal, discount, discountNote, tax, caution, total, paid, amount:paid, balance:total-paid};
@@ -1117,6 +1122,101 @@ function paidInvoiceReceipt(invoice, paymentDate) {
   if (invoice.kind!=='invoice' || invoice.paid<=0 || invoice.balance!==0 || !paymentDate) return null;
   if (!isoDay(paymentDate) || paymentDate>today()) fail('Choose a valid payment date on or before today.');
   return {...invoice, kind:'receipt', number:invoice.number.replace(/^INV-/, 'RCT-'), invoiceNumber:invoice.number, paidOn:paymentDate};
+}
+// Booking and payment originals stay live. Saved versions are independent snapshots.
+async function readDocument(stmt, source, id, version) {
+  if (!id || typeof id!=='string') fail('Choose a document.');
+  if (source==='invoice') return {doc:await bookingInvoice(stmt,id)};
+  if (source==='receipt') {
+    const doc = await receiptFor(stmt,id);
+    if (!doc) fail('Receipt not found.',404);
+    return {doc:{...doc,kind:'receipt'}};
+  }
+  if (!['saved','linked'].includes(source)) fail('Choose a saved document, booking or payment.');
+  if (version!=null && (!Number.isSafeInteger(Number(version)) || Number(version)<1)) fail('Invalid document version.');
+  const row = await stmt(`SELECT revision,body,
+      (SELECT MAX(revision) FROM document_revisions WHERE document_id=?) AS latest
+    FROM document_revisions WHERE document_id=? AND (? IS NULL OR revision=?)
+      AND (?='saved' OR json_extract(body,'$.paymentDate')<>'')
+    ORDER BY revision DESC LIMIT 1`,id,id,version ?? null,version ?? null,source).first();
+  if (!row) fail('Document version not found.',404);
+  const saved = JSON.parse(row.body);
+  const doc = source==='linked' ? paidInvoiceReceipt(saved,saved.paymentDate) : saved;
+  if (!doc) fail('Receipt not found.',404);
+  return {doc,version:row.revision,latest:row.latest};
+}
+const documentEditor = r => ({
+  kind:r.kind, number:r.number, booking:r.booking, guestName:r.guestName, guestEmail:r.guestEmail,
+  guestPhone:r.guestPhone || r.guestWhatsapp || '', room:r.roomId, roomName:r.room, arrival:r.arrival, departure:r.departure,
+  lines:r.lines, discount:r.discount, discountNote:r.discountNote, tax:r.tax, caution:r.caution, paid:r.paid,
+  paymentStatus:r.paymentStatus ?? 'auto', date:r.paidOn, method:r.methodKey, paymentDate:r.paymentDate ?? ''
+});
+function documentResult(r, receipt) {
+  return {html:receiptEmail(r)[2], number:r.number, kind:r.kind, guestName:r.guestName, whatsapp:r.guestWhatsapp, room:r.room,
+    arrival:r.arrival, departure:r.departure, booking:r.booking, total:r.total, balance:r.balance,
+    receiptAvailable:r.kind==='invoice' && r.paid>0 && r.balance===0,
+    receipt:receipt ? {number:receipt.number, kind:receipt.kind, html:receiptEmail(receipt)[2]} : null};
+}
+async function saveDocument(stmt, user, r, previous, origin) {
+  const id = origin?.source==='saved' ? origin.id : crypto.randomUUID();
+  const version = origin?.source==='saved' ? previous.latest : 0;
+  const body = JSON.stringify(r);
+  if (version && version===previous.version && body===JSON.stringify(previous.doc)) return {source:'saved',id,version};
+  // Two tabs cannot both append version N+1. A stale tab must reopen the latest revision.
+  const result = await stmt(`INSERT INTO document_revisions (document_id,revision,created,created_by,body)
+    VALUES (?,?,?,?,?) ON CONFLICT(document_id,revision) DO NOTHING`,id,version+1,new Date().toISOString(),user.id,body).run();
+  if (!result.meta.changes) fail('This document has changed. Reopen the latest version before saving.',409);
+  return {source:'saved',id,version:version+1};
+}
+async function documentHistory(all, params) {
+  const q = (params.get('q') || '').trim().toLowerCase().slice(0,100);
+  const source = params.get('source') || '';
+  const offset = Math.max(0,parseInt(params.get('offset'),10) || 0), limit = 10;
+  // Payment numbers use a fragment of the transaction UUID. Resolve the suffix
+  // for a specific day so searching by receipt number works before pagination.
+  const match = /^rct-(\d{4})(\d{2})(\d{2})-/.exec(q);
+  let paymentIds = [];
+  if (match && (!source || source==='receipt')) {
+    const day = match.slice(1).join('-');
+    const payments = await all("SELECT id FROM stay_transactions WHERE kind='payment' AND paid_on=?",day);
+    paymentIds = payments.filter(t=>receiptNumber(day,t.id).toLowerCase().startsWith(q)).map(t=>t.id);
+  }
+  const rows = await all(`WITH stays AS (
+    SELECT b.id,b.arrival,b.room,n.number AS booking,COALESCE(w.created,n.created,b.arrival) AS created,
+      COALESCE(i.guest_name,w.guest_name,a.email) AS guest
+    FROM bookings b JOIN accounts a ON a.id=b.account LEFT JOIN booking_numbers n ON n.booking=b.id
+      LEFT JOIN walk_in_bookings w ON w.booking=b.id LEFT JOIN booking_identity i ON i.booking=b.id
+    WHERE b.status<>'blocked'
+  ), versions AS (
+    SELECT 'saved' AS source,document_id,revision FROM document_revisions
+    UNION ALL
+    SELECT 'linked',document_id,revision FROM document_revisions WHERE json_extract(body,'$.paymentDate')<>''
+  ), latest AS (
+    SELECT source,document_id,MAX(revision) AS revision,group_concat(revision) AS versions
+    FROM versions GROUP BY source,document_id
+  ), docs AS (
+    SELECT source,document_id AS id,revision AS version,versions,created,
+      CASE WHEN source='linked' THEN 'receipt' ELSE json_extract(body,'$.kind') END AS kind,
+      CASE WHEN source='linked' THEN replace(json_extract(body,'$.number'),'INV-','RCT-') ELSE json_extract(body,'$.number') END AS number,
+      json_extract(body,'$.booking') AS booking,json_extract(body,'$.guestName') AS guest,
+      json_extract(body,'$.room') AS room,json_extract(body,'$.arrival') AS arrival,
+      CASE WHEN source='linked' THEN json_extract(body,'$.paymentDate') ELSE json_extract(body,'$.paidOn') END AS paidOn
+    FROM latest JOIN document_revisions USING(document_id,revision)
+    UNION ALL
+    SELECT 'invoice',s.id,0,NULL,s.created,'invoice','INV-'||s.booking,s.booking,s.guest,s.room,s.arrival,NULL
+      FROM stays s JOIN booking_prices p ON p.booking=s.id WHERE p.total_kobo>0
+    UNION ALL
+    SELECT 'receipt',t.id,0,NULL,t.created,'receipt','RCT-'||replace(t.paid_on,'-',''),s.booking,s.guest,s.room,s.arrival,t.paid_on
+      FROM stays s JOIN stay_transactions t ON t.booking=s.id WHERE t.kind='payment'
+  ) SELECT * FROM docs WHERE (?='' OR source=? OR (?='saved' AND source='linked')) AND
+    (instr(lower(guest),?) OR instr(lower(booking),?) OR instr(lower(number),?)
+     OR (source='receipt' AND id IN (SELECT value FROM json_each(?))))
+    ORDER BY created DESC,source,id LIMIT ? OFFSET ?`,source,source,source,q,q,q,JSON.stringify(paymentIds),limit+1,offset);
+  const items = rows.slice(0,limit).map(row=>({
+    ...row,number:row.source==='receipt' ? receiptNumber(row.paidOn,row.id) : row.number,
+    versions:row.versions ? row.versions.split(',').map(Number).sort((a,b)=>b-a) : []
+  }));
+  return {items,more:rows.length>limit};
 }
 const emailPage = (heading, body, button, link, footer) => `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 24px;color:#1c1a1b">
     <p style="margin:0 0 24px;font:italic 600 20px Georgia,serif;color:#721c3c">MA Luxury</p>
@@ -2084,14 +2184,42 @@ async function api(request, env, url) {
     await stmt("DELETE FROM reports WHERE room='test-apartment'").run();
     return json({cleared:ids.length});
   }
-  // The invoice maker (/owner/invoice): the page for a receipt or invoice filled in by hand, and emailing it if asked.
+  if (get && path==='/api/document-history') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    return json(await documentHistory(all,url.searchParams));
+  }
+  if (get && path==='/api/document') {
+    if (user.role!=='owner') fail('Owner access required.',403);
+    const source = url.searchParams.get('source'), id = url.searchParams.get('id');
+    const {doc,version,latest} = await readDocument(stmt,source,id,url.searchParams.get('version'));
+    const linked = source==='saved' ? paidInvoiceReceipt(doc,doc.paymentDate) : null;
+    return json({...documentResult(doc,linked),editor:documentEditor(doc),origin:{source,id,version,latest}});
+  }
+  // The editor previews on each change. Persist only on an explicit save or export.
   if (!get && path==='/api/receipt-manual') {
     if (user.role!=='owner') fail('Owner access required.',403);
     const asked = typeof data.booking==='string' ? data.booking.trim().toUpperCase() : '';
-    const known = /^[A-Z]{2}\d{6}$/.test(asked) && Boolean(await stmt('SELECT 1 AS ok FROM booking_numbers WHERE number=?',asked).first());
-    const r = manualReceipt(data, known);
-    const receiptAvailable = r.kind==='invoice' && r.paid>0 && r.balance===0;
-    const receipt = paidInvoiceReceipt(r, data.paymentDate);
+    const known = data.copy!==true && /^[A-Z]{2}\d{6}$/.test(asked) && Boolean(await stmt('SELECT 1 AS ok FROM booking_numbers WHERE number=?',asked).first());
+    let origin = data.origin;
+    let previous = origin ? await readDocument(stmt,origin.source,origin.id,origin.version) : null;
+    if (data.copy!==true && origin?.source==='saved' && previous.latest!==(origin.latest ?? origin.version))
+      fail('This document has changed. Reopen the latest version before saving.',409);
+    // Switching between invoice and receipt or changing the booking creates a separate document.
+    if (previous && (previous.doc.kind!==data.kind || previous.doc.booking!==asked)) origin = previous = null;
+    const r = manualReceipt(data.copy===true ? {...data,number:null} : data,known,previous?.doc);
+    if (previous) {
+      if (data.copy===true) {
+        origin = null;
+        if (r.number===previous.doc.number)
+          r.number = r.number.slice(0,-4)+(1000+(Number(r.number.slice(-4))-999)%9000);
+      } else r.number = previous.doc.number;
+      r.transferAccount = previous.doc.transferAccount ?? null;
+      if (previous.doc.refundedDeposit) r.refundedDeposit = previous.doc.refundedDeposit;
+      if (previous.doc.invoiceNumber) r.invoiceNumber = previous.doc.invoiceNumber;
+    }
+    const receipt = paidInvoiceReceipt(r,data.paymentDate);
+    r.paymentDate = receipt?.paidOn ?? '';
+    const saved = data.save===true ? await saveDocument(stmt,user,r,previous,origin) : undefined;
     let email = null;
     if (data.send===true) {
       if (!r.guestEmail) fail('Enter the guest’s email address to email it.');
@@ -2104,9 +2232,7 @@ async function api(request, env, url) {
       catch (error) { console.error('Manual receipt email failed', error); fail('The email service refused this email: '+(error.reason ?? 'unknown reason'),502); }
       email = r.guestEmail;
     }
-    return json({html:receiptEmail(r)[2], number:r.number, kind:r.kind, guestName:r.guestName, whatsapp:r.guestWhatsapp, room:r.room,
-      arrival:r.arrival, departure:r.departure, booking:r.booking, total:r.total, balance:r.balance, email, receiptAvailable,
-      receipt:receipt ? {number:receipt.number, kind:receipt.kind, html:receiptEmail(receipt)[2]} : null});
+    return json({...documentResult(r,receipt),email,origin:saved});
   }
   if (!get && path==='/api/receipt-sample') {
     if (user.role!=='owner') fail('Owner access required.',403);

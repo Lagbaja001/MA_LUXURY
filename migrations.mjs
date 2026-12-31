@@ -44,4 +44,5 @@ export const migrations = [
   ['0040_booking_moves.sql', "SELECT name FROM pragma_table_info('stay_transactions') WHERE name='counted_room'"],
   ['0041_external_booking_moves.sql', "SELECT name FROM sqlite_master WHERE name='external_booking_moves'"],
   ['0042_booking_move_requests.sql', "SELECT name FROM pragma_table_info('booking_moves') WHERE name='request_key'"],
+  ['0043_document_revisions.sql', "SELECT name FROM sqlite_master WHERE name='document_revisions'"],
 ];
