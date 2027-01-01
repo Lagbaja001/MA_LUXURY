@@ -3409,8 +3409,9 @@ function externalReservationsPanel(holds) {
     if (last?.room===hold.room && last.guest_name===hold.guest_name && last.departure===hold.arrival) last.departure = hold.departure;
     else stays.push({...hold});
   }
-  const options = `<option value="">Choose apartment</option>${rooms.filter(room=>!room.unlisted && !room.retired).map(room=>
-    `<option value="${esc(room.id)}">${esc(room.name)}</option>`).join('')}`;
+  const optionsWith = picked => `<option value="">Choose apartment</option>${rooms.filter(room=>!room.unlisted && !room.retired).map(room=>
+    `<option value="${esc(room.id)}" ${room.id===picked ? 'selected' : ''}>${esc(room.name)}</option>`).join('')}`;
+  const options = optionsWith('');
   return `<section class="panel" id="external-reservations">${panelHead('Calendar reservations')}
     <p class="muted">Reservations from the sheet or desk calendar. Guest emails and payments are only available for bookings with a guest account.</p>
     ${stays.length ? `<ul class="list">${stays.map(stay=>`<li><details class="walk-in-change">
@@ -3427,17 +3428,21 @@ function externalReservationsPanel(holds) {
       <form class="form" data-calendar-move>
         <input type="hidden" name="guest" value="${esc(stay.guest_name)}"><input type="hidden" name="from" value="${esc(stay.room)}">
         <input type="hidden" name="arrival" value="${esc(stay.arrival)}"><input type="hidden" name="departure" value="${esc(stay.departure)}">
-        <label>Move to<select name="room" required>${options}</select></label>
+        <label>Apartment<select name="room" required>${optionsWith(stay.room)}</select></label>
+        <div class="fields"><label>New check-in<input name="newArrival" type="date" required value="${esc(stay.arrival)}" min="${stay.arrival<today ? stay.arrival : today}"></label>
+        <label>New checkout<input name="newDeparture" type="date" required value="${esc(stay.departure)}" min="${addDays(today,1)}"></label></div>
         <button class="small">Move reservation</button>${note}
       </form></details></li>`).join('')}</ul>` : ''}
     <details class="walk-in-change"><summary class="button outline small">Move a reservation from the workbook</summary>
-      <p class="muted">Use this for a reservation missing from the site. Enter the original guest name and dates from the workbook.</p>
+      <p class="muted">Use this for a reservation missing from the site. Enter the guest name and dates as they are in the workbook, then where and when to move it. To change only the dates, choose the same apartment.</p>
       <form class="form" data-calendar-move data-external>
         <label>Guest name<input name="guest" required maxlength="120"></label>
         <div class="fields"><label>Original apartment<select name="from" required>${options}</select></label>
         <label>Move to<select name="room" required>${options}</select></label></div>
-        <div class="fields"><label>Check-in<input name="arrival" type="date" required></label>
-        <label>Checkout<input name="departure" type="date" required></label></div>
+        <div class="fields"><label>Original check-in<input name="arrival" type="date" required></label>
+        <label>Original checkout<input name="departure" type="date" required></label></div>
+        <div class="fields"><label>New check-in<input name="newArrival" type="date" required></label>
+        <label>New checkout<input name="newDeparture" type="date" required></label></div>
         <button class="small">Move reservation</button>${note}
       </form></details></section>`;
 }
@@ -3474,6 +3479,16 @@ async function ownerBookings(feedback='') {
     ${bookingSheetPanel(sheetSettings)}
     ${workbookImportPanel()}`,{detail:plural(live.length,'reservation'),actions:newBookingButton()});
   for (const form of document.querySelectorAll('[data-calendar-move]')) {
+    // The new dates start as the original ones, and a new check-in keeps the stay's length until the checkout is changed.
+    const {arrival,departure,newArrival,newDeparture} = form.elements;
+    let ownCheckout = false;
+    const length = () => validDate(arrival.value) && departure.value>arrival.value ? nightsBetween(arrival.value,departure.value) : 0;
+    if (!form.hasAttribute('data-calendar-shorten')) form.addEventListener('input',event=>{
+      if (event.target===newDeparture) ownCheckout = true;
+      if (event.target===arrival) newArrival.value = arrival.value;
+      if (event.target===departure || event.target===arrival) { newDeparture.value = departure.value; ownCheckout = false; }
+      if (event.target===newArrival && validDate(newArrival.value) && length() && (!ownCheckout || newDeparture.value<=newArrival.value)) newDeparture.value = addDays(newArrival.value,length());
+    });
     form.addEventListener('submit',async event=>{
       event.preventDefault();
       const button = form.querySelector('button'), notice = form.querySelector('.notice');
@@ -3483,7 +3498,7 @@ async function ownerBookings(feedback='') {
       try {
         const saved = await api('external-reservations',{...Object.fromEntries(new FormData(form)),...(shorten ? {action:'shorten'} : {external:form.hasAttribute('data-external')})});
         await ownerBookings(shorten ? `${saved.guest} · ${stayRange(saved)} · ${nightLabel(nightsBetween(saved.arrival,saved.departure))}`
-          : `${saved.guest} moved to ${roomName(saved.room)}.`);
+          : `${saved.guest} ${saved.sameRoom ? 'is now in' : 'moved to'} ${roomName(saved.room)}, ${stayRange(saved)}.`);
       } catch (error) { notice.setAttribute('data-error',''); notice.textContent = error.message; button.disabled = false; }
     });
   }

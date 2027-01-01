@@ -2414,7 +2414,13 @@ async function api(request, env, url) {
     if (departure<=today()) fail('Choose a stay that has not ended.');
     if (data.action==='shorten') return shortenCalendarReservation(env,stmt,all,user,data,guest,guestKey);
     const [from,to] = await Promise.all([operationalRoom(stmt,data.from),operationalRoom(stmt,data.room)]);
-    if (from.id===to.id || to.retired || to.unlisted) fail('Choose a different apartment that is available to book.');
+    if (to.retired || to.unlisted) fail('Choose an apartment that is available to book.');
+    // Another apartment, other dates, or both. Without new dates the stay keeps its own.
+    const newArrival = data.newArrival || arrival, newDeparture = data.newDeparture || departure;
+    dates(newArrival,newDeparture);
+    if (from.id===to.id && newArrival===arrival && newDeparture===departure) fail('Choose new dates or a different apartment.');
+    if (newArrival!==arrival && newArrival<today()) fail('The new check-in can’t be in the past.');
+    if (newDeparture<=today()) fail('The new checkout must be after today.');
     const sourceHolds = await all(`SELECT id,arrival,departure,guest_name FROM imported_booking_holds
       WHERE room=? AND arrival<? AND departure>?`,from.id,departure,arrival);
     const matches = sourceHolds.filter(row=>externalGuestKey(row.guest_name)===guestKey);
@@ -2423,7 +2429,8 @@ async function api(request, env, url) {
     // A guest recorded in two units may now have one reservation. Keep the destination hold
     // when the owner moves their second source record to the same apartment and dates.
     const destination = matches.length ? (await all(`SELECT id,guest_name FROM imported_booking_holds
-      WHERE room=? AND arrival=? AND departure=?`,to.id,arrival,departure)).find(row=>externalGuestKey(row.guest_name)===guestKey) : null;
+      WHERE room=? AND arrival=? AND departure=?`,to.id,newArrival,newDeparture)).find(row=>externalGuestKey(row.guest_name)===guestKey &&
+      !matches.some(match=>match.id===row.id)) : null;   // one of the nights being moved is replaced, not kept
     const ids = JSON.stringify(matches.map(row=>row.id));
     const allowed = JSON.stringify([...matches.map(row=>row.id),...(destination ? [destination.id] : [])]);
     const related = conflictingRooms(to), id = 'desk-'+crypto.randomUUID();
@@ -2436,23 +2443,24 @@ async function api(request, env, url) {
         AND NOT EXISTS (SELECT 1 FROM imported_booking_holds WHERE room=? AND arrival<? AND departure>?
           AND id NOT IN (SELECT value FROM json_each(?)))
         AND (? IS NULL OR EXISTS (SELECT 1 FROM imported_booking_holds WHERE id=? AND room=? AND arrival=? AND departure=?))
-        AND NOT EXISTS (SELECT 1 FROM external_booking_moves WHERE from_room=? AND guest_key=? AND arrival<? AND departure>?)
+        AND (?>0 OR NOT EXISTS (SELECT 1 FROM external_booking_moves WHERE from_room=? AND guest_key=? AND arrival<? AND departure>?))
         AND NOT EXISTS (SELECT 1 FROM bookings b LEFT JOIN booking_identity i ON i.booking=b.id
           LEFT JOIN walk_in_bookings w ON w.booking=b.id WHERE b.room=? AND b.arrival<? AND b.departure>?
           AND b.status IN ('pending','confirmed','checked_in') AND UPPER(TRIM(COALESCE(i.guest_name,w.guest_name)))=?)
         AND NOT EXISTS (SELECT 1 FROM calendar_reservations WHERE room IN (${placeholders(related)}) AND ${occupying}
-          AND id NOT IN (SELECT value FROM json_each(?)) AND ${reservationOverlap})`,
+          AND id NOT IN (SELECT value FROM json_each(?)) AND ${reservationOverlap})
+        ON CONFLICT (from_room,guest_key,arrival,departure) DO UPDATE SET id=excluded.id,moved_by=excluded.moved_by`,
         id,from.id,guestKey,arrival,departure,user.id,ids,from.id,matches.length,
         from.id,departure,arrival,JSON.stringify(sourceHolds.map(row=>row.id)),destination?.id ?? null,destination?.id ?? null,
-        to.id,arrival,departure,from.id,guestKey,departure,arrival,
-        from.id,departure,arrival,guestKey,...related,allowed,departure,arrival),
+        to.id,newArrival,newDeparture,matches.length,from.id,guestKey,departure,arrival,
+        from.id,departure,arrival,guestKey,...related,allowed,newDeparture,newArrival),
       stmt(`DELETE FROM imported_booking_holds WHERE id IN (SELECT value FROM json_each(?)) AND ${saved}`,ids,id),
       ...(!destination ? [stmt(`INSERT INTO imported_booking_holds (id,room,arrival,departure,guest_name,imported_at)
-        SELECT ?,?,?,?,?,? WHERE ${saved}`,id,to.id,arrival,departure,guest,time,id)] : []),
+        SELECT ?,?,?,?,?,? WHERE ${saved}`,id,to.id,newArrival,newDeparture,guest,time,id)] : []),
       stmt(`UPDATE booking_sheet_sync SET revision=? WHERE id=1 AND ${saved}`,crypto.randomUUID(),id)
     ]);
     if (!result.meta.changes) fail('The apartment is unavailable, or this reservation already exists or was moved. Refresh and check the Reservations list.',409);
-    return json({room:to.id,arrival,departure,guest});
+    return json({room:to.id,arrival:newArrival,departure:newDeparture,guest,sameRoom:from.id===to.id});
   }
   if (get && path === '/api/dashboard') {
     const reminders = user.role==='guest' ? null : sendReminders(env,stmt,5);

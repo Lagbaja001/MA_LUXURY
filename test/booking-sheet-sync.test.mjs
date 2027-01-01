@@ -142,6 +142,37 @@ test('owner previews a private Google Sheet and nightly sync safely updates the 
   const absent = {...change,guest:'External Guest',arrival:next(10),departure:next(11),room:'countryside-max'};
   assert.equal((await send(external,absent)).status,409);
   assert.equal((await read(external,{...absent,external:true})).room,'countryside-max');
+  // New dates in the same apartment: later, longer, shorter, and back again. The nightly sync leaves it where it was put.
+  const guestStays = async ()=>(await read(external)).holds.filter(hold=>hold.guest_name==='External Guest').map(hold=>[hold.room,hold.arrival,hold.departure]);
+  const shift = (from,to,extra={})=>send(external,{guest:'External Guest',from:'countryside-max',room:'countryside-max',
+    arrival:next(from[0]),departure:next(from[1]),newArrival:next(to[0]),newDeparture:next(to[1]),...extra});
+  const same = await shift([10,11],[10,11]);
+  assert.equal(same.status,400);
+  assert.match((await same.json()).error,/new dates or a different apartment/);
+  for (const [from,to] of [[[10,11],[12,14]],[[12,14],[13,17]],[[13,17],[13,15]],[[13,15],[10,11]],[[10,11],[12,14]]]) {
+    const response = await shift(from,to);
+    assert.equal(response.status,200,`${from} to ${to}`);
+    assert.deepEqual(await guestStays(),[['countryside-max',next(to[0]),next(to[1])]]);
+    await read(cron,undefined,cronHeaders);
+    assert.deepEqual((await read('/api/availability?room=countryside-max')).blocked,[{arrival:next(to[0]),departure:next(to[1])}]);
+  }
+  // A stay imported night by night can be shortened to one of its own nights without losing it.
+  for (const night of [20,21]) sqlite.prepare('INSERT INTO imported_booking_holds (id,room,arrival,departure,guest_name,imported_at) VALUES (?,?,?,?,?,?)')
+    .run('night-'+night,'countryside-max',next(night),next(night+1),'Night Guest',new Date().toISOString());
+  assert.equal((await shift([20,22],[20,21],{guest:'Night Guest'})).status,200);
+  assert.deepEqual((await read(external)).holds.filter(hold=>hold.guest_name==='Night Guest').map(hold=>[hold.arrival,hold.departure]),[[next(20),next(21)]]);
+  // Never on top of someone else, and other dates and another apartment can change together.
+  assert.equal((await shift([12,14],[19,21])).status,409);
+  assert.deepEqual(await guestStays(),[['countryside-max',next(12),next(14)]]);
+  assert.equal((await shift([12,14],[15,16],{room:'derry-max'})).status,200);
+  assert.deepEqual(await guestStays(),[['derry-max',next(15),next(16)]]);
+  // A shortened stay can still be moved, and the sync does not bring its old nights back.
+  for (const night of [24,25,26]) sqlite.prepare('INSERT INTO imported_booking_holds (id,room,arrival,departure,guest_name,imported_at) VALUES (?,?,?,?,?,?)')
+    .run('short-'+night,'countryside-max',next(night),next(night+1),'Short Guest',new Date().toISOString());
+  await read(external,{action:'shorten',guest:'Short Guest',from:'countryside-max',arrival:next(24),departure:next(27),newArrival:next(24),newDeparture:next(26)});
+  assert.equal((await shift([24,26],[25,28],{guest:'Short Guest'})).status,200);
+  await read(cron,undefined,cronHeaders);
+  assert.deepEqual((await read(external)).holds.filter(hold=>hold.guest_name==='Short Guest').map(hold=>[hold.arrival,hold.departure]),[[next(25),next(28)]]);
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM stay_transactions').get().n,0);
 
   workbookBookings.push(...[12,13,14].map(day=>[day,'Shorten Fixture','FFFFC000']));
